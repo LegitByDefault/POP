@@ -26,7 +26,7 @@ export default function Viewport({running,cutaway,showTracers,view,modelUrl,mode
   const tracers:THREE.Mesh[]=[];const tracerMat=new THREE.MeshBasicMaterial({color:0x42d6e8});
   for(let i=0;i<90;i++){const m=new THREE.Mesh(new THREE.SphereGeometry(.025,8,8),tracerMat);m.position.set((Math.random()-.5)*7,(Math.random()-.5)*1.35,(Math.random()-.5)*1.35);scene.add(m);tracers.push(m);}
   const axes=new THREE.AxesHelper(1.2);axes.position.set(-4.1,-1.25,-1.3);scene.add(axes);
-  const target=new THREE.Vector3(0,0,0);let radius=5; const raycaster=new THREE.Raycaster();const particleRaycaster=new THREE.Raycaster();const forward=new THREE.Vector3(1,0,0); const pointer=new THREE.Vector2();
+  const target=new THREE.Vector3(0,0,0);let radius=5; const raycaster=new THREE.Raycaster();const particleRaycaster=new THREE.Raycaster(); const pointer=new THREE.Vector2();
   const resize=()=>{if(!host.current)return;const w=host.current.clientWidth,h=host.current.clientHeight;camera.aspect=w/h;camera.updateProjectionMatrix();renderer.setSize(w,h);};resize();
   let drag=false,pan=false,moved=false,lastX=0,lastY=0,downX=0,downY=0;const el=renderer.domElement;
   const down=(e:PointerEvent)=>{drag=true;moved=false;pan=e.button===2;lastX=e.clientX;lastY=e.clientY;downX=e.clientX;downY=e.clientY;el.setPointerCapture(e.pointerId);};
