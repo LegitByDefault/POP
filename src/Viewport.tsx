@@ -5,10 +5,10 @@ import { OBJLoader } from 'three/examples/jsm/loaders/OBJLoader.js';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 
 type Info={dimensions:string;meshes:number;format:string};
-type Props={running:boolean;cutaway:boolean;showTracers:boolean;view:string;modelUrl:string|null;modelFormat:string;onModelInfo:(info:Info|null)=>void;onModelError:(error:string)=>void};
-type ViewState={scene:THREE.Scene;camera:THREE.PerspectiveCamera;renderer:THREE.WebGLRenderer;tracers:THREE.Mesh[];sample:THREE.Group;imported:THREE.Group|null;target:THREE.Vector3;radius:number};
+type Props={running:boolean;cutaway:boolean;showTracers:boolean;view:string;modelUrl:string|null;modelFormat:string;onModelInfo:(info:Info|null)=>void;onModelError:(error:string)=>void;selectionMode:boolean;onFaceSelected:(detail:string)=>void};
+type ViewState={scene:THREE.Scene;camera:THREE.PerspectiveCamera;renderer:THREE.WebGLRenderer;tracers:THREE.Mesh[];sample:THREE.Group;imported:THREE.Group|null;connector:THREE.Group|null;target:THREE.Vector3;radius:number};
 
-export default function Viewport({running,cutaway,showTracers,view,modelUrl,modelFormat,onModelInfo,onModelError}:Props){
+export default function Viewport({running,cutaway,showTracers,view,modelUrl,modelFormat,onModelInfo,onModelError,selectionMode,onFaceSelected}:Props){
  const host=useRef<HTMLDivElement>(null);const runningRef=useRef(running);runningRef.current=running;
  const state=useRef<ViewState|null>(null);
  useEffect(()=>{
@@ -26,21 +26,21 @@ export default function Viewport({running,cutaway,showTracers,view,modelUrl,mode
   const tracers:THREE.Mesh[]=[];const tracerMat=new THREE.MeshBasicMaterial({color:0x42d6e8});
   for(let i=0;i<90;i++){const m=new THREE.Mesh(new THREE.SphereGeometry(.025,8,8),tracerMat);m.position.set((Math.random()-.5)*7,(Math.random()-.5)*1.35,(Math.random()-.5)*1.35);sample.add(m);tracers.push(m);}
   const axes=new THREE.AxesHelper(1.2);axes.position.set(-4.1,-1.25,-1.3);scene.add(axes);
-  const target=new THREE.Vector3(0,0,0);let radius=5;
+  const target=new THREE.Vector3(0,0,0);let radius=5; const raycaster=new THREE.Raycaster(); const pointer=new THREE.Vector2();
   const resize=()=>{if(!host.current)return;const w=host.current.clientWidth,h=host.current.clientHeight;camera.aspect=w/h;camera.updateProjectionMatrix();renderer.setSize(w,h);};resize();
   let drag=false,pan=false,lastX=0,lastY=0;const el=renderer.domElement;
   const down=(e:PointerEvent)=>{drag=true;pan=e.button===2;lastX=e.clientX;lastY=e.clientY;el.setPointerCapture(e.pointerId);};
   const move=(e:PointerEvent)=>{if(!drag)return;const dx=e.clientX-lastX,dy=e.clientY-lastY;lastX=e.clientX;lastY=e.clientY;if(pan){const offset=camera.position.clone().sub(target);const right=new THREE.Vector3().crossVectors(offset,camera.up).normalize();const up=new THREE.Vector3().crossVectors(right,offset).normalize();const shift=right.multiplyScalar(-dx*radius*.0015).add(up.multiplyScalar(dy*radius*.0015));camera.position.add(shift);target.add(shift);}else{const offset=camera.position.clone().sub(target);offset.applyAxisAngle(new THREE.Vector3(0,1,0),-dx*.008);const right=new THREE.Vector3().crossVectors(offset,new THREE.Vector3(0,1,0)).normalize();offset.applyAxisAngle(right,dy*.008);camera.position.copy(target).add(offset);}camera.lookAt(target);};
-  const up=()=>{drag=false;};const wheel=(e:WheelEvent)=>{const offset=camera.position.clone().sub(target);offset.multiplyScalar(e.deltaY>0?1.12:.89);camera.position.copy(target).add(offset);};const context=(e:Event)=>e.preventDefault();
-  el.addEventListener('pointerdown',down);el.addEventListener('pointermove',move);el.addEventListener('pointerup',up);el.addEventListener('wheel',wheel);el.addEventListener('contextmenu',context);
+  const up=()=>{drag=false;};const wheel=(e:WheelEvent)=>{const offset=camera.position.clone().sub(target);offset.multiplyScalar(e.deltaY>0?1.12:.89);camera.position.copy(target).add(offset);};const context=(e:Event)=>e.preventDefault(); const pick=(e:PointerEvent)=>{if(!selectionMode||drag)return;const rect=el.getBoundingClientRect();pointer.set(((e.clientX-rect.left)/rect.width)*2-1,-((e.clientY-rect.top)/rect.height)*2+1);raycaster.setFromCamera(pointer,camera);const hits=raycaster.intersectObjects(safeChildren(),true);if(hits.length){const h=hits[0];const obj=h.object;onFaceSelected(`Selected mesh: ${obj.name||obj.type} · face ${h.faceIndex??'—'}. This is a surface pick only; connector dimensions and opening geometry still need verification.`);}}; const safeChildren=()=>state.current?.imported?[state.current.imported]:[];
+  el.addEventListener('pointerdown',down);el.addEventListener('click',pick);el.addEventListener('pointermove',move);el.addEventListener('pointerup',up);el.addEventListener('wheel',wheel);el.addEventListener('contextmenu',context);
   let alive=true;const animate=()=>{if(!alive)return;if(runningRef.current)tracers.forEach(p=>{p.position.x+=.018;if(p.position.x>3.55)p.position.x=-3.55;});renderer.render(scene,camera);requestAnimationFrame(animate);};animate();
-  const observer=new ResizeObserver(resize);observer.observe(host.current);state.current={scene,camera,renderer,tracers,sample,imported:null,target,radius};
-  return()=>{alive=false;observer.disconnect();el.removeEventListener('pointerdown',down);el.removeEventListener('pointermove',move);el.removeEventListener('pointerup',up);el.removeEventListener('wheel',wheel);el.removeEventListener('contextmenu',context);renderer.dispose();host.current?.removeChild(renderer.domElement);state.current=null;};
+  const observer=new ResizeObserver(resize);observer.observe(host.current);state.current={scene,camera,renderer,tracers,sample,imported:null,connector:null,target,radius};
+  return()=>{alive=false;observer.disconnect();el.removeEventListener('pointerdown',down);el.removeEventListener('click',pick);el.removeEventListener('pointermove',move);el.removeEventListener('pointerup',up);el.removeEventListener('wheel',wheel);el.removeEventListener('contextmenu',context);renderer.dispose();host.current?.removeChild(renderer.domElement);state.current=null;};
  },[]);
  useEffect(()=>{
   const s=state.current;if(!s)return;
   s.sample.visible=!modelUrl;
-  if(!modelUrl){if(s.imported){s.scene.remove(s.imported);s.imported.traverse(o=>{if(o instanceof THREE.Mesh){o.geometry.dispose();const mats=Array.isArray(o.material)?o.material:[o.material];mats.forEach(m=>m.dispose());}});s.imported=null;}s.target.set(0,0,0);s.radius=5;onModelInfo(null);return;}
+  if(!modelUrl){if(s.connector){s.scene.remove(s.connector);s.connector=null;}if(s.imported){s.scene.remove(s.imported);s.imported.traverse(o=>{if(o instanceof THREE.Mesh){o.geometry.dispose();const mats=Array.isArray(o.material)?o.material:[o.material];mats.forEach(m=>m.dispose());}});s.imported=null;}s.target.set(0,0,0);s.radius=5;onModelInfo(null);return;}
   let cancelled=false;
   const finish=(root:THREE.Object3D)=>{
    if(cancelled)return;
@@ -51,7 +51,7 @@ export default function Viewport({running,cutaway,showTracers,view,modelUrl,mode
    // Preserve source coordinates and scale. Only the camera changes to fit the imported bounds.
    group.traverse(o=>{if(o instanceof THREE.Mesh){o.castShadow=true;o.receiveShadow=true;if(Array.isArray(o.material))o.material.forEach(m=>{m.side=THREE.DoubleSide});else o.material.side=THREE.DoubleSide;}});
    if(s.imported){s.scene.remove(s.imported);s.imported.traverse(o=>{if(o instanceof THREE.Mesh){o.geometry.dispose();const mats=Array.isArray(o.material)?o.material:[o.material];mats.forEach(m=>m.dispose());}});}
-   s.imported=group;s.scene.add(group);s.target.copy(center);
+   s.imported=group;s.scene.add(group); if(s.connector)s.scene.remove(s.connector); const connector=new THREE.Group(); const unitScale=unitsToScene(); const length=.4*unitScale; const radiusConnector=.25*unitScale; const sleeve=new THREE.Mesh(new THREE.CylinderGeometry(radiusConnector,radiusConnector,length,48,1,true),new THREE.MeshStandardMaterial({color:0x36c7d5,transparent:true,opacity:.24,side:THREE.DoubleSide,depthWrite:false})); sleeve.rotation.z=Math.PI/2; sleeve.position.set(box.max.x-length/2,center.y,center.z); connector.add(sleeve); const lip=new THREE.Mesh(new THREE.TorusGeometry(radiusConnector,.012*unitScale,10,48),new THREE.MeshBasicMaterial({color:0x53dce8,transparent:true,opacity:.65,depthWrite:false})); lip.rotation.y=Math.PI/2; lip.position.set(box.max.x-length,center.y,center.z); connector.add(lip); s.scene.add(connector); s.connector=connector; s.target.copy(center);
    const sphere=box.getBoundingSphere(new THREE.Sphere());s.radius=Math.max(sphere.radius,.001);
    const distance=Math.max(s.radius*2.7,.05);const direction=new THREE.Vector3(1,.72,1.28).normalize();
    s.camera.near=Math.max(s.radius/10000,.000001);s.camera.far=Math.max(s.radius*100,100);s.camera.updateProjectionMatrix();
@@ -68,4 +68,4 @@ export default function Viewport({running,cutaway,showTracers,view,modelUrl,mode
  useEffect(()=>{const s=state.current;if(!s)return;const d=s.radius;const presets:Record<string,THREE.Vector3>={'Perspective':new THREE.Vector3(1,.72,1.28),'Inlet / Side':new THREE.Vector3(0,.12,1),'Outlet':new THREE.Vector3(0,.12,-1),'Top':new THREE.Vector3(0,1,.01),'Bottom':new THREE.Vector3(0,-1,.01),'Front':new THREE.Vector3(1,.12,0),'Rear':new THREE.Vector3(-1,.12,0)};const direction=(presets[view]??presets.Perspective).clone().normalize();s.camera.position.copy(s.target).addScaledVector(direction,Math.max(d*2.7,.05));s.camera.lookAt(s.target);},[view]);
  return <div className="viewport" ref={host}><div className="viewport-overlay">{modelUrl?'IMPORTED MODEL':'SAMPLE GEOMETRY'} <span>·</span> VIEWPORT PREVIEW</div></div>;
 }
-function countMeshes(root:THREE.Object3D){let n=0;root.traverse(o=>{if(o instanceof THREE.Mesh)n++;});return n;}
+function unitsToScene(){return 1;}\nfunction countMeshes(root:THREE.Object3D){let n=0;root.traverse(o=>{if(o instanceof THREE.Mesh)n++;});return n;}
