@@ -196,19 +196,40 @@ function exactSodPressure(x: number, time: number): number {
 
 /** Built-in numerical checks against the Sod shock-tube reference solution. */
 export function validateCompressibleSolver(): { passed: boolean; checks: { name: string; passed: boolean; value: number; limit: number }[] } {
-  const result = solveShockTube({
-    cells: 400,
+  const reference = {
     lengthM: 1,
     finalTimeS: 0.2,
     left: { densityKgM3: 1, velocityMps: 0, pressurePa: 1 },
     right: { densityKgM3: 0.125, velocityMps: 0, pressurePa: 0.1 },
+  };
+  const resolutions = [100, 200, 400].map(cells => solveShockTube({ ...reference, cells }));
+  const errors = resolutions.map(result =>
+    result.cells.reduce((sum, cell) => sum + Math.abs(cell.pressurePa - exactSodPressure(cell.positionM, result.timeS)), 0) /
+    result.cells.length
+  );
+  const coarse = resolutions[0];
+  const result = resolutions[2];
+  const uniform = solveShockTube({
+    cells: 80,
+    lengthM: 1,
+    finalTimeS: 0.01,
+    left: { densityKgM3: 1.2, velocityMps: 12, pressurePa: 101325 },
+    right: { densityKgM3: 1.2, velocityMps: 12, pressurePa: 101325 },
   });
-  const pressureError = result.cells.reduce((sum, cell) => sum + Math.abs(cell.pressurePa - exactSodPressure(cell.positionM, result.timeS)), 0) / result.cells.length;
+  const uniformDrift = Math.max(
+    ...uniform.cells.map(cell => Math.abs(cell.pressurePa - 101325)),
+    ...uniform.cells.map(cell => Math.abs(cell.densityKgM3 - 1.2)),
+    ...uniform.cells.map(cell => Math.abs(cell.velocityMps - 12))
+  );
   const checks = [
     { name: 'Positive density and pressure', passed: result.minimumDensityKgM3 > 0 && result.minimumPressurePa > 0, value: Math.min(result.minimumDensityKgM3, result.minimumPressurePa), limit: 0 },
-    { name: 'Sod shock-tube pressure L1 error', passed: pressureError < 0.045, value: pressureError, limit: 0.045 },
+    { name: 'Sod shock-tube pressure L1 error at 400 cells', passed: errors[2] < 0.045, value: errors[2], limit: 0.045 },
+    { name: 'Pressure error decreases with grid refinement', passed: errors[2] < errors[1] && errors[1] < errors[0], value: errors[2] / errors[0], limit: 1 },
     { name: 'Finite outlet pressure', passed: Number.isFinite(result.outletStaticPressurePa), value: result.outletStaticPressurePa, limit: Number.MAX_VALUE },
     { name: 'Conservative stationary-boundary mass', passed: Math.abs(result.massKgPerM2 - 0.5625) < 1e-8, value: Math.abs(result.massKgPerM2 - 0.5625), limit: 1e-8 },
+    { name: 'Uniform-flow preservation', passed: uniformDrift < 1e-8, value: uniformDrift, limit: 1e-8 },
+    { name: 'All tested resolutions remain positive', passed: resolutions.every(item => item.minimumDensityKgM3 > 0 && item.minimumPressurePa > 0), value: Math.min(...resolutions.map(item => item.minimumDensityKgM3)), limit: 0 },
+    { name: 'Grid-refinement baseline', passed: coarse.steps > 0 && result.steps >= coarse.steps, value: result.steps / coarse.steps, limit: 1 },
   ];
   return { passed: checks.every(check => check.passed), checks };
 }
