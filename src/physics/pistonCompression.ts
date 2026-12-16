@@ -48,7 +48,7 @@ export function solvePistonCompression(input: PistonCompressionInput): PistonCom
   const dt = durationS / steps;
   let x = initialPositionM;
   let velocity = initialVelocityMps;
-  let pressure = initialPressurePa * Math.pow(initialVolume / (deadVolumeM3 + pistonAreaM2 * (strokeM - x)), gamma);
+  let pressure = initialPressurePa;
   let maximumPressure = pressure;
   let maximumPosition = x;
   let endStopContacts = 0;
@@ -89,15 +89,32 @@ export function validatePistonCompression(): PistonValidation {
     appliedForceN: 0, durationS: 0.01, steps: 4000,
   };
   const stationary = solvePistonCompression(base);
-  const driven = solvePistonCompression({...base, appliedForceN: 10});
+  const drivenInput = {...base, appliedForceN: 10};
+  const driven = solvePistonCompression(drivenInput);
+  const coarse = solvePistonCompression({...drivenInput, steps: 1000});
+  const medium = solvePistonCompression({...drivenInput, steps: 2000});
+  const fine = solvePistonCompression({...drivenInput, steps: 4000});
+  const stopCase = solvePistonCompression({...base, appliedForceN: 100, durationS: 0.05, steps: 4000});
   const invariant = driven.finalPressurePa * Math.pow(driven.finalGasVolumeM3, 1.4);
   const initialInvariant = base.initialPressurePa * Math.pow(driven.initialGasVolumeM3, 1.4);
+  const initialGasEnergy = base.initialPressurePa * driven.initialGasVolumeM3 / (1.4 - 1);
+  const finalGasEnergy = driven.finalPressurePa * driven.finalGasVolumeM3 / (1.4 - 1);
+  const finalMechanicalEnergy = 0.5 * base.pistonMassKg * driven.finalVelocityMps ** 2;
+  const energyBalance = finalGasEnergy + finalMechanicalEnergy -
+    base.ambientPressurePa * base.pistonAreaM2 * driven.finalPositionM -
+    drivenInput.appliedForceN * driven.finalPositionM;
+  const energyResidual = Math.abs(energyBalance - initialGasEnergy) / initialGasEnergy;
+  const coarseError = Math.abs(coarse.finalPositionM - medium.finalPositionM);
+  const fineError = Math.abs(medium.finalPositionM - fine.finalPositionM);
   const checks = [
     {name:'Zero-load stationary equilibrium',value:Math.abs(stationary.finalPositionM),limit:1e-12,passed:Math.abs(stationary.finalPositionM)<1e-12},
     {name:'Applied force moves piston inward',value:driven.finalPositionM,limit:0,passed:driven.finalPositionM>0},
     {name:'Adiabatic pressure-volume invariant',value:Math.abs(invariant-initialInvariant)/initialInvariant,limit:1e-10,passed:Math.abs(invariant-initialInvariant)/initialInvariant<1e-10},
+    {name:'Gas plus piston energy balance',value:energyResidual,limit:2e-5,passed:energyResidual<2e-5},
     {name:'Compression raises gas pressure',value:driven.finalPressurePa,limit:base.initialPressurePa,passed:driven.finalPressurePa>base.initialPressurePa},
     {name:'Piston remains within stroke',value:Math.max(driven.finalPositionM-base.strokeM,0),limit:0,passed:driven.finalPositionM>=0&&driven.finalPositionM<=base.strokeM},
+    {name:'End-stop contact is detected',value:stopCase.endStopContacts,limit:1,passed:stopCase.endStopContacts>0&&stopCase.finalPositionM<=base.strokeM},
+    {name:'Time-step refinement reduces position error',value:fineError/Math.max(coarseError,Number.EPSILON),limit:1,passed:fineError<coarseError},
     {name:'Finite positive final state',value:driven.finalPressurePa,limit:0,passed:Number.isFinite(driven.finalPressurePa)&&driven.finalPressurePa>0&&Number.isFinite(driven.finalVelocityMps)},
   ];
   return {passed:checks.every(check=>check.passed),checks};
