@@ -97,7 +97,7 @@ export function validatePistonCompression(): PistonValidation {
     {name:'Applied force moves piston inward',value:driven.finalPositionM,limit:0,passed:driven.finalPositionM>0},
     {name:'Adiabatic pressure-volume invariant',value:Math.abs(invariant-initialInvariant)/initialInvariant,limit:1e-10,passed:Math.abs(invariant-initialInvariant)/initialInvariant<1e-10},
     {name:'Compression raises gas pressure',value:driven.finalPressurePa,limit:base.initialPressurePa,passed:driven.finalPressurePa>base.initialPressurePa},
-    {name:'Piston remains within stroke',value:Math.max(driven.finalPositionM-driven.strokeM,0),limit:0,passed:driven.finalPositionM>=0&&driven.finalPositionM<=base.strokeM},
+    {name:'Piston remains within stroke',value:Math.max(driven.finalPositionM-base.strokeM,0),limit:0,passed:driven.finalPositionM>=0&&driven.finalPositionM<=base.strokeM},
     {name:'Finite positive final state',value:driven.finalPressurePa,limit:0,passed:Number.isFinite(driven.finalPressurePa)&&driven.finalPressurePa>0&&Number.isFinite(driven.finalVelocityMps)},
   ];
   return {passed:checks.every(check=>check.passed),checks};
