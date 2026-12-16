@@ -5,10 +5,10 @@ import { OBJLoader } from 'three/examples/jsm/loaders/OBJLoader.js';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 
 type Info={dimensions:string;meshes:number;format:string};
-type Props={running:boolean;cutaway:boolean;showTracers:boolean;view:string;modelUrl:string|null;modelFormat:string;onModelInfo:(info:Info|null)=>void;onModelError:(error:string)=>void;selectionMode:boolean;onFaceSelected:(detail:string)=>void};
+type Props={running:boolean;cutaway:boolean;showTracers:boolean;view:string;modelUrl:string|null;modelFormat:string;onModelInfo:(info:Info|null)=>void;onModelError:(error:string)=>void;selectionMode:boolean;units:string;onFaceSelected:(detail:string)=>void};
 type ViewState={scene:THREE.Scene;camera:THREE.PerspectiveCamera;renderer:THREE.WebGLRenderer;tracers:THREE.Mesh[];sample:THREE.Group;imported:THREE.Group|null;connector:THREE.Group|null;target:THREE.Vector3;radius:number};
 
-export default function Viewport({running,cutaway,showTracers,view,modelUrl,modelFormat,onModelInfo,onModelError,selectionMode,onFaceSelected}:Props){
+export default function Viewport({running,cutaway,showTracers,view,modelUrl,modelFormat,onModelInfo,onModelError,selectionMode,units,onFaceSelected}:Props){
  const host=useRef<HTMLDivElement>(null);const runningRef=useRef(running);runningRef.current=running;
  const state=useRef<ViewState|null>(null);
  useEffect(()=>{
@@ -51,7 +51,7 @@ export default function Viewport({running,cutaway,showTracers,view,modelUrl,mode
    // Preserve source coordinates and scale. Only the camera changes to fit the imported bounds.
    group.traverse(o=>{if(o instanceof THREE.Mesh){o.castShadow=true;o.receiveShadow=true;if(Array.isArray(o.material))o.material.forEach(m=>{m.side=THREE.DoubleSide});else o.material.side=THREE.DoubleSide;}});
    if(s.imported){s.scene.remove(s.imported);s.imported.traverse(o=>{if(o instanceof THREE.Mesh){o.geometry.dispose();const mats=Array.isArray(o.material)?o.material:[o.material];mats.forEach(m=>m.dispose());}});}
-   s.imported=group;s.scene.add(group); if(s.connector)s.scene.remove(s.connector); const connector=new THREE.Group(); const unitScale=unitsToScene(); const length=.4*unitScale; const radiusConnector=.25*unitScale; const sleeve=new THREE.Mesh(new THREE.CylinderGeometry(radiusConnector,radiusConnector,length,48,1,true),new THREE.MeshStandardMaterial({color:0x36c7d5,transparent:true,opacity:.24,side:THREE.DoubleSide,depthWrite:false})); sleeve.rotation.z=Math.PI/2; sleeve.position.set(box.max.x-length/2,center.y,center.z); connector.add(sleeve); const lip=new THREE.Mesh(new THREE.TorusGeometry(radiusConnector,.012*unitScale,10,48),new THREE.MeshBasicMaterial({color:0x53dce8,transparent:true,opacity:.65,depthWrite:false})); lip.rotation.y=Math.PI/2; lip.position.set(box.max.x-length,center.y,center.z); connector.add(lip); s.scene.add(connector); s.connector=connector; s.target.copy(center);
+   s.imported=group;s.scene.add(group); if(s.connector)s.scene.remove(s.connector); const connector=new THREE.Group(); const unitScale=unitsToScene(units); const length=.4*unitScale; const radiusConnector=.25*unitScale; const sleeve=new THREE.Mesh(new THREE.CylinderGeometry(radiusConnector,radiusConnector,length,48,1,true),new THREE.MeshStandardMaterial({color:0x36c7d5,transparent:true,opacity:.24,side:THREE.DoubleSide,depthWrite:false})); sleeve.rotation.z=Math.PI/2; sleeve.position.set(box.max.x-length/2,center.y,center.z); connector.add(sleeve); const lip=new THREE.Mesh(new THREE.TorusGeometry(radiusConnector,.012*unitScale,10,48),new THREE.MeshBasicMaterial({color:0x53dce8,transparent:true,opacity:.65,depthWrite:false})); lip.rotation.y=Math.PI/2; lip.position.set(box.max.x-length,center.y,center.z); connector.add(lip); s.scene.add(connector); s.connector=connector; s.target.copy(center);
    const sphere=box.getBoundingSphere(new THREE.Sphere());s.radius=Math.max(sphere.radius,.001);
    const distance=Math.max(s.radius*2.7,.05);const direction=new THREE.Vector3(1,.72,1.28).normalize();
    s.camera.near=Math.max(s.radius/10000,.000001);s.camera.far=Math.max(s.radius*100,100);s.camera.updateProjectionMatrix();
@@ -63,9 +63,9 @@ export default function Viewport({running,cutaway,showTracers,view,modelUrl,mode
   else if(modelFormat==='OBJ')new OBJLoader().load(modelUrl,finish,undefined,fail);
   else new GLTFLoader().load(modelUrl,g=>finish(g.scene),undefined,fail);
   return()=>{cancelled=true;};
- },[modelUrl,modelFormat,onModelInfo,onModelError]);
+ },[modelUrl,modelFormat,units,onModelInfo,onModelError]);
  useEffect(()=>{const s=state.current;if(!s)return;const clip=cutaway?[new THREE.Plane(new THREE.Vector3(0,0,1),0)]:[];s.scene.traverse(o=>{if(o instanceof THREE.Mesh){const mats=Array.isArray(o.material)?o.material:[o.material];mats.forEach(m=>{m.clippingPlanes=clip;});}});s.tracers.forEach(t=>t.visible=showTracers);},[cutaway,showTracers,modelUrl]);
  useEffect(()=>{const s=state.current;if(!s)return;const d=s.radius;const presets:Record<string,THREE.Vector3>={'Perspective':new THREE.Vector3(1,.72,1.28),'Inlet / Side':new THREE.Vector3(0,.12,1),'Outlet':new THREE.Vector3(0,.12,-1),'Top':new THREE.Vector3(0,1,.01),'Bottom':new THREE.Vector3(0,-1,.01),'Front':new THREE.Vector3(1,.12,0),'Rear':new THREE.Vector3(-1,.12,0)};const direction=(presets[view]??presets.Perspective).clone().normalize();s.camera.position.copy(s.target).addScaledVector(direction,Math.max(d*2.7,.05));s.camera.lookAt(s.target);},[view]);
  return <div className="viewport" ref={host}><div className="viewport-overlay">{modelUrl?'IMPORTED MODEL':'SAMPLE GEOMETRY'} <span>·</span> VIEWPORT PREVIEW</div></div>;
 }
-function unitsToScene(){return 1;}\nfunction countMeshes(root:THREE.Object3D){let n=0;root.traverse(o=>{if(o instanceof THREE.Mesh)n++;});return n;}
+function unitsToScene(units:string){return units==='mm'?1/25.4:units==='cm'?1/2.54:units==='m'?39.37007874:1;}\nfunction countMeshes(root:THREE.Object3D){let n=0;root.traverse(o=>{if(o instanceof THREE.Mesh)n++;});return n;}
