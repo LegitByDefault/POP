@@ -153,7 +153,7 @@ export function solveShockTube(input: ShockTubeInput): CompressibleFlowResult {
     outletVelocityMps: outlet.velocityMps,
     minimumDensityKgM3: Math.min(...decoded.map(c => c.densityKgM3)),
     minimumPressurePa: Math.min(...decoded.map(c => c.pressurePa)),
-    maximumMach: Math.max(...decoded.map(c => Math.abs(c.velocityMps) / Math.sqrt(gamma * c.pressurePa / c.densityKgM3)),
+    maximumMach: Math.max(...decoded.map(c => Math.abs(c.velocityMps) / Math.sqrt(gamma * c.pressurePa / c.densityKgM3))),
   };
 }
 
