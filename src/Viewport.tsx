@@ -4,7 +4,7 @@ import { STLLoader } from 'three/examples/jsm/loaders/STLLoader.js';
 import { OBJLoader } from 'three/examples/jsm/loaders/OBJLoader.js';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 
-type GeometryDiagnostics={triangles:number;degenerateTriangles:number;boundaryEdges:number;nonManifoldEdges:number;connectedComponents:number;boundaryEdgePositions:number[];nonManifoldEdgePositions:number[];degenerateTrianglePositions:number[];degenerateTrianglePositions:number[]};
+type GeometryDiagnostics={triangles:number;degenerateTriangles:number;boundaryEdges:number;nonManifoldEdges:number;connectedComponents:number;boundaryEdgePositions:number[];nonManifoldEdgePositions:number[];degenerateTrianglePositions:number[]};
 type Info={dimensions:string;meshes:number;format:string;diagnostics?:GeometryDiagnostics};
 type Props={running:boolean;cutaway:boolean;showTracers:boolean;view:string;modelUrl:string|null;modelFormat:string;onModelInfo:(info:Info|null)=>void;onModelError:(error:string)=>void;selectionMode:boolean;units:string;selectedLoop:number|null;alignmentDirection:string;confirmedOpeningLoop:number|null;flowAxis:string;flowDirection:string;flowSpeed:number;flowDensity:number;tracerSize?:number;particleResetKey:number;showTopologyIssues:boolean;showOpenEdges:boolean;showNonManifoldEdges:boolean;showDegenerateTriangles:boolean;focusTopologyIssuesKey?:number;onFaceSelected:(detail:string)=>void};
 type ViewState={scene:THREE.Scene;camera:THREE.PerspectiveCamera;renderer:THREE.WebGLRenderer;tracers:THREE.Mesh[];sample:THREE.Group;imported:THREE.Group|null;connector:THREE.Group|null;target:THREE.Vector3;radius:number;bounds:THREE.Box3|null};
