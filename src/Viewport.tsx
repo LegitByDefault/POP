@@ -4,7 +4,7 @@ import { STLLoader } from 'three/examples/jsm/loaders/STLLoader.js';
 import { OBJLoader } from 'three/examples/jsm/loaders/OBJLoader.js';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 
-type GeometryDiagnostics={triangles:number;degenerateTriangles:number;boundaryEdges:number;nonManifoldEdges:number;connectedComponents:number;boundaryEdgePositions:number[];nonManifoldEdgePositions:number[];degenerateTrianglePositions:number[]};
+type GeometryDiagnostics={triangles:number;degenerateTriangles:number;boundaryEdges:number;nonManifoldEdges:number;connectedComponents:number;components:{id:number;triangles:number;degenerateTriangles:number;boundaryEdges:number;nonManifoldEdges:number;dimensions:string;center:string}[];boundaryEdgePositions:number[];nonManifoldEdgePositions:number[];degenerateTrianglePositions:number[]};
 type Info={dimensions:string;meshes:number;format:string;diagnostics?:GeometryDiagnostics};
 type Props={running:boolean;cutaway:boolean;showTracers:boolean;view:string;modelUrl:string|null;modelFormat:string;onModelInfo:(info:Info|null)=>void;onModelError:(error:string)=>void;selectionMode:boolean;units:string;selectedLoop:number|null;alignmentDirection:string;confirmedOpeningLoop:number|null;flowAxis:string;flowDirection:string;flowSpeed:number;flowDensity:number;tracerSize?:number;particleResetKey:number;showTopologyIssues:boolean;showOpenEdges:boolean;showNonManifoldEdges:boolean;showDegenerateTriangles:boolean;focusTopologyIssuesKey?:number;onFaceSelected:(detail:string)=>void};
 type ViewState={scene:THREE.Scene;camera:THREE.PerspectiveCamera;renderer:THREE.WebGLRenderer;tracers:THREE.Mesh[];sample:THREE.Group;imported:THREE.Group|null;connector:THREE.Group|null;target:THREE.Vector3;radius:number;bounds:THREE.Box3|null};
@@ -167,7 +167,7 @@ function clearBoundaryOverlay(scene:THREE.Scene|undefined,ref:{current:THREE.Lin
 function unitsToScene(units:string){return units==='mm'?25.4:units==='cm'?2.54:units==='m'?0.0254:1;}
 function analyzeGeometry(root:THREE.Object3D):GeometryDiagnostics{
  root.updateWorldMatrix(true,true);
- const bounds=new THREE.Box3().setFromObject(root),diagonal=Math.max(bounds.getSize(new THREE.Vector3()).length(),1e-9),quant=Math.max(diagonal*1e-7,1e-10),edgeFaces=new Map<string,{faces:number[];a:THREE.Vector3;b:THREE.Vector3}>(),triangles:{degenerate:boolean}[]=[],degenerateTrianglePositions:number[]=[];
+ const bounds=new THREE.Box3().setFromObject(root),diagonal=Math.max(bounds.getSize(new THREE.Vector3()).length(),1e-9),quant=Math.max(diagonal*1e-7,1e-10),edgeFaces=new Map<string,{faces:number[];a:THREE.Vector3;b:THREE.Vector3}>(),triangles:{degenerate:boolean}[]=[],triangleBounds:THREE.Box3[]=[],degenerateTrianglePositions:number[]=[];
  const vertexKey=(p:THREE.Vector3)=>[p.x,p.y,p.z].map(v=>Math.round(v/quant)).join(',');
  root.traverse(object=>{
   if(!(object instanceof THREE.Mesh))return;
@@ -177,17 +177,20 @@ function analyzeGeometry(root:THREE.Object3D):GeometryDiagnostics{
    const ids=[0,1,2].map(k=>index?index.getX(t*3+k):t*3+k);
    const points=ids.map(i=>object.localToWorld(new THREE.Vector3().fromBufferAttribute(position,i)));
    const area2=new THREE.Vector3().crossVectors(points[1].clone().sub(points[0]),points[2].clone().sub(points[0])).length();
-   const id=triangles.length,degenerate=!Number.isFinite(area2)||area2<=diagonal*diagonal*1e-12;triangles.push({degenerate});if(degenerate&&degenerateTrianglePositions.length<30000){for(let k=0;k<3;k++){const a=points[k],b=points[(k+1)%3];degenerateTrianglePositions.push(a.x,a.y,a.z,b.x,b.y,b.z);}}
+   const id=triangles.length,degenerate=!Number.isFinite(area2)||area2<=diagonal*diagonal*1e-12;triangles.push({degenerate});triangleBounds.push(new THREE.Box3().setFromPoints(points));if(degenerate&&degenerateTrianglePositions.length<30000){for(let k=0;k<3;k++){const a=points[k],b=points[(k+1)%3];degenerateTrianglePositions.push(a.x,a.y,a.z,b.x,b.y,b.z);}}
    for(let k=0;k<3;k++){const a=vertexKey(points[k]),b=vertexKey(points[(k+1)%3]);if(a===b)continue;const key=a<b?a+'|'+b:b+'|'+a,entry=edgeFaces.get(key)??{faces:[],a:points[k].clone(),b:points[(k+1)%3].clone()};entry.faces.push(id);edgeFaces.set(key,entry);}
   }
  });
- const adjacency=Array.from({length:triangles.length},()=>new Set<number>());let boundaryEdges=0,nonManifoldEdges=0;const boundaryEdgePositions:number[]=[],nonManifoldEdgePositions:number[]=[];
+ const adjacency=Array.from({length:triangles.length},()=>new Set<number>());
+ for(const edge of edgeFaces.values()){const faces=edge.faces;for(const a of faces)for(const b of faces)if(a!==b)adjacency[a].add(b);}
+ const componentOf=new Int32Array(triangles.length);componentOf.fill(-1);const componentStats:{id:number;triangles:number;degenerateTriangles:number;boundaryEdges:number;nonManifoldEdges:number;bounds:THREE.Box3}[]=[];
+ for(let i=0;i<triangles.length;i++){if(componentOf[i]!==-1)continue;const id=componentStats.length+1,stack=[i],bounds=new THREE.Box3();let degenerateTriangles=0;componentOf[i]=id-1;while(stack.length){const at=stack.pop()!;bounds.union(triangleBounds[at]);if(triangles[at].degenerate)degenerateTriangles++;for(const next of adjacency[at])if(componentOf[next]===-1){componentOf[next]=id-1;stack.push(next);}}componentStats.push({id,triangles:0,degenerateTriangles,boundaryEdges:0,nonManifoldEdges:0,bounds});}
+ for(let i=0;i<triangles.length;i++)componentStats[componentOf[i]].triangles++;
+ let boundaryEdges=0,nonManifoldEdges=0;const boundaryEdgePositions:number[]=[],nonManifoldEdgePositions:number[]=[];
  for(const edge of edgeFaces.values()){
-  const faces=edge.faces;if(faces.length===1){boundaryEdges++;if(boundaryEdgePositions.length<30000)boundaryEdgePositions.push(edge.a.x,edge.a.y,edge.a.z,edge.b.x,edge.b.y,edge.b.z);}else if(faces.length>2){nonManifoldEdges++;if(nonManifoldEdgePositions.length<30000)nonManifoldEdgePositions.push(edge.a.x,edge.a.y,edge.a.z,edge.b.x,edge.b.y,edge.b.z);}
-  for(const a of faces)for(const b of faces)if(a!==b)adjacency[a].add(b);
+  const faces=edge.faces,componentIds=[...new Set(faces.map(face=>componentOf[face]))];if(faces.length===1){boundaryEdges++;componentStats[componentIds[0]].boundaryEdges++;if(boundaryEdgePositions.length<30000)boundaryEdgePositions.push(edge.a.x,edge.a.y,edge.a.z,edge.b.x,edge.b.y,edge.b.z);}else if(faces.length>2){nonManifoldEdges++;for(const id of componentIds)componentStats[id].nonManifoldEdges++;if(nonManifoldEdgePositions.length<30000)nonManifoldEdgePositions.push(edge.a.x,edge.a.y,edge.a.z,edge.b.x,edge.b.y,edge.b.z);}
  }
- const visited=new Uint8Array(triangles.length);let connectedComponents=0;
- for(let i=0;i<triangles.length;i++){if(visited[i])continue;connectedComponents++;const stack=[i];visited[i]=1;while(stack.length){const at=stack.pop()!;for(const next of adjacency[at])if(!visited[next]){visited[next]=1;stack.push(next);}}}
- return{triangles:triangles.length,degenerateTriangles:triangles.filter(t=>t.degenerate).length,boundaryEdges,nonManifoldEdges,connectedComponents,boundaryEdgePositions,nonManifoldEdgePositions,degenerateTrianglePositions};
+ const components=componentStats.map(component=>{const size=component.bounds.getSize(new THREE.Vector3()),center=component.bounds.getCenter(new THREE.Vector3());return{id:component.id,triangles:component.triangles,degenerateTriangles:component.degenerateTriangles,boundaryEdges:component.boundaryEdges,nonManifoldEdges:component.nonManifoldEdges,dimensions:[size.x,size.y,size.z].map(v=>v.toPrecision(4)).join(' × '),center:[center.x,center.y,center.z].map(v=>v.toPrecision(4)).join(', ')};}).sort((a,b)=>b.triangles-a.triangles);
+ return{triangles:triangles.length,degenerateTriangles:triangles.filter(t=>t.degenerate).length,boundaryEdges,nonManifoldEdges,connectedComponents:componentStats.length,components,boundaryEdgePositions,nonManifoldEdgePositions,degenerateTrianglePositions};
 }
 function countMeshes(root:THREE.Object3D){let n=0;root.traverse(o=>{if(o instanceof THREE.Mesh)n++;});return n;}
