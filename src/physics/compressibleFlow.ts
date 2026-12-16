@@ -182,11 +182,9 @@ function exactSodPressure(x: number, time: number): number {
   }
   const uStar = 0.5 * (pressureFunction(pStar, right, soundR) - pressureFunction(pStar, left, soundL));
   const xi = (x - 0.5) / time;
-  const rhoStarL = left.rho * Math.pow(pStar / left.pressure, 1 / gamma);
   const aStarL = soundL * Math.pow(pStar / left.pressure, (gamma - 1) / (2 * gamma));
   if (xi <= -soundL) return left.pressure;
   if (xi < uStar - aStarL) {
-    const velocity = 2 / (gamma + 1) * (soundL + 0.5 * (gamma - 1) * xi);
     const sound = 2 / (gamma + 1) * (soundL - 0.5 * (gamma - 1) * xi);
     return left.pressure * Math.pow(sound / soundL, 2 * gamma / (gamma - 1));
   }
