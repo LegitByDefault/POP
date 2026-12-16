@@ -57,14 +57,26 @@ Test unit conversion and geometry; piston kinematics and swept-volume conservati
 - Estimated: reduced-order result with assumptions.
 - Solver-backed: numerical solution within documented validation envelope.
 - Out of validated range: warn and avoid false precision.
-## Outlet pressure estimate and solver-backed results
+## Outlet pressure estimate and solver development status
 
-The current UI includes a deliberately limited low-speed outlet estimate. It accepts an independently specified air velocity, air density, and ambient reference pressure, then calculates dynamic pressure using
+The UI includes a limited low-speed outlet estimate. It accepts an independently specified air velocity, air density, and ambient reference pressure, then calculates dynamic pressure using
 
     q = 0.5 × ρ × V²
 
-and a Bernoulli total-pressure estimate of ambient reference plus dynamic pressure. It does **not** calculate outlet static pressure from the imported geometry. The reference static pressure is an explicit ambient-pressure assumption, not a solved field value. A Mach 0.3 warning flags conditions where the incompressible estimate should not be relied on.
+It does **not** calculate outlet static pressure from imported geometry. The ambient reference is an assumption, and the estimate omits geometry-dependent losses, turbulence, separation, shocks, and transient effects. The tracer speed multiplier is a display control, not a physical velocity input.
 
-The estimate must remain separate from tracer animation speed: the tracer speed multiplier is a display control, not a physical velocity input. It also assumes a uniform velocity profile at a notional exit plane and omits geometry-dependent losses, turbulence, separation, shocks, and transient effects.
+A transient 1D ideal-gas Euler prototype is available only as a numerical-development benchmark. It uses a first-order Rusanov finite-volume flux and SSP-RK2 time integration. Its Sod shock-tube benchmark checks positive states, pressure-profile error against an exact Riemann reference, grid-refinement trend, uniform-flow preservation, and stationary-boundary mass conservation. A successful benchmark does not validate a prediction for an imported part.
 
-Solver-backed outlet pressure is not implemented yet. The planned result must come from the validated transient compressible solver, sampled on a user-confirmed outlet boundary and reported as a spatial static-pressure field with area-weighted average, minimum, maximum, reference pressure, units, convergence status, conservation diagnostics, and solver/version metadata. Do not populate solver-result fields with the analytic estimate or present the estimate as a measured static pressure. The initial solver milestone remains a validated quasi-1D compressible model before more complex 2D/3D flow.
+**The geometry-coupled solver is not implemented.** The current imported files are surface triangle meshes; they are not a validated fluid-volume mesh. The 1D benchmark does not extract the internal flow passage, represent changing cross-sectional area, resolve three-dimensional recirculation, or calculate viscous wall losses. It also does not couple a moving piston to the gas pressure field.
+
+Before a final solver-backed outlet result is enabled, the application must implement and validate all of the following:
+
+1. Identify and orient a watertight fluid-domain volume from the imported solid or an explicitly supplied internal-flow volume; reject ambiguous, open, self-intersecting, or non-manifold solver domains.
+2. Generate and quality-check a volume mesh with boundary labels for inlet, outlet, walls, and moving piston. Surface triangle count alone is not a CFD mesh.
+3. Solve compressible conservation of mass, momentum, and total energy on the geometry-resolved volume mesh, including viscous stresses, thermal transport, no-slip wall conditions, and documented wall roughness / turbulence treatment where the operating regime requires it.
+4. Account for geometry-dependent pressure losses by resolving contractions, expansions, bends, separation, and wall shear in the flow field; do not add an arbitrary loss coefficient to disguise missing geometry physics.
+5. Couple piston motion to gas pressure through a documented piston mass, effective area, stroke, initial position/velocity, and applied force or load. Enforce moving-wall flux and coupled momentum/energy conservation, including contact or end-stop handling where configured.
+6. Sample static pressure over the user-confirmed outlet boundary and report area-weighted mean, minimum, maximum, pressure reference, units, mass flow, Mach / Reynolds ranges, residual history, conservation imbalance, mesh quality, and convergence status.
+7. Validate against canonical compressible duct, nozzle, shock, viscous-loss, and moving-piston benchmarks, then perform mesh/time-step refinement and selected comparisons against an independent reference solver or published experimental data.
+
+Until these gates pass, the UI must label the 1D mode as a benchmark and must not show its outlet value as the imported design's calculated pressure. A green build is a software check, not a CFD validation result.
