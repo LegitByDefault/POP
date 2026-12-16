@@ -57,3 +57,14 @@ Test unit conversion and geometry; piston kinematics and swept-volume conservati
 - Estimated: reduced-order result with assumptions.
 - Solver-backed: numerical solution within documented validation envelope.
 - Out of validated range: warn and avoid false precision.
+## Outlet pressure estimate and solver-backed results
+
+The current UI includes a deliberately limited low-speed outlet estimate. It accepts an independently specified air velocity, air density, and ambient reference pressure, then calculates dynamic pressure using
+
+    q = 0.5 × ρ × V²
+
+and a Bernoulli total-pressure estimate of ambient reference plus dynamic pressure. It does **not** calculate outlet static pressure from the imported geometry. The reference static pressure is an explicit ambient-pressure assumption, not a solved field value. A Mach 0.3 warning flags conditions where the incompressible estimate should not be relied on.
+
+The estimate must remain separate from tracer animation speed: the tracer speed multiplier is a display control, not a physical velocity input. It also assumes a uniform velocity profile at a notional exit plane and omits geometry-dependent losses, turbulence, separation, shocks, and transient effects.
+
+Solver-backed outlet pressure is not implemented yet. The planned result must come from the validated transient compressible solver, sampled on a user-confirmed outlet boundary and reported as a spatial static-pressure field with area-weighted average, minimum, maximum, reference pressure, units, convergence status, conservation diagnostics, and solver/version metadata. Do not populate solver-result fields with the analytic estimate or present the estimate as a measured static pressure. The initial solver milestone remains a validated quasi-1D compressible model before more complex 2D/3D flow.
