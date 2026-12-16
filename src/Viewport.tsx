@@ -4,7 +4,8 @@ import { STLLoader } from 'three/examples/jsm/loaders/STLLoader.js';
 import { OBJLoader } from 'three/examples/jsm/loaders/OBJLoader.js';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 
-type Info={dimensions:string;meshes:number;format:string};
+type GeometryDiagnostics={triangles:number;degenerateTriangles:number;boundaryEdges:number;nonManifoldEdges:number;connectedComponents:number};
+type Info={dimensions:string;meshes:number;format:string;diagnostics?:GeometryDiagnostics};
 type Props={running:boolean;cutaway:boolean;showTracers:boolean;view:string;modelUrl:string|null;modelFormat:string;onModelInfo:(info:Info|null)=>void;onModelError:(error:string)=>void;selectionMode:boolean;units:string;selectedLoop:number|null;alignmentDirection:string;confirmedOpeningLoop:number|null;flowAxis:string;flowDirection:string;flowSpeed:number;flowDensity:number;tracerSize?:number;particleResetKey:number;onFaceSelected:(detail:string)=>void};
 type ViewState={scene:THREE.Scene;camera:THREE.PerspectiveCamera;renderer:THREE.WebGLRenderer;tracers:THREE.Mesh[];sample:THREE.Group;imported:THREE.Group|null;connector:THREE.Group|null;target:THREE.Vector3;radius:number;bounds:THREE.Box3|null};
 
@@ -61,7 +62,7 @@ export default function Viewport({running,cutaway,showTracers,view,modelUrl,mode
    const distance=Math.max(s.radius*2.7,.05);const direction=new THREE.Vector3(1,.72,1.28).normalize();
    s.camera.near=Math.max(s.radius/10000,.000001);s.camera.far=Math.max(s.radius*100,100);s.camera.updateProjectionMatrix();
    s.camera.position.copy(center).addScaledVector(direction,distance);s.camera.lookAt(center);
-   onModelInfo({dimensions:`${size.x.toPrecision(5)} × ${size.y.toPrecision(5)} × ${size.z.toPrecision(5)}`,meshes:countMeshes(root),format:modelFormat});
+   onModelInfo({dimensions:`${size.x.toPrecision(5)} × ${size.y.toPrecision(5)} × ${size.z.toPrecision(5)}`,meshes:countMeshes(root),format:modelFormat,diagnostics:analyzeGeometry(root)});
   };
   const fail=(e:unknown)=>{if(!cancelled)onModelError(e instanceof Error?e.message:'Unable to load this model file.');};
   if(modelFormat==='STL'){new STLLoader().load(modelUrl,g=>{const m=new THREE.Mesh(g,new THREE.MeshStandardMaterial({color:0x8299b1,metalness:.2,roughness:.55,side:THREE.DoubleSide}));finish(m);},undefined,fail);}
@@ -161,4 +162,29 @@ function safelyDisposeOverlay(mesh:THREE.Mesh){mesh.geometry.dispose();const mat
 function clearBoundaryHighlight(scene:THREE.Scene|undefined,ref:{current:THREE.Line|null}){const line=ref.current;if(!line)return;if(scene)scene.remove(line);line.geometry.dispose();const materials=Array.isArray(line.material)?line.material:[line.material];materials.forEach(material=>material.dispose());ref.current=null;}
 function clearBoundaryOverlay(scene:THREE.Scene|undefined,ref:{current:THREE.LineSegments|null}){const line=ref.current;if(!line)return;if(scene)scene.remove(line);line.geometry.dispose();const materials=Array.isArray(line.material)?line.material:[line.material];materials.forEach(material=>material.dispose());ref.current=null;}
 function unitsToScene(units:string){return units==='mm'?25.4:units==='cm'?2.54:units==='m'?0.0254:1;}
+function analyzeGeometry(root:THREE.Object3D):GeometryDiagnostics{
+ root.updateWorldMatrix(true,true);
+ const bounds=new THREE.Box3().setFromObject(root),diagonal=Math.max(bounds.getSize(new THREE.Vector3()).length(),1e-9),quant=Math.max(diagonal*1e-7,1e-10),edgeFaces=new Map<string,number[]>(),triangles:{degenerate:boolean}[]=[];
+ const vertexKey=(p:THREE.Vector3)=>[p.x,p.y,p.z].map(v=>Math.round(v/quant)).join(',');
+ root.traverse(object=>{
+  if(!(object instanceof THREE.Mesh))return;
+  const position=object.geometry.getAttribute('position');if(!position)return;
+  const index=object.geometry.index,count=index?Math.floor(index.count/3):Math.floor(position.count/3);
+  for(let t=0;t<count;t++){
+   const ids=[0,1,2].map(k=>index?index.getX(t*3+k):t*3+k);
+   const points=ids.map(i=>object.localToWorld(new THREE.Vector3().fromBufferAttribute(position,i)));
+   const area2=new THREE.Vector3().crossVectors(points[1].clone().sub(points[0]),points[2].clone().sub(points[0])).length();
+   const id=triangles.length;triangles.push({degenerate:!Number.isFinite(area2)||area2<=diagonal*diagonal*1e-12});
+   for(let k=0;k<3;k++){const a=vertexKey(points[k]),b=vertexKey(points[(k+1)%3]);if(a===b)continue;const key=a<b?a+'|'+b:b+'|'+a,list=edgeFaces.get(key)??[];list.push(id);edgeFaces.set(key,list);}
+  }
+ });
+ const adjacency=Array.from({length:triangles.length},()=>new Set<number>());let boundaryEdges=0,nonManifoldEdges=0;
+ for(const faces of edgeFaces.values()){
+  if(faces.length===1)boundaryEdges++;else if(faces.length>2)nonManifoldEdges++;
+  for(const a of faces)for(const b of faces)if(a!==b)adjacency[a].add(b);
+ }
+ const visited=new Uint8Array(triangles.length);let connectedComponents=0;
+ for(let i=0;i<triangles.length;i++){if(visited[i])continue;connectedComponents++;const stack=[i];visited[i]=1;while(stack.length){const at=stack.pop()!;for(const next of adjacency[at])if(!visited[next]){visited[next]=1;stack.push(next);}}}
+ return{triangles:triangles.length,degenerateTriangles:triangles.filter(t=>t.degenerate).length,boundaryEdges,nonManifoldEdges,connectedComponents};
+}
 function countMeshes(root:THREE.Object3D){let n=0;root.traverse(o=>{if(o instanceof THREE.Mesh)n++;});return n;}
