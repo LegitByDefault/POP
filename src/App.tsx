@@ -3,7 +3,6 @@ import Viewport from './Viewport';
 
 type ModelInfo = { dimensions: string; meshes: number; format: string };
 type Units = 'in'|'mm'|'cm'|'m'|'unknown';
-const unitScale:Record<Units,number>={in:1,mm:1/25.4,cm:1/2.54,m:1/0.0254,unknown:1};
 const unitLabel:Record<Units,string>={in:'in',mm:'mm',cm:'cm',m:'m',unknown:'file units'};
 export default function App() {
   const [running,setRunning]=useState(true),[cutaway,setCutaway]=useState(true),[view,setView]=useState('Perspective'),[showTracers,setShowTracers]=useState(true);
@@ -12,7 +11,7 @@ export default function App() {
   const input=useRef<HTMLInputElement>(null);
   useEffect(()=>()=>{if(modelUrl)URL.revokeObjectURL(modelUrl)},[modelUrl]);
   const chooseFile=(file?:File)=>{if(!file)return;const ext=file.name.split('.').pop()?.toLowerCase()??'';if(!['stl','obj','glb','gltf'].includes(ext)){setImportError('Unsupported file. Choose STL, OBJ, GLB, or glTF.');return;}setImportError('');setModelInfo(null);setModelName(file.name);setModelFormat(ext.toUpperCase());setUnits('unknown');setModelUrl(URL.createObjectURL(file));};
-  const displayBounds=()=>{if(!modelInfo)return '—';const raw=modelInfo.dimensions.split(' × ').map(Number);if(units==='unknown')return `${modelInfo.dimensions} (unverified)`;const factor=unitScale[units];return raw.map(v=>(v*factor).toFixed(4)).join(' × ')+` ${unitLabel[units]}`;};
+  const displayBounds=()=>{if(!modelInfo)return '—';const raw=modelInfo.dimensions.split(' × ').map(Number);if(units==='unknown')return `${modelInfo.dimensions} (unverified)`;return raw.map(v=>v.toFixed(4)).join(' × ')+` ${unitLabel[units]}`;};
   return <main className="app-shell">
     <header className="topbar"><div className="brand"><span className="brand-mark">P</span><div><strong>POP</strong><small>PARTICLE / AIRFLOW VISUALIZATION</small></div></div><div className="top-status"><span className="dot"/> GEOMETRY PREVIEW <span className="divider"/> NOT A SOLVER RESULT</div></header>
     <section className="workspace">
