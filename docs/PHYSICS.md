@@ -80,3 +80,10 @@ Before a final solver-backed outlet result is enabled, the application must impl
 7. Validate against canonical compressible duct, nozzle, shock, viscous-loss, and moving-piston benchmarks, then perform mesh/time-step refinement and selected comparisons against an independent reference solver or published experimental data.
 
 Until these gates pass, the UI must label the 1D mode as a benchmark and must not show its outlet value as the imported design's calculated pressure. A green build is a software check, not a CFD validation result.
+
+
+## Current moving-piston benchmark
+
+The experimental piston panel implements a separate lumped 0D adiabatic gas-chamber model. It accepts piston mass, face area, stroke, clearance volume, initial gas pressure, ambient pressure, applied compression force, and simulation duration. It advances piston motion against the gas pressure computed from an ideal-gas isentropic relation, enforces rigid travel stops, and reports chamber pressure and piston state. Its self-checks cover stationary equilibrium, force-driven motion, the adiabatic pressure-volume invariant, pressure rise under compression, stroke limits, and finite positive states.
+
+This is a piston/gas coupling benchmark, **not** the requested moving piston inside the imported 3D passage. It has no spatial flow field, no inlet/outlet exchange, no wall friction or leakage, and no geometry-resolved pressure loss. Do not interpret its chamber pressure as the outlet pressure of an imported design.
