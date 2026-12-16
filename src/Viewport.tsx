@@ -93,9 +93,34 @@ function traceBoundaryLoops(seen:Set<number>,triangles:{p:THREE.Vector3[]}[],key
  for(const e of counts.values())if(e.count===1)edges.push({...e,used:false});
  const links=new Map<string,number[]>();edges.forEach((e,i)=>{for(const k of [e.ka,e.kb]){const a=links.get(k)??[];a.push(i);links.set(k,a);}});
  const loops:BoundaryLoop[]=[];
- for(let seed=0;seed<edges.length;seed++){if(edges[seed].used)continue;const first=edges[seed];first.used=true;const points=[first.a,first.b];const start=first.ka;let at=first.kb,closed=false,ambiguous=(links.get(start)?.length??0)!==2,guard=0;
- while(guard++<=edges.length){const degree=(links.get(at)?.length??0);if(degree!==2)ambiguous=true;if(at===start){closed=true;break;}const next=(links.get(at)??[]).find(i=>!edges[i].used);if(next===undefined)break;const e=edges[next];e.used=true;const forward=e.ka===at;points.push(forward?e.b:e.a);at=forward?e.kb:e.ka;}
- if(closed&&points.length>1)points.pop();if(ambiguous)closed=false;let perimeter=0;for(let i=0;i<(closed?points.length:points.length-1);i++)perimeter+=points[i].distanceTo(points[(i+1)%points.length]);const fit=closed&&points.length>=3?fitLoopCircle(points):null;loops.push({points,closed,ambiguous,perimeter,diameter:fit?.diameter??null,radialRms:fit?.radialRms??null,radialMax:fit?.radialMax??null,radialRmsPercent:fit?.radialRmsPercent??null});}
+ const walk=(seedEdge:number,startKey:string)=>{
+  if(edges[seedEdge].used)return;
+  let at=startKey;const first=edges[seedEdge];first.used=true;
+  const startPoint=first.ka===at?first.a:first.b;
+  const nextPoint=first.ka===at?first.b:first.a;
+  const points=[startPoint,nextPoint];at=first.ka===at?first.kb:first.ka;
+  let closed=false,ambiguous=(links.get(startKey)?.length??0)!==2,guard=0;
+  while(guard++<=edges.length){
+   if(at===startKey){closed=true;break;}
+   const incident=links.get(at)??[];
+   if(incident.length!==2){ambiguous=true;break;}
+   const next=incident.find(i=>!edges[i].used);
+   if(next===undefined)break;
+   const edge=edges[next];edge.used=true;
+   const forward=edge.ka===at;
+   points.push(forward?edge.b:edge.a);at=forward?edge.kb:edge.ka;
+  }
+  if(closed&&points.length>1)points.pop();
+  if(ambiguous)closed=false;
+  let perimeter=0;
+  for(let i=0;i<(closed?points.length:points.length-1);i++)perimeter+=points[i].distanceTo(points[(i+1)%points.length]);
+  const fit=closed&&points.length>=3?fitLoopCircle(points):null;
+  loops.push({points,closed,ambiguous,perimeter,diameter:fit?.diameter??null,radialRms:fit?.radialRms??null,radialMax:fit?.radialMax??null,radialRmsPercent:fit?.radialRmsPercent??null});
+ };
+ // Start at branch/end vertices first so every branch arm is retained as its own explicit chain.
+ for(const [vertex,incident] of links)if(incident.length!==2)for(const edge of incident)walk(edge,vertex);
+ // Remaining unused edges can only belong to closed degree-two cycles.
+ for(let edge=0;edge<edges.length;edge++)if(!edges[edge].used)walk(edge,edges[edge].ka);
  return loops;
 }
 function fitLoopCircle(points:THREE.Vector3[]):{diameter:number;radialRms:number;radialMax:number;radialRmsPercent:number}|null{
