@@ -8,8 +8,9 @@ POP is a Windows-first engineering visualization application for exploring pisto
 - Preserve original 3D geometry while deriving lower-cost simulation representations.
 - Never silently accept an ambiguous or invalid attachment.
 - Keep solid piston, gas physics, geometry pipeline, and renderer distinct.
+- Show the model interior through adaptive cutaway views and predefined camera perspectives.
+- Require a physically validated piston-sized route through every attached design in the core piston-through scenario.
 - Make assumptions and limitations visible.
-- Prefer validated approximations over false precision.
 
 ## Initial operating assumptions
 - Windows desktop first; Android planned.
@@ -22,7 +23,7 @@ POP is a Windows-first engineering visualization application for exploring pisto
 - Gas velocity is calculated separately from piston speed.
 - Gas tracers are visual markers, not molecules or the solid piston.
 
-POP supports two explicit intended scenarios: a piston physically entering a compatible component passage, and airflow-only through a stationary component. Geometry checks must validate piston clearance before piston-through simulation.
+The core attached-model scenario requires the solid piston to travel through the complete design and exit into a visible downstream buffer. POP validates the passage and rejects incompatible geometry rather than faking traversal. The cutaway is adaptive to the design's actual geometry; it is not limited to straight tubes or one fixed section plane.
 
 ## Simulation modes
 1. Axisymmetric 2D.
@@ -30,7 +31,7 @@ POP supports two explicit intended scenarios: a piston physically entering a com
 3. Multi-section / quasi-3D.
 4. Reduced-resolution 3D.
 
-An empty-domain mode must visibly demonstrate piston motion and gas/pressure disturbance dissipation in an ambient buffer. The simulation domain and camera view are independent; particles are not clipped just because they approach a screen edge.
+An empty-domain mode visibly demonstrates piston motion and gas/pressure disturbance dissipation in an ambient buffer. The simulation domain and camera view are independent; particles are not clipped just because they approach a screen edge.
 
 ## Documentation
 - Product specification: docs/PRODUCT_SPEC.md
@@ -38,4 +39,4 @@ An empty-domain mode must visibly demonstrate piston motion and gas/pressure dis
 - Architecture: docs/ARCHITECTURE.md
 - 3D model authoring: docs/MODEL_AUTHORING.md
 
-POP is an engineering visualization and exploration tool, not a certified design or safety instrument. Early versions must distinguish illustrative output from validated solver results.
+POP is an engineering visualization and exploration tool, not a certified design or safety instrument. Early versions must distinguish illustrative output from solver-backed results.
