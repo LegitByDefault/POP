@@ -7,7 +7,7 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 type Info={dimensions:string;meshes:number;format:string};
 type Props={running:boolean;cutaway:boolean;showTracers:boolean;view:string;modelUrl:string|null;modelFormat:string;onModelInfo:(info:Info|null)=>void;onModelError:(error:string)=>void};
 export default function Viewport({running,cutaway,showTracers,view,modelUrl,modelFormat,onModelInfo,onModelError}:Props){
- const host=useRef<HTMLDivElement>(null);
+ const host=useRef<HTMLDivElement>(null);const runningRef=useRef(running);runningRef.current=running;
  const state=useRef<{scene:THREE.Scene;camera:THREE.PerspectiveCamera;renderer:THREE.WebGLRenderer;tracers:THREE.Mesh[];sample:THREE.Group;imported:THREE.Group|null}|null>(null);
  useEffect(()=>{
   if(!host.current)return;
@@ -30,10 +30,10 @@ export default function Viewport({running,cutaway,showTracers,view,modelUrl,mode
   const move=(e:PointerEvent)=>{if(!drag)return;const dx=e.clientX-lastX,dy=e.clientY-lastY;lastX=e.clientX;lastY=e.clientY;if(pan){camera.position.x-=dx*.008;camera.position.y+=dy*.008;}else{camera.position.applyAxisAngle(new THREE.Vector3(0,1,0),-dx*.008);camera.position.y=Math.max(-800,Math.min(800,camera.position.y+dy*.018));}camera.lookAt(0,0,0);};
   const up=()=>{drag=false;};const wheel=(e:WheelEvent)=>{camera.position.multiplyScalar(e.deltaY>0?1.08:.92);};const context=(e:Event)=>e.preventDefault();
   el.addEventListener('pointerdown',down);el.addEventListener('pointermove',move);el.addEventListener('pointerup',up);el.addEventListener('wheel',wheel);el.addEventListener('contextmenu',context);
-  let alive=true;const animate=()=>{if(!alive)return;if(running)tracers.forEach(p=>{p.position.x+=.018;if(p.position.x>3.55)p.position.x=-3.55;});renderer.render(scene,camera);requestAnimationFrame(animate);};animate();
+  let alive=true;const animate=()=>{if(!alive)return;if(runningRef.current)tracers.forEach(p=>{p.position.x+=.018;if(p.position.x>3.55)p.position.x=-3.55;});renderer.render(scene,camera);requestAnimationFrame(animate);};animate();
   const observer=new ResizeObserver(resize);observer.observe(host.current);state.current={scene,camera,renderer,tracers,sample,imported:null};
   return()=>{alive=false;observer.disconnect();el.removeEventListener('pointerdown',down);el.removeEventListener('pointermove',move);el.removeEventListener('pointerup',up);el.removeEventListener('wheel',wheel);el.removeEventListener('contextmenu',context);renderer.dispose();host.current?.removeChild(renderer.domElement);state.current=null;};
- },[running]);
+ },[]);
  useEffect(()=>{
   const s=state.current;if(!s)return;
   s.sample.visible=!modelUrl;
