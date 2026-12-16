@@ -31,6 +31,8 @@ jobs:
         run: choco install nsis --no-progress -y
       - name: Install JavaScript dependencies
         run: npm install --no-audit --no-fund
+      - name: Generate Windows application icons
+        run: npm run tauri -- icon src-tauri/icons/pop.svg --output src-tauri/icons
       - name: Build Windows installer
         run: npm run tauri build -- --bundles nsis
       - name: Upload Windows installer
