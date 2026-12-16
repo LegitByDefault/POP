@@ -35,10 +35,11 @@ export default function Viewport({running,cutaway,showTracers,view,modelUrl,mode
   el.addEventListener('pointerdown',down);el.addEventListener('click',pick);el.addEventListener('pointermove',move);el.addEventListener('pointerup',up);el.addEventListener('wheel',wheel);el.addEventListener('contextmenu',context);
   let alive=true;const animate=()=>{if(!alive)return;if(runningRef.current)tracers.forEach(p=>{p.position.x+=.018;if(p.position.x>3.55)p.position.x=-3.55;});renderer.render(scene,camera);requestAnimationFrame(animate);};animate();
   const observer=new ResizeObserver(resize);observer.observe(host.current);state.current={scene,camera,renderer,tracers,sample,imported:null,connector:null,target,radius};
-  return()=>{alive=false;observer.disconnect();el.removeEventListener('pointerdown',down);el.removeEventListener('click',pick);el.removeEventListener('pointermove',move);el.removeEventListener('pointerup',up);el.removeEventListener('wheel',wheel);el.removeEventListener('contextmenu',context);renderer.dispose();host.current?.removeChild(renderer.domElement);state.current=null;};
+  return()=>{alive=false;observer.disconnect();el.removeEventListener('pointerdown',down);el.removeEventListener('click',pick);el.removeEventListener('pointermove',move);el.removeEventListener('pointerup',up);el.removeEventListener('wheel',wheel);el.removeEventListener('contextmenu',context);clearSelectedFaceOverlay(scene,selectedFaceOverlay);renderer.dispose();host.current?.removeChild(renderer.domElement);state.current=null;};
  },[]);
  useEffect(()=>{
   const s=state.current;if(!s)return;
+  clearSelectedFaceOverlay(s.scene,selectedFaceOverlay);
   s.sample.visible=!modelUrl;
   if(!modelUrl){if(s.connector){s.scene.remove(s.connector);s.connector=null;}if(s.imported){s.scene.remove(s.imported);s.imported.traverse(o=>{if(o instanceof THREE.Mesh){o.geometry.dispose();const mats=Array.isArray(o.material)?o.material:[o.material];mats.forEach(m=>m.dispose());}});s.imported=null;}s.target.set(0,0,0);s.radius=5;onModelInfo(null);return;}
   let cancelled=false;
@@ -68,6 +69,7 @@ export default function Viewport({running,cutaway,showTracers,view,modelUrl,mode
  useEffect(()=>{const s=state.current;if(!s)return;const d=s.radius;const presets:Record<string,THREE.Vector3>={'Perspective':new THREE.Vector3(1,.72,1.28),'Inlet / Side':new THREE.Vector3(0,.12,1),'Outlet':new THREE.Vector3(0,.12,-1),'Top':new THREE.Vector3(0,1,.01),'Bottom':new THREE.Vector3(0,-1,.01),'Front':new THREE.Vector3(1,.12,0),'Rear':new THREE.Vector3(-1,.12,0)};const direction=(presets[view]??presets.Perspective).clone().normalize();s.camera.position.copy(s.target).addScaledVector(direction,Math.max(d*2.7,.05));s.camera.lookAt(s.target);},[view]);
  return <div className="viewport" ref={host}><div className="viewport-overlay">{modelUrl?'IMPORTED MODEL':'SAMPLE GEOMETRY'} <span>·</span> VIEWPORT PREVIEW</div></div>;
 }
+function clearSelectedFaceOverlay(scene:THREE.Scene,ref:{current:THREE.Mesh|null}){const mesh=ref.current;if(!mesh)return;scene.remove(mesh);safelyDisposeOverlay(mesh);ref.current=null;}
 function safelyDisposeOverlay(mesh:THREE.Mesh){mesh.geometry.dispose();const materials=Array.isArray(mesh.material)?mesh.material:[mesh.material];materials.forEach(material=>material.dispose());}
 function unitsToScene(units:string){return units==='mm'?25.4:units==='cm'?2.54:units==='m'?0.0254:1;}
 function countMeshes(root:THREE.Object3D){let n=0;root.traverse(o=>{if(o instanceof THREE.Mesh)n++;});return n;}
