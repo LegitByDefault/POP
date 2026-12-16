@@ -57,9 +57,10 @@ export function solvePistonCompression(input: PistonCompressionInput): PistonCom
     pressure = initialPressurePa * Math.pow(initialVolume / volume, gamma);
     const gasForce = (pressure - ambientPressurePa) * pistonAreaM2;
     velocity += ((appliedForceN - gasForce) / pistonMassKg) * dt;
+    const previousPosition = x;
     x += velocity * dt;
-    if (x < 0) { x = 0; velocity = 0; endStopContacts++; }
-    if (x > strokeM) { x = strokeM; velocity = 0; endStopContacts++; }
+    if (x < 0) { if (previousPosition > 0) endStopContacts++; x = 0; velocity = 0; }
+    if (x > strokeM) { if (previousPosition < strokeM) endStopContacts++; x = strokeM; velocity = 0; }
     const nextVolume = deadVolumeM3 + pistonAreaM2 * (strokeM - x);
     pressure = initialPressurePa * Math.pow(initialVolume / nextVolume, gamma);
     if (!Number.isFinite(pressure) || pressure <= 0 || !Number.isFinite(velocity)) {
