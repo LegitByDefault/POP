@@ -86,7 +86,8 @@ function analyzePlanarPatch(mesh:THREE.Mesh,seed:number):PlanarPatch|null{
  const vertices:THREE.Vector3[]=[];let area=0;const centroid=new THREE.Vector3(),normal=new THREE.Vector3();for(const i of seen){const tr=triangles[i];vertices.push(...tr.p);area+=tr.area;centroid.addScaledVector(tr.centroid,tr.area);normal.addScaledVector(tr.normal,tr.area);}if(area<=0)return null;centroid.multiplyScalar(1/area);normal.normalize();return{vertices,triangles:seen.size,area,centroid,normal};
 }
 function formatArea(area:number,units:string){const suffix=units==='mm'?'mm²':units==='cm'?'cm²':units==='m'?'m²':units==='in'?'in²':'model units²';return area.toPrecision(5)+' '+suffix;}
-\nfunction clearSelectedFaceOverlay(scene:THREE.Scene,ref:{current:THREE.Mesh|null}){const mesh=ref.current;if(!mesh)return;scene.remove(mesh);safelyDisposeOverlay(mesh);ref.current=null;}
+
+function clearSelectedFaceOverlay(scene:THREE.Scene,ref:{current:THREE.Mesh|null}){const mesh=ref.current;if(!mesh)return;scene.remove(mesh);safelyDisposeOverlay(mesh);ref.current=null;}
 function safelyDisposeOverlay(mesh:THREE.Mesh){mesh.geometry.dispose();const materials=Array.isArray(mesh.material)?mesh.material:[mesh.material];materials.forEach(material=>material.dispose());}
 function unitsToScene(units:string){return units==='mm'?25.4:units==='cm'?2.54:units==='m'?0.0254:1;}
 function countMeshes(root:THREE.Object3D){let n=0;root.traverse(o=>{if(o instanceof THREE.Mesh)n++;});return n;}
