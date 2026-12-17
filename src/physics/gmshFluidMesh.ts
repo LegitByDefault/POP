@@ -311,6 +311,9 @@ $EndElements`;
   try {
     const mesh = parseGmsh22FluidMesh(fixture);
     const validation = validateGmshFluidMesh(mesh);
+    const metricMesh = convertGmshFluidMeshToMeters(mesh, 0.001);
+    const topology = buildGmshFiniteVolumeTopology(metricMesh);
+    const expectedBoundaryArea = (3 + Math.sqrt(3)) / 2 * 1e-6;
     const checks = [
       { name: 'One tetrahedron parsed', passed: mesh.tetrahedra.length === 1 },
       { name: 'Tetrahedron volume is correct', passed: Math.abs(mesh.totalVolumeNativeUnits3 - 1 / 6) < 1e-12 },
@@ -318,6 +321,9 @@ $EndElements`;
       { name: 'Tetrahedron shape quality is finite and positive', passed: mesh.minimumCellQuality > 0 },
       { name: 'All named boundary groups parsed', passed: mesh.boundaryFaceCounts.inlet === 1 && mesh.boundaryFaceCounts.outlet === 1 && mesh.boundaryFaceCounts.wall === 1 && mesh.boundaryFaceCounts.piston === 1 },
       { name: 'Boundary topology closes the volume', passed: validation.passed },
+      { name: 'SI conversion scales volume cubically', passed: Math.abs(metricMesh.totalVolumeM3 - 1 / 6e9) < 1e-20 },
+      { name: 'Finite-volume faces are oriented and connected', passed: topology.faces.length === 4 && topology.interiorFaceCount === 0 && topology.cellFaceIndices[0].length === 4 },
+      { name: 'Boundary face areas are computed in SI', passed: Math.abs(Object.values(topology.boundaryAreasM2).reduce((sum, area) => sum + area, 0) - expectedBoundaryArea) < 1e-12 },
     ];
     return { passed: checks.every(check => check.passed), checks };
   } catch {
