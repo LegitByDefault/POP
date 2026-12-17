@@ -22,6 +22,8 @@ export type TransientTetraEulerOptions = {
   gamma?: number;
   boundaryModes?: Record<string, TetraBoundaryMode>;
   boundaryStates?: Record<string, EulerPrimitive3D>;
+  /** Pressure-only open boundary: extrapolate interior density/velocity and impose static pressure. */
+  boundaryPressuresPa?: Record<string, number>;
   maximumSteps?: number;
   /** Opt-in constant-property laminar Navier–Stokes transport. Omit to retain inviscid Euler. */
   viscousTransport?: LaminarTransportProperties;
@@ -87,7 +89,7 @@ function residuals(
   mesh: MetricGmshFluidMesh,
   topology: GmshFiniteVolumeTopology,
   states: EulerPrimitive3D[],
-  options: Required<Pick<TransientTetraEulerOptions, 'gamma'>> & Pick<TransientTetraEulerOptions, 'boundaryModes' | 'boundaryStates' | 'viscousTransport' | 'viscousWallOptions'>,
+  options: Required<Pick<TransientTetraEulerOptions, 'gamma'>> & Pick<TransientTetraEulerOptions, 'boundaryModes' | 'boundaryStates' | 'boundaryPressuresPa' | 'viscousTransport' | 'viscousWallOptions'>,
 ): { residual: EulerConserved3D[]; boundaryMassOutflow: number; boundaryMassOutflowByName: Map<string, number>; maxWave: number; maxViscousMomentumFlux: number; viscousIntegratedFaceFluxes?: EulerConserved3D[] } {
   const residual = states.map(() => [0, 0, 0, 0, 0] as EulerConserved3D);
   let boundaryMassOutflow = 0;
@@ -102,6 +104,7 @@ function residuals(
       const name = face.boundaryName ?? 'wall';
       const mode = options.boundaryModes?.[name] ?? (name === 'wall' || name === 'piston' ? 'slip-wall' : 'transmissive');
       if (mode === 'slip-wall') right = reflectNormalVelocity(left, face.outwardNormal);
+      else if (options.boundaryPressuresPa?.[name] !== undefined) right = { ...left, pressurePa: options.boundaryPressuresPa[name] };
       else right = options.boundaryStates?.[name] ? options.boundaryStates[name]! : left;
     }
     const evaluated = rusanovEulerFlux3D(left, right, face.outwardNormal, options.gamma);
@@ -273,6 +276,14 @@ export function solveTransientTetraEuler(
       throw new Error(`Unsupported boundary mode for "${name}".`);
     }
   }
+  for (const [name, pressure] of Object.entries(input.boundaryPressuresPa ?? {})) {
+    if (!boundaryNames.has(name)) throw new Error(`Boundary pressure references unknown boundary group \"${name}\".`);
+    if ((input.boundaryModes?.[name] ?? (name === 'wall' || name === 'piston' ? 'slip-wall' : 'transmissive')) !== 'transmissive') {
+      throw new Error(`A prescribed pressure cannot be combined with slip-wall mode for \"${name}\".`);
+    }
+    if (!Number.isFinite(pressure) || pressure <= 0) throw new Error(`Boundary pressure for \"${name}\" must be finite and positive.`);
+    if (input.boundaryStates?.[name]) throw new Error(`Use either a full boundary state or pressure-only condition for \"${name}\", not both.`);
+  }
   for (const [name, state] of Object.entries(input.boundaryStates ?? {})) {
     if (!boundaryNames.has(name)) throw new Error(`Boundary state references unknown boundary group "${name}".`);
     if ((input.boundaryModes?.[name] ?? (name === 'wall' || name === 'piston' ? 'slip-wall' : 'transmissive')) !== 'transmissive') {
@@ -325,7 +336,7 @@ export function solveTransientTetraEuler(
   let maximumWaveSpeedMps = 0;
   let maximumViscousMomentumFluxMagnitude = 0;
   let minimumViscousTimeStepS = Number.POSITIVE_INFINITY;
-  const residualOptions = { gamma, boundaryModes: input.boundaryModes, boundaryStates: input.boundaryStates, viscousTransport: input.viscousTransport, viscousWallOptions: input.viscousWallOptions };
+  const residualOptions = { gamma, boundaryModes: input.boundaryModes, boundaryStates: input.boundaryStates, boundaryPressuresPa: input.boundaryPressuresPa, viscousTransport: input.viscousTransport, viscousWallOptions: input.viscousWallOptions };
 
   while (time < input.finalTimeS) {
     const current = residuals(mesh, topology, states, residualOptions);
