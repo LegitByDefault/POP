@@ -11,7 +11,7 @@ import {
 import { initializeTetraAir, validateTetraAirInitialization } from './physics/initialAir';
 import { solveTransientTetraEuler, validateTransientTetraEuler, type TransientTetraEulerResult } from './physics/transientTetraEuler';
 import { validateNewtonianViscousFlux3D, validateTetraGradientReconstruction3D, validateTetraCellGradientStencils3D, validateTetraWallGradientStencils3D, validateTetraGradientLimiter3D, validateTetraViscousFaceAssembly3D, validateViscousTimeStepLimit3D } from './physics/tetraNavierStokes';
-import { validatePlanarCouetteBenchmark, type CouetteBenchmarkResult } from './physics/laminarBenchmarks';
+import { validatePlanarCouetteBenchmark, validatePlanarPoiseuilleBenchmark, type CouetteBenchmarkResult, type PoiseuilleBenchmarkResult } from './physics/laminarBenchmarks';
 
 type LengthUnit = 'm' | 'cm' | 'mm';
 const scaleForUnit: Record<LengthUnit, number> = { m: 1, cm: 0.01, mm: 0.001 };
@@ -36,6 +36,7 @@ export default function FluidVolumeSolverPanel({ ambientPressureKPa }: { ambient
   const [solverValidation, setSolverValidation] = useState<ReturnType<typeof validateTransientTetraEuler> | null>(null);
   const [viscousValidation, setViscousValidation] = useState<{ passed: boolean; checks: { name: string; passed: boolean; value: number; limit: number }[] } | null>(null);
   const [couetteValidation, setCouetteValidation] = useState<CouetteBenchmarkResult | null>(null);
+  const [poiseuilleValidation, setPoiseuilleValidation] = useState<PoiseuilleBenchmarkResult | null>(null);
 
   const runSolverValidation = () => {
     try {
@@ -75,6 +76,17 @@ export default function FluidVolumeSolverPanel({ ambientPressureKPa }: { ambient
     } catch (cause) {
       setCouetteValidation({ passed: false, meshRuns: [], timeStepErrors: [], checks: [{ name: cause instanceof Error ? cause.message : 'Couette benchmark failed.', passed: false, value: 0, limit: 0 }] });
       setError('Planar Couette benchmark could not complete.');
+    }
+  };
+
+  const runPoiseuilleValidation = () => {
+    try {
+      const benchmark = validatePlanarPoiseuilleBenchmark();
+      setPoiseuilleValidation(benchmark);
+      setError(benchmark.passed ? '' : 'The planar Poiseuille analytical benchmark or refinement checks failed.');
+    } catch (cause) {
+      setPoiseuilleValidation({ passed: false, meshRuns: [], timeStepErrors: [], checks: [{ name: cause instanceof Error ? cause.message : 'Poiseuille benchmark failed.', passed: false, value: 0, limit: 0 }] });
+      setError('Planar Poiseuille benchmark could not complete.');
     }
   };
 
@@ -179,6 +191,15 @@ export default function FluidVolumeSolverPanel({ ambientPressureKPa }: { ambient
       {couetteValidation.meshRuns.map(run => <div className="metric" key={'couette-mesh-' + run.cells}><span>{run.cells} cells · {format(run.steps, 0)} steps</span><b>{format(run.normalizedL2Error, 8)}</b></div>)}
       <p className="subtle"><strong>Time-step refinement · L2 difference from fine-step reference</strong></p>
       {couetteValidation.timeStepErrors.map(run => <div className="metric" key={'couette-time-' + run.diffusionNumber}><span>Diffusion number {run.diffusionNumber} · {format(run.steps, 0)} steps</span><b>{format(run.l2DifferenceFromReference, 8)}</b></div>)}
+    </>}
+    <button onClick={runPoiseuilleValidation}>Run pressure-driven Poiseuille and refinement benchmark</button>
+    {poiseuilleValidation && <>
+      <div className="metric"><span>Planar Poiseuille benchmark</span><b>{poiseuilleValidation.passed ? 'PASS' : 'FAIL'} · {poiseuilleValidation.checks.filter(check => check.passed).length}/{poiseuilleValidation.checks.length} checks</b></div>
+      {poiseuilleValidation.checks.map((check, index) => <div className="metric" key={'poiseuille-check-' + index}><span>{check.name}</span><b>{check.passed ? 'PASS' : 'FAIL'}</b></div>)}
+      <p className="subtle"><strong>Mesh refinement · normalized L2 velocity error</strong></p>
+      {poiseuilleValidation.meshRuns.map(run => <div className="metric" key={'poiseuille-mesh-' + run.cells}><span>{run.cells} cells · {format(run.steps, 0)} steps</span><b>{format(run.normalizedL2Error, 8)}</b></div>)}
+      <p className="subtle"><strong>Time-step refinement · L2 difference from fine-step reference</strong></p>
+      {poiseuilleValidation.timeStepErrors.map(run => <div className="metric" key={'poiseuille-time-' + run.diffusionNumber}><span>Diffusion number {run.diffusionNumber} · {format(run.steps, 0)} steps</span><b>{format(run.l2DifferenceFromReference, 8)}</b></div>)}
     </>}
     <button onClick={runViscousValidation}>Run viscous and mesh-stencil self-validation</button>
     {viscousValidation && <>
