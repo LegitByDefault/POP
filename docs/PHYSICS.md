@@ -171,3 +171,10 @@ This is a limiter primitive and regression milestone. It is not yet applied to e
 The viscous kernel now has a finite-volume face-assembly primitive. Interior-face primitive states and gradients are averaged between the owner and neighbor cells; the Newtonian/Fourier flux is integrated using the actual triangular face area and contributes equal-and-opposite residuals to the two cells. Explicitly tagged solid-wall faces use the owner-cell gradient and configured wall velocity. Open-boundary viscous fluxes are omitted rather than fabricated until suitable inlet/outlet gradient conditions are implemented.
 
 The returned residual is the viscous contribution and must be subtracted from the inviscid Euler residual. Regression checks cover shared-face conservation, finite shear flux, and omission of unspecified outlet viscous flux. This remains an assembly kernel only: gradient limiting is not yet wired to every primitive field, non-orthogonal correction and complete open-boundary conditions remain outstanding, and the transient application solver still advances inviscid Euler only.
+
+
+## Explicit viscous diffusion time-step estimate
+
+A laminar diffusion stability estimate is now available for tetrahedral cells. It calculates a local length scale as three times cell volume divided by the sum of that cell's face areas, then estimates momentum and thermal diffusivities from density, constant dynamic viscosity, thermal conductivity, and constant-volume specific heat. The most restrictive cell sets an explicit diffusion time-step ceiling with a configurable safety factor. Regression checks verify inverse scaling when momentum viscosity or thermal diffusivity is doubled and reject invalid transport inputs.
+
+This is a conservative engineering estimate based on a volume-to-surface length metric, not a complete eigenvalue/spectral stability analysis for highly skewed or non-orthogonal cells. It is currently exposed through the viscous self-validation suite only; the transient application solver does not yet apply it because viscous fluxes are not yet integrated into time advancement.
