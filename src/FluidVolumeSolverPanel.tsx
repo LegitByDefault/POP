@@ -9,7 +9,7 @@ import {
   type GmshFiniteVolumeTopology,
 } from './physics/gmshFluidMesh';
 import { initializeTetraAir, validateTetraAirInitialization } from './physics/initialAir';
-import { solveTransientTetraEuler, type TransientTetraEulerResult } from './physics/transientTetraEuler';
+import { solveTransientTetraEuler, validateTransientTetraEuler, type TransientTetraEulerResult } from './physics/transientTetraEuler';
 
 type LengthUnit = 'm' | 'cm' | 'mm';
 const scaleForUnit: Record<LengthUnit, number> = { m: 1, cm: 0.01, mm: 0.001 };
@@ -30,6 +30,18 @@ export default function FluidVolumeSolverPanel({ ambientPressureKPa }: { ambient
   const [result, setResult] = useState<TransientTetraEulerResult | null>(null);
   const [airMassKg, setAirMassKg] = useState<number | null>(null);
   const [initializationChecks, setInitializationChecks] = useState<boolean | null>(null);
+  const [solverValidation, setSolverValidation] = useState<ReturnType<typeof validateTransientTetraEuler> | null>(null);
+
+  const runSolverValidation = () => {
+    try {
+      const checks = validateTransientTetraEuler();
+      setSolverValidation(checks);
+      setError(checks.passed ? '' : 'One or more 3D solver regression checks failed.');
+    } catch (cause) {
+      setSolverValidation({ passed: false, checks: [{ name: cause instanceof Error ? cause.message : 'Solver validation failed.', passed: false, value: 0, limit: 0 }] });
+      setError('3D solver self-validation could not complete.');
+    }
+  };
 
   const chooseMesh = async (file?: File) => {
     if (!file) return;
@@ -117,6 +129,12 @@ export default function FluidVolumeSolverPanel({ ambientPressureKPa }: { ambient
 
   return <div className="inspector-block fluid-volume-solver">
     <h4>3D FLUID-VOLUME SOLVER · EXPERIMENTAL</h4>
+    <p className="subtle">Run the built-in numerical regression suite before using an imported mesh.</p>
+    <button onClick={runSolverValidation}>Run 3D solver self-validation</button>
+    {solverValidation && <>
+      <div className="metric"><span>3D solver regression suite</span><b>{solverValidation.passed ? 'PASS' : 'FAIL'} · {solverValidation.checks.filter(check => check.passed).length}/{solverValidation.checks.length} checks</b></div>
+      {solverValidation.checks.map((check, index) => <div className="metric" key={'solver-check-' + index}><span>{check.name}</span><b>{check.passed ? 'PASS' : 'FAIL'}</b></div>)}
+    </>}
     <p className="subtle">This workflow accepts a separately generated Gmsh 2.2 ASCII tetrahedral fluid-volume mesh (.msh), not the surface-only STL/OBJ/GLB model. Explicit inlet, outlet, wall and optional piston surface groups are required.</p>
     <input ref={fileRef} className="file-input" type="file" accept=".msh" onChange={event => void chooseMesh(event.target.files?.[0])} />
     <button onClick={() => fileRef.current?.click()}>Import Gmsh fluid-volume mesh (.msh)</button>
