@@ -114,3 +114,12 @@ Named boundary faces use a transmissive copy of the adjacent cell state unless a
 The initial regression fixtures check uniform-state geometric flux balance on one- and two-tetrahedron domains, finite acoustic wave-speed estimates, finite boundary mass flux, shared-face flux evaluation, and rejection of nonphysical negative-pressure states. These are kernel-level consistency checks, not shock-capturing, convergence, or experimental validation of a 3D flow solution.
 
 **Current scope:** the code can now calculate conservative inviscid 3D Euler face fluxes on an explicitly supplied tetrahedral fluid mesh. It does not yet advance those fluxes in time, produce a transient pressure field, calculate viscous/thermal wall losses, derive a fluid volume from imported surface geometry, or couple piston motion. It must not be presented as a calculated outlet pressure for an imported design.
+
+
+## Pre-test trapped-air initial condition
+
+The tetrahedral solver groundwork now includes an explicit pre-test air initializer. Given a validated SI fluid-volume mesh and user-confirmed initial absolute pressure and temperature, it fills every fluid cell with ideal-gas air at zero initial velocity. It computes density from the selected gas constant, then records per-cell volume, per-cell air mass, total fluid volume, and total initial air mass. This inventory includes blind branches and dead-end cavities **when those spaces are included in the supplied fluid-volume mesh**.
+
+This distinction matters: a blind branch connected to the main passage can begin full of stationary air and then exchange/compress as the test starts; a truly sealed pocket remains isolated only if its geometry and boundary topology represent it as sealed. The initializer does not guess internal cavities from STL/OBJ/GLB/glTF surface geometry, nor does it yet classify trapped pockets or simulate their pressure equalization. Surface-only imports still require a valid fluid-volume extraction/mesh step.
+
+The initializer is an initial-condition and mass-inventory module, not a transient flow solution. The current 3D Euler kernel still needs a time integrator and physically appropriate boundary conditions before it can predict how this initially stationary air accelerates, compresses, vents, or remains trapped. Initial pressure and temperature are explicit inputs; they are not inferred from the fact that a design has not been tested.
