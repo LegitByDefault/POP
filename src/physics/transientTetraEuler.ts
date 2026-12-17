@@ -519,6 +519,11 @@ export function validateTransientTetraEuler(): { passed: boolean; checks: { name
     Math.abs(uniform.cellStates[0].pressurePa - 101325),
     ...uniform.cellStates[0].velocityMps.map((value, axis) => Math.abs(value - [3, -2, 1][axis])),
   );
+  const viscousEquilibrium = solveTransientTetraEuler(mesh, topology, [initial], {
+    finalTimeS: 1e-5,
+    viscousTransport: { dynamicViscosityPaS: 1.8e-5, thermalConductivityWPerMK: 0.026 },
+  });
+  const equilibriumWallShear = viscousEquilibrium.boundaryWallShearPa?.wall;
   const twoCellMesh: MetricGmshFluidMesh = {
     format: 'Gmsh 2.2 ASCII',
     nodes: [
@@ -582,6 +587,7 @@ export function validateTransientTetraEuler(): { passed: boolean; checks: { name
     { name: 'Nonphysical prescribed boundary states are rejected', passed: (() => { try { solveTransientTetraEuler(mesh, topology, [initial], { finalTimeS: 1e-5, boundaryStates: { inlet: { densityKgM3: -1, velocityMps: [0, 0, 0], pressurePa: 101325 } } }); return false; } catch { return true; } })(), value: 0, limit: 0 },
     { name: 'Named boundary pressure reports area-weighted static pressure and extrema', passed: Boolean(closed.boundaryPressurePa.inlet && Math.abs(closed.boundaryPressurePa.inlet.areaWeightedMeanPa - initial.pressurePa) < 1e-8 && Math.abs(closed.boundaryPressurePa.inlet.minimumPa - initial.pressurePa) < 1e-8 && Math.abs(closed.boundaryPressurePa.inlet.maximumPa - initial.pressurePa) < 1e-8 && closed.boundaryPressurePa.inlet.areaM2 > 0 && closed.boundaryPressurePa.inlet.faceCount > 0), value: closed.boundaryPressurePa.inlet?.areaWeightedMeanPa ?? 0, limit: initial.pressurePa },
     { name: 'Named boundary mass-flow diagnostics include area, integrated flow, average rate, and face count', passed: Boolean(uniform.boundaryMassFlow.inlet && uniform.boundaryMassFlow.outlet && uniform.boundaryMassFlow.wall && uniform.boundaryMassFlow.inlet.areaM2 > 0 && uniform.boundaryMassFlow.inlet.faceCount === 1 && Number.isFinite(uniform.boundaryMassFlow.inlet.netMassOutflowKg) && Number.isFinite(uniform.boundaryMassFlow.inlet.averageMassFlowKgPerS)), value: uniform.boundaryMassFlow.inlet?.averageMassFlowKgPerS ?? 0, limit: Number.POSITIVE_INFINITY },
+    { name: 'Uniform quiescent laminar state reports zero wall shear by boundary', passed: Boolean(equilibriumWallShear && equilibriumWallShear.areaM2 > 0 && equilibriumWallShear.faceCount === 2 && equilibriumWallShear.areaWeightedMeanPa < 1e-10 && equilibriumWallShear.maximumPa < 1e-10), value: equilibriumWallShear?.maximumPa ?? Number.POSITIVE_INFINITY, limit: 1e-10 },
     { name: 'Sum of named-boundary integrated mass flows matches global boundary outflow', passed: Math.abs(Object.values(uniform.boundaryMassFlow).reduce((sum, item) => sum + item.netMassOutflowKg, 0) - uniform.netBoundaryMassOutflowKg) < 1e-12, value: Math.abs(Object.values(uniform.boundaryMassFlow).reduce((sum, item) => sum + item.netMassOutflowKg, 0) - uniform.netBoundaryMassOutflowKg), limit: 1e-12 },
     { name: 'Density and pressure remain positive', passed: closed.minimumDensityKgM3 > 0 && closed.minimumPressurePa > 0 && uniform.minimumDensityKgM3 > 0 && uniform.minimumPressurePa > 0, value: Math.min(closed.minimumDensityKgM3, uniform.minimumPressurePa), limit: 0 },
     { name: 'Pressure disturbance propagates across a shared tetrahedral face', passed: coupledPressureChange > 1e-6 && coupledVelocity > 1e-8, value: coupledPressureChange, limit: 1e-6 },
