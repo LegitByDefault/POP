@@ -87,3 +87,12 @@ Until these gates pass, the UI must label the 1D mode as a benchmark and must no
 The experimental piston panel implements a separate lumped 0D adiabatic gas-chamber model. It accepts piston mass, face area, stroke, clearance volume, initial gas pressure, ambient pressure, applied compression force, and simulation duration. It advances piston motion against the gas pressure computed from an ideal-gas isentropic relation, enforces rigid travel stops, and reports chamber pressure and piston state. Its self-checks cover stationary equilibrium, force-driven motion, the adiabatic pressure-volume invariant, pressure rise under compression, stroke limits, and finite positive states.
 
 This is a piston/gas coupling benchmark, **not** the requested moving piston inside the imported 3D passage. It has no spatial flow field, no inlet/outlet exchange, no wall friction or leakage, and no geometry-resolved pressure loss. Do not interpret its chamber pressure as the outlet pressure of an imported design.
+
+
+## Explicit fluid-volume mesh input groundwork
+
+The solver-preparation code now includes a deliberately limited Gmsh 2.2 ASCII parser for linear tetrahedral volume cells and explicitly named triangular boundary facets. It checks positive cell volumes, duplicate or unmatched boundary faces, exterior-face coverage, and the required `inlet`, `outlet`, and `wall` physical groups. A `piston` group is recognized and reported as a prerequisite for moving-boundary coupling.
+
+Gmsh node coordinates are kept in their native file unit until a user-confirmed length scale is applied. The SI conversion routine scales coordinates and volumes consistently; it does not guess whether a file uses metres, millimetres, or another unit. Binary Gmsh, other Gmsh versions, high-order tetrahedra, and quadrilateral boundary facets are rejected rather than silently misread.
+
+This is **mesh-ingestion groundwork only**. It is not yet connected to the import UI, does not generate a volume mesh from STL/OBJ/GLB/glTF surface models, does not calculate fluid fluxes, and does not constitute a 3D CFD solver. A parsed mesh still needs stronger cell-quality and domain-connectivity checks, a boundary-condition setup, a validated compressible finite-volume method, and coupled piston treatment before it can be used for a physical result.
