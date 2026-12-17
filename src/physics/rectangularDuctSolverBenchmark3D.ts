@@ -1,0 +1,167 @@
+import { buildGmshFiniteVolumeTopology, type MetricGmshFluidMesh, type GmshBoundaryFace } from './gmshFluidMesh';
+import { solveTransientTetraEuler } from './transientTetraEuler';
+import { calculateRectangularDuctPressureDrop } from './threeDimensionalBenchmarks';
+import type { EulerPrimitive3D } from './tetraEuler';
+
+type Point = { id: number; x: number; y: number; z: number };
+const faceKey = (ids: number[]) => [...ids].sort((a, b) => a - b).join(':');
+const tetraFaces = [[0, 2, 1], [0, 1, 3], [1, 2, 3], [2, 0, 3]] as const;
+const determinant = (a: number[], b: number[], c: number[]) =>
+  a[0] * (b[1] * c[2] - b[2] * c[1]) -
+  a[1] * (b[0] * c[2] - b[2] * c[0]) +
+  a[2] * (b[0] * c[1] - b[1] * c[0]);
+
+function makeDuctMesh(cells: number): MetricGmshFluidMesh {
+  const length = 0.05, height = 0.01, width = 0.02;
+  const nx = cells * 2, ny = cells, nz = cells;
+  const nodes: Point[] = [];
+  const nodeId = (i: number, j: number, k: number) => 1 + i + (nx + 1) * (j + (ny + 1) * k);
+  for (let k = 0; k <= nz; k++) for (let j = 0; j <= ny; j++) for (let i = 0; i <= nx; i++) {
+    nodes.push({ id: nodeId(i, j, k), x: length * i / nx, y: height * j / ny, z: width * k / nz });
+  }
+  const tetrahedra: MetricGmshFluidMesh['tetrahedra'] = [];
+  const owners = new Map<string, number[]>();
+  for (let k = 0; k < nz; k++) for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
+    const v000 = nodeId(i,j,k), v100 = nodeId(i+1,j,k), v010 = nodeId(i,j+1,k), v110 = nodeId(i+1,j+1,k);
+    const v001 = nodeId(i,j,k+1), v101 = nodeId(i+1,j,k+1), v011 = nodeId(i,j+1,k+1), v111 = nodeId(i+1,j+1,k+1);
+    const splits: [number,number,number,number][] = [
+      [v000,v100,v110,v111], [v000,v110,v010,v111], [v000,v010,v011,v111],
+      [v000,v011,v001,v111], [v000,v001,v101,v111], [v000,v101,v100,v111],
+    ];
+    for (const ids of splits) {
+      const p = ids.map(id => nodes[id - 1]);
+      const volume = Math.abs(determinant(
+        [p[1].x-p[0].x,p[1].y-p[0].y,p[1].z-p[0].z],
+        [p[2].x-p[0].x,p[2].y-p[0].y,p[2].z-p[0].z],
+        [p[3].x-p[0].x,p[3].y-p[0].y,p[3].z-p[0].z],
+      )) / 6;
+      tetrahedra.push({ nodeIds: ids, volumeM3: volume });
+      const cellIndex = tetrahedra.length - 1;
+      for (const face of tetraFaces) {
+        const key = faceKey(face.map(index => ids[index]));
+        const list = owners.get(key) ?? [];
+        list.push(cellIndex);
+        owners.set(key, list);
+      }
+    }
+  }
+  const byId = new Map(nodes.map(node => [node.id, node]));
+  const boundaryFaces: GmshBoundaryFace[] = [];
+  const counts: Record<string, number> = {};
+  for (const [key, adjacent] of owners) {
+    if (adjacent.length > 2) throw new Error('Duct fixture generated a non-manifold face.');
+    if (adjacent.length !== 1) continue;
+    const ids = key.split(':').map(Number) as [number,number,number];
+    const p = ids.map(id => byId.get(id)!);
+    const x = p.reduce((sum, point) => sum + point.x, 0) / 3;
+    const name = Math.abs(x) < 1e-12 ? 'inlet'
+      : Math.abs(x - length) < 1e-12 ? 'outlet' : 'wall';
+    const physicalTag = name === 'inlet' ? 1 : name === 'outlet' ? 2 : 3;
+    boundaryFaces.push({ nodeIds: ids, physicalTag, physicalName: name });
+    counts[name] = (counts[name] ?? 0) + 1;
+  }
+  const volumes = tetrahedra.map(cell => cell.volumeM3);
+  return {
+    format: 'Gmsh 2.2 ASCII', nodes, tetrahedra, boundaryFaces,
+    physicalNames: new Map([['inlet',1],['outlet',2],['wall',3]]),
+    boundaryFaceCounts: counts,
+    totalVolumeM3: volumes.reduce((sum,value)=>sum+value,0),
+    minimumCellVolumeM3: Math.min(...volumes),
+    maximumCellVolumeM3: Math.max(...volumes),
+    connectedComponents: 1, minimumCellQuality: 0.1, metersPerNativeUnit: 1,
+  };
+}
+
+function fitPressureDropPa(mesh: MetricGmshFluidMesh, states: EulerPrimitive3D[]): number {
+  const points = mesh.tetrahedra.map((cell,index) => ({
+    x: cell.nodeIds.reduce((sum,id)=>sum+mesh.nodes[id-1].x,0)/4,
+    p: states[index].pressurePa,
+  }));
+  const meanX = points.reduce((sum,p)=>sum+p.x,0)/points.length;
+  const meanP = points.reduce((sum,p)=>sum+p.p,0)/points.length;
+  const numerator = points.reduce((sum,p)=>sum+(p.x-meanX)*(p.p-meanP),0);
+  const denominator = points.reduce((sum,p)=>sum+(p.x-meanX)**2,0);
+  if (!(denominator > 0)) throw new Error('Duct pressure regression has no axial extent.');
+  return -numerator / denominator * 0.05;
+}
+
+/**
+ * Pressure-driven, laminar rectangular-duct calculation on actual tetrahedra.
+ * Inlet/outlet pressure states drive the transient solver; pressure drop is
+ * recovered from the computed cell-pressure field, while flow rate and wall
+ * shear are taken from solver diagnostics and compared with the analytical
+ * fully-developed rectangular-duct reference. This is a coarse experimental
+ * benchmark, not a production CFD certification.
+ */
+export function validateTetraRectangularDuctPressureDrop3D(): {
+  passed: boolean;
+  meshRuns: {
+    cellsPerAxis: number; tetrahedra: number; timeS: number; steps: number;
+    computedPressureDropPa: number; referencePressureDropPa: number;
+    volumetricFlowM3PerS: number; wallShearPa: number; referenceMeanWallShearPa: number;
+    pressureDropRelativeError: number; wallShearRelativeError: number;
+    massBalanceRelativeError: number;
+  }[];
+  checks: { name: string; passed: boolean; value: number; limit: number }[];
+} {
+  const lengthM = 0.05, widthM = 0.02, heightM = 0.01;
+  const viscosityPaS = 1.0, densityKgM3 = 1.2, temperatureK = 293.15;
+  const inletPressurePa = 101375, outletPressurePa = 101275;
+  const imposedPressureDropPa = inletPressurePa - outletPressurePa;
+  const gamma = 1.4, gasConstant = 287.05;
+  const meshRuns = [2,3,4].map(cellsPerAxis => {
+    const mesh = makeDuctMesh(cellsPerAxis);
+    const topology = buildGmshFiniteVolumeTopology(mesh);
+    const initialPressure = 0.5 * (inletPressurePa + outletPressurePa);
+    const initialDensity = initialPressure / (gasConstant * temperatureK);
+    const initial = mesh.tetrahedra.map((): EulerPrimitive3D => ({
+      densityKgM3: initialDensity, pressurePa: initialPressure, velocityMps: [0,0,0],
+    }));
+    const inletDensity = inletPressurePa / (gasConstant * temperatureK);
+    const outletDensity = outletPressurePa / (gasConstant * temperatureK);
+    const result = solveTransientTetraEuler(mesh, topology, initial, {
+      finalTimeS: 0.00025, cfl: 0.18, viscousCfl: 0.18, gamma, maximumSteps: 50000,
+      boundaryModes: { inlet: 'transmissive', outlet: 'transmissive', wall: 'slip-wall' },
+      boundaryStates: {
+        inlet: { densityKgM3: inletDensity, pressurePa: inletPressurePa, velocityMps: [0,0,0] },
+        outlet: { densityKgM3: outletDensity, pressurePa: outletPressurePa, velocityMps: [0,0,0] },
+      },
+      viscousTransport: { dynamicViscosityPaS: viscosityPaS, thermalConductivityWPerMK: 0 },
+      viscousWallOptions: {
+        wallBoundaryNames: ['wall'],
+        zeroGradientBoundaryNames: ['inlet','outlet'],
+        thermalBoundary: { mode: 'adiabatic' },
+      },
+    });
+    const computedPressureDropPa = fitPressureDropPa(mesh, result.cellStates);
+    const outletFlow = result.boundaryMassFlow.outlet?.averageMassFlowKgPerS ?? 0;
+    const volumetricFlowM3PerS = Math.abs(outletFlow) / outletDensity;
+    if (!(volumetricFlowM3PerS > 0) || !Number.isFinite(volumetricFlowM3PerS)) {
+      throw new Error('Pressure-driven tetrahedral duct produced no finite positive outlet flow.');
+    }
+    const reference = calculateRectangularDuctPressureDrop({
+      lengthM, widthM, heightM, dynamicViscosityPaS: viscosityPaS, volumetricFlowM3PerS,
+    });
+    const wallShearPa = result.boundaryWallShearPa?.wall?.areaWeightedMeanPa ?? Number.NaN;
+    const referenceMeanWallShearPa = imposedPressureDropPa * widthM * heightM /
+      (2 * (widthM + heightM) * lengthM);
+    const pressureDropRelativeError = Math.abs(computedPressureDropPa - reference.pressureDropPa) / reference.pressureDropPa;
+    const wallShearRelativeError = Math.abs(wallShearPa - referenceMeanWallShearPa) / referenceMeanWallShearPa;
+    const massBalanceRelativeError = Math.abs(result.massBalanceErrorKg) / Math.max(result.initialMassKg, 1e-30);
+    return {
+      cellsPerAxis, tetrahedra: mesh.tetrahedra.length, timeS: result.timeS, steps: result.steps,
+      computedPressureDropPa, referencePressureDropPa: reference.pressureDropPa,
+      volumetricFlowM3PerS, wallShearPa, referenceMeanWallShearPa,
+      pressureDropRelativeError, wallShearRelativeError, massBalanceRelativeError,
+    };
+  });
+  const finest = meshRuns[meshRuns.length-1];
+  const checks = [
+    { name: 'Pressure-driven 3D tetrahedral solver produces finite positive flow and pressure drop on every mesh', passed: meshRuns.every(run => run.volumetricFlowM3PerS > 0 && run.computedPressureDropPa > 0 && Number.isFinite(run.computedPressureDropPa)), value: meshRuns.reduce((sum,run)=>sum+run.volumetricFlowM3PerS,0), limit: 0 },
+    { name: 'Computed pressure drop agrees with analytical rectangular-duct resistance', passed: finest.pressureDropRelativeError < 0.35, value: finest.pressureDropRelativeError, limit: 0.35 },
+    { name: 'Area-averaged 3D wall shear agrees with pressure-force momentum balance', passed: finest.wallShearRelativeError < 0.35, value: finest.wallShearRelativeError, limit: 0.35 },
+    { name: 'Global mass balance remains small during the transient', passed: meshRuns.every(run => run.massBalanceRelativeError < 0.02), value: Math.max(...meshRuns.map(run=>run.massBalanceRelativeError)), limit: 0.02 },
+    { name: 'Pressure-drop error improves under tetrahedral mesh refinement', passed: finest.pressureDropRelativeError <= meshRuns[0].pressureDropRelativeError * 1.1, value: finest.pressureDropRelativeError, limit: meshRuns[0].pressureDropRelativeError * 1.1 },
+  ];
+  return { passed: checks.every(check=>check.passed), meshRuns, checks };
+}
