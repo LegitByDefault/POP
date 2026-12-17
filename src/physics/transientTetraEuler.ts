@@ -46,6 +46,8 @@ export type TransientTetraEulerResult = {
   boundaryPressurePa: Record<string, { areaM2: number; areaWeightedMeanPa: number; minimumPa: number; maximumPa: number; faceCount: number }>;
   /** Time-integrated outward mass flow and its simulation-time average, grouped by exterior boundary. */
   boundaryMassFlow: Record<string, { areaM2: number; netMassOutflowKg: number; averageMassFlowKgPerS: number; faceCount: number }>;
+  /** Area-weighted and peak tangential viscous traction on each named solid wall, in Pa. */
+  boundaryWallShearPa?: Record<string, { areaM2: number; areaWeightedMeanPa: number; maximumPa: number; faceCount: number }>;
   /** Present only when constant-property laminar transport is enabled. */
   viscousTimeStepLimitS?: number;
   maximumViscousMomentumFluxMagnitude?: number;
@@ -86,7 +88,7 @@ function residuals(
   topology: GmshFiniteVolumeTopology,
   states: EulerPrimitive3D[],
   options: Required<Pick<TransientTetraEulerOptions, 'gamma'>> & Pick<TransientTetraEulerOptions, 'boundaryModes' | 'boundaryStates' | 'viscousTransport' | 'viscousWallOptions'>,
-): { residual: EulerConserved3D[]; boundaryMassOutflow: number; boundaryMassOutflowByName: Map<string, number>; maxWave: number; maxViscousMomentumFlux: number } {
+): { residual: EulerConserved3D[]; boundaryMassOutflow: number; boundaryMassOutflowByName: Map<string, number>; maxWave: number; maxViscousMomentumFlux: number; viscousIntegratedFaceFluxes?: EulerConserved3D[] } {
   const residual = states.map(() => [0, 0, 0, 0, 0] as EulerConserved3D);
   let boundaryMassOutflow = 0;
   const boundaryMassOutflowByName = new Map<string, number>();
@@ -116,6 +118,7 @@ function residuals(
     }
   }
   let maxViscousMomentumFlux = 0;
+  let viscousIntegratedFaceFluxes: EulerConserved3D[] | undefined;
   if (options.viscousTransport) {
     const stencils = buildTetraWallGradientStencils3D(
       mesh, topology, states, options.viscousWallOptions,
@@ -145,9 +148,10 @@ function residuals(
       for (let component = 0; component < 5; component++) residual[cell][component] += cellResidual[component];
     });
     maxViscousMomentumFlux = viscous.maximumViscousMomentumFluxMagnitude;
+    viscousIntegratedFaceFluxes = viscous.integratedFaceFluxes;
   }
   if (mesh.tetrahedra.length !== states.length) throw new Error('Mesh and flow-state cell counts differ.');
-  return { residual, boundaryMassOutflow, boundaryMassOutflowByName, maxWave, maxViscousMomentumFlux };
+  return { residual, boundaryMassOutflow, boundaryMassOutflowByName, maxWave, maxViscousMomentumFlux, viscousIntegratedFaceFluxes };
 }
 
 function advance(
@@ -394,6 +398,35 @@ export function solveTransientTetraEuler(
   });
   const boundaryPressurePa: TransientTetraEulerResult['boundaryPressurePa'] = {};
   const boundaryMassFlow: TransientTetraEulerResult['boundaryMassFlow'] = {};
+  const boundaryWallShearPa: NonNullable<TransientTetraEulerResult['boundaryWallShearPa']> = {};
+  if (input.viscousTransport) {
+    const finalViscous = residuals(mesh, topology, states, residualOptions).viscousIntegratedFaceFluxes ?? [];
+    const wallNames = new Set(input.viscousWallOptions?.wallBoundaryNames ?? ['wall', 'piston']);
+    const shearSums = new Map<string, { areaM2: number; areaWeightedShearPa: number; maximumPa: number; faceCount: number }>();
+    topology.faces.forEach((face, index) => {
+      if (face.neighborCell !== null || !wallNames.has(face.boundaryName ?? '')) return;
+      const flux = finalViscous[index];
+      if (!flux) return;
+      const traction = [flux[1], flux[2], flux[3]].map(value => value / face.areaM2);
+      const normalTraction = traction.reduce((sum, value, axis) => sum + value * face.outwardNormal[axis], 0);
+      const shearPa = Math.hypot(...traction.map((value, axis) => value - normalTraction * face.outwardNormal[axis]));
+      const name = face.boundaryName ?? 'wall';
+      const entry = shearSums.get(name) ?? { areaM2: 0, areaWeightedShearPa: 0, maximumPa: 0, faceCount: 0 };
+      entry.areaM2 += face.areaM2;
+      entry.areaWeightedShearPa += shearPa * face.areaM2;
+      entry.maximumPa = Math.max(entry.maximumPa, shearPa);
+      entry.faceCount++;
+      shearSums.set(name, entry);
+    });
+    for (const [name, entry] of shearSums) {
+      boundaryWallShearPa[name] = {
+        areaM2: entry.areaM2,
+        areaWeightedMeanPa: entry.areaWeightedShearPa / entry.areaM2,
+        maximumPa: entry.maximumPa,
+        faceCount: entry.faceCount,
+      };
+    }
+  }
   for (const [name, geometry] of boundaryGeometry) {
     const netMassOutflowKg = integratedBoundaryMassOutflow.get(name) ?? 0;
     boundaryMassFlow[name] = {
@@ -423,7 +456,7 @@ export function solveTransientTetraEuler(
     maximumWaveSpeedMps,
     boundaryPressurePa,
     boundaryMassFlow,
-    ...(input.viscousTransport ? { viscousTimeStepLimitS: minimumViscousTimeStepS, maximumViscousMomentumFluxMagnitude } : {}),
+    ...(input.viscousTransport ? { boundaryWallShearPa, viscousTimeStepLimitS: minimumViscousTimeStepS, maximumViscousMomentumFluxMagnitude } : {}),
   };
 }
 
