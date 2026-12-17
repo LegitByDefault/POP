@@ -121,15 +121,11 @@ export function validateTetraRectangularDuctPressureDrop3D(): {
     const initial = mesh.tetrahedra.map((): EulerPrimitive3D => ({
       densityKgM3: initialDensity, pressurePa: initialPressure, velocityMps: [0,0,0],
     }));
-    const inletDensity = inletPressurePa / (gasConstant * temperatureK);
     const outletDensity = outletPressurePa / (gasConstant * temperatureK);
     const result = solveTransientTetraEuler(mesh, topology, initial, {
       finalTimeS: simulationDurationS, cfl: 0.18, viscousCfl: 0.18, gamma, maximumSteps: 200000,
       boundaryModes: { inlet: 'transmissive', outlet: 'transmissive', wall: 'slip-wall' },
-      boundaryStates: {
-        inlet: { densityKgM3: inletDensity, pressurePa: inletPressurePa, velocityMps: [0,0,0] },
-        outlet: { densityKgM3: outletDensity, pressurePa: outletPressurePa, velocityMps: [0,0,0] },
-      },
+      boundaryPressuresPa: { inlet: inletPressurePa, outlet: outletPressurePa },
       viscousTransport: { dynamicViscosityPaS: viscosityPaS, thermalConductivityWPerMK: 0 },
       viscousWallOptions: {
         wallBoundaryNames: ['wall'],
@@ -143,7 +139,7 @@ export function validateTetraRectangularDuctPressureDrop3D(): {
     const finalOutletMassFlowKgPerS = topology.faces.reduce((sum, face) => {
       if (face.neighborCell !== null || face.boundaryName !== 'outlet') return sum;
       const left = result.cellStates[face.ownerCell];
-      const right = { densityKgM3: outletDensity, pressurePa: outletPressurePa, velocityMps: [0,0,0] as [number,number,number] };
+      const right = { ...left, pressurePa: outletPressurePa };
       return sum + rusanovEulerFlux3D(left, right, face.outwardNormal, gamma).flux[0] * face.areaM2;
     }, 0);
     const volumetricFlowM3PerS = Math.abs(finalOutletMassFlowKgPerS) / outletDensity;
@@ -183,10 +179,7 @@ export function validateTetraRectangularDuctPressureDrop3D(): {
     const result = solveTransientTetraEuler(timeStepMesh, timeStepTopology, timeStepInitial, {
       finalTimeS: simulationDurationS, cfl, viscousCfl: cfl, gamma, maximumSteps: 200000,
       boundaryModes: { inlet: 'transmissive', outlet: 'transmissive', wall: 'slip-wall' },
-      boundaryStates: {
-        inlet: { densityKgM3: inletPressurePa / (gasConstant * temperatureK), pressurePa: inletPressurePa, velocityMps: [0,0,0] },
-        outlet: { densityKgM3: outletPressurePa / (gasConstant * temperatureK), pressurePa: outletPressurePa, velocityMps: [0,0,0] },
-      },
+      boundaryPressuresPa: { inlet: inletPressurePa, outlet: outletPressurePa },
       viscousTransport: { dynamicViscosityPaS: viscosityPaS, thermalConductivityWPerMK: 0 },
       viscousWallOptions: {
         wallBoundaryNames: ['wall'], zeroGradientBoundaryNames: ['inlet','outlet'],
@@ -199,7 +192,7 @@ export function validateTetraRectangularDuctPressureDrop3D(): {
     const finalMassFlow = timeStepTopology.faces.reduce((sum, face) => {
       if (face.neighborCell !== null || face.boundaryName !== 'outlet') return sum;
       const left = result.cellStates[face.ownerCell];
-      const right = { densityKgM3: outletDensity, pressurePa: outletPressurePa, velocityMps: [0,0,0] as [number,number,number] };
+      const right = { ...left, pressurePa: outletPressurePa };
       return sum + rusanovEulerFlux3D(left, right, face.outwardNormal, gamma).flux[0] * face.areaM2;
     }, 0);
     return {
