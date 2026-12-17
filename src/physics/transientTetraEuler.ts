@@ -31,6 +31,8 @@ export type TransientTetraEulerResult = {
   maximumWaveSpeedMps: number;
   /** Final adjacent-cell static-pressure summaries by named exterior boundary. */
   boundaryPressurePa: Record<string, { areaM2: number; areaWeightedMeanPa: number; minimumPa: number; maximumPa: number; faceCount: number }>;
+  /** Time-integrated outward mass flow and its simulation-time average, grouped by exterior boundary. */
+  boundaryMassFlow: Record<string, { areaM2: number; netMassOutflowKg: number; averageMassFlowKgPerS: number; faceCount: number }>;
 };
 
 const DEFAULT_GAMMA = 1.4;
@@ -68,9 +70,10 @@ function residuals(
   topology: GmshFiniteVolumeTopology,
   states: EulerPrimitive3D[],
   options: Required<Pick<TransientTetraEulerOptions, 'gamma'>> & Pick<TransientTetraEulerOptions, 'boundaryModes' | 'boundaryStates'>,
-): { residual: EulerConserved3D[]; boundaryMassOutflow: number; maxWave: number } {
+): { residual: EulerConserved3D[]; boundaryMassOutflow: number; boundaryMassOutflowByName: Map<string, number>; maxWave: number } {
   const residual = states.map(() => [0, 0, 0, 0, 0] as EulerConserved3D);
   let boundaryMassOutflow = 0;
+  const boundaryMassOutflowByName = new Map<string, number>();
   let maxWave = 0;
   for (const face of topology.faces) {
     const left = states[face.ownerCell];
@@ -90,10 +93,14 @@ function residuals(
       residual[face.ownerCell][component] += integrated[component];
       if (face.neighborCell !== null) residual[face.neighborCell][component] -= integrated[component];
     }
-    if (face.neighborCell === null) boundaryMassOutflow += integrated[0];
+    if (face.neighborCell === null) {
+      boundaryMassOutflow += integrated[0];
+      const name = face.boundaryName ?? 'wall';
+      boundaryMassOutflowByName.set(name, (boundaryMassOutflowByName.get(name) ?? 0) + integrated[0]);
+    }
   }
   if (mesh.tetrahedra.length !== states.length) throw new Error('Mesh and flow-state cell counts differ.');
-  return { residual, boundaryMassOutflow, maxWave };
+  return { residual, boundaryMassOutflow, boundaryMassOutflowByName, maxWave };
 }
 
 function advance(
@@ -253,6 +260,16 @@ export function solveTransientTetraEuler(
   let time = 0;
   let steps = 0;
   let netBoundaryMassOutflow = 0;
+  const integratedBoundaryMassOutflow = new Map<string, number>();
+  const boundaryGeometry = new Map<string, { areaM2: number; faceCount: number }>();
+  for (const face of topology.faces) {
+    if (face.neighborCell !== null) continue;
+    const name = face.boundaryName ?? 'wall';
+    const geometry = boundaryGeometry.get(name) ?? { areaM2: 0, faceCount: 0 };
+    geometry.areaM2 += face.areaM2;
+    geometry.faceCount++;
+    boundaryGeometry.set(name, geometry);
+  }
   let maximumWaveSpeedMps = 0;
 
   while (time < input.finalTimeS) {
@@ -280,7 +297,13 @@ export function solveTransientTetraEuler(
       ) as EulerConserved3D;
       return conservedToPrimitive(next, gamma);
     });
-    netBoundaryMassOutflow += 0.5 * dt * (current.boundaryMassOutflow + second.boundaryMassOutflow);
+    const integratedStepOutflow = 0.5 * dt * (current.boundaryMassOutflow + second.boundaryMassOutflow);
+    netBoundaryMassOutflow += integratedStepOutflow;
+    const boundaryNamesThisStep = new Set([...current.boundaryMassOutflowByName.keys(), ...second.boundaryMassOutflowByName.keys()]);
+    for (const name of boundaryNamesThisStep) {
+      const stepOutflow = 0.5 * dt * ((current.boundaryMassOutflowByName.get(name) ?? 0) + (second.boundaryMassOutflowByName.get(name) ?? 0));
+      integratedBoundaryMassOutflow.set(name, (integratedBoundaryMassOutflow.get(name) ?? 0) + stepOutflow);
+    }
     states = corrected;
     time += dt;
     steps++;
@@ -310,6 +333,16 @@ export function solveTransientTetraEuler(
     boundaryPressureAccumulators.set(name, summary);
   });
   const boundaryPressurePa: TransientTetraEulerResult['boundaryPressurePa'] = {};
+  const boundaryMassFlow: TransientTetraEulerResult['boundaryMassFlow'] = {};
+  for (const [name, geometry] of boundaryGeometry) {
+    const netMassOutflowKg = integratedBoundaryMassOutflow.get(name) ?? 0;
+    boundaryMassFlow[name] = {
+      areaM2: geometry.areaM2,
+      netMassOutflowKg,
+      averageMassFlowKgPerS: netMassOutflowKg / time,
+      faceCount: geometry.faceCount,
+    };
+  }
   for (const [name, summary] of boundaryPressureAccumulators) {
     boundaryPressurePa[name] = {
       areaM2: summary.areaM2,
@@ -329,6 +362,7 @@ export function solveTransientTetraEuler(
     massBalanceErrorKg: finalMassKg - initialMassKg + netBoundaryMassOutflow,
     maximumWaveSpeedMps,
     boundaryPressurePa,
+    boundaryMassFlow,
   };
 }
 
@@ -445,6 +479,8 @@ export function validateTransientTetraEuler(): { passed: boolean; checks: { name
     { name: 'Invalid boundary mode values are rejected', passed: (() => { try { solveTransientTetraEuler(mesh, topology, [initial], { finalTimeS: 1e-5, boundaryModes: { inlet: 'no-slip' as TetraBoundaryMode } }); return false; } catch { return true; } })(), value: 0, limit: 0 },
     { name: 'Nonphysical prescribed boundary states are rejected', passed: (() => { try { solveTransientTetraEuler(mesh, topology, [initial], { finalTimeS: 1e-5, boundaryStates: { inlet: { densityKgM3: -1, velocityMps: [0, 0, 0], pressurePa: 101325 } } }); return false; } catch { return true; } })(), value: 0, limit: 0 },
     { name: 'Named boundary pressure reports area-weighted static pressure and extrema', passed: Boolean(closed.boundaryPressurePa.inlet && Math.abs(closed.boundaryPressurePa.inlet.areaWeightedMeanPa - initial.pressurePa) < 1e-8 && Math.abs(closed.boundaryPressurePa.inlet.minimumPa - initial.pressurePa) < 1e-8 && Math.abs(closed.boundaryPressurePa.inlet.maximumPa - initial.pressurePa) < 1e-8 && closed.boundaryPressurePa.inlet.areaM2 > 0 && closed.boundaryPressurePa.inlet.faceCount > 0), value: closed.boundaryPressurePa.inlet?.areaWeightedMeanPa ?? 0, limit: initial.pressurePa },
+    { name: 'Named boundary mass-flow diagnostics include area, integrated flow, average rate, and face count', passed: Boolean(uniform.boundaryMassFlow.inlet && uniform.boundaryMassFlow.outlet && uniform.boundaryMassFlow.wall && uniform.boundaryMassFlow.inlet.areaM2 > 0 && uniform.boundaryMassFlow.inlet.faceCount === 1 && Number.isFinite(uniform.boundaryMassFlow.inlet.netMassOutflowKg) && Number.isFinite(uniform.boundaryMassFlow.inlet.averageMassFlowKgPerS)), value: uniform.boundaryMassFlow.inlet?.averageMassFlowKgPerS ?? 0, limit: Number.POSITIVE_INFINITY },
+    { name: 'Sum of named-boundary integrated mass flows matches global boundary outflow', passed: Math.abs(Object.values(uniform.boundaryMassFlow).reduce((sum, item) => sum + item.netMassOutflowKg, 0) - uniform.netBoundaryMassOutflowKg) < 1e-12, value: Math.abs(Object.values(uniform.boundaryMassFlow).reduce((sum, item) => sum + item.netMassOutflowKg, 0) - uniform.netBoundaryMassOutflowKg), limit: 1e-12 },
     { name: 'Density and pressure remain positive', passed: closed.minimumDensityKgM3 > 0 && closed.minimumPressurePa > 0 && uniform.minimumDensityKgM3 > 0 && uniform.minimumPressurePa > 0, value: Math.min(closed.minimumDensityKgM3, uniform.minimumPressurePa), limit: 0 },
     { name: 'Pressure disturbance propagates across a shared tetrahedral face', passed: coupledPressureChange > 1e-6 && coupledVelocity > 1e-8, value: coupledPressureChange, limit: 1e-6 },
     { name: 'Two-cell closed domain conserves total mass', passed: Math.abs(coupled.massChangeKg) < 1e-12, value: Math.abs(coupled.massChangeKg), limit: 1e-12 },
