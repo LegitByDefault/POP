@@ -96,3 +96,10 @@ The solver-preparation code now includes a deliberately limited Gmsh 2.2 ASCII p
 Gmsh node coordinates are kept in their native file unit until a user-confirmed length scale is applied. The SI conversion routine scales coordinates and volumes consistently; it does not guess whether a file uses metres, millimetres, or another unit. Binary Gmsh, other Gmsh versions, high-order tetrahedra, and quadrilateral boundary facets are rejected rather than silently misread.
 
 This is **mesh-ingestion groundwork only**. It is not yet connected to the import UI, does not generate a volume mesh from STL/OBJ/GLB/glTF surface models, does not calculate fluid fluxes, and does not constitute a 3D CFD solver. A parsed mesh still needs stronger cell-quality and domain-connectivity checks, a boundary-condition setup, a validated compressible finite-volume method, and coupled piston treatment before it can be used for a physical result.
+
+
+### Finite-volume mesh connectivity groundwork
+
+The mesh module now derives an oriented triangular face table from the SI-converted tetrahedra. Each face records its owner cell, optional neighbor cell, named boundary group, centroid, outward unit normal, and metric area. It also builds per-cell face-index lists and totals boundary areas by group. Regression checks cover SI cubic-volume scaling and the analytic surface area of a one-tetrahedron fixture.
+
+This provides geometric connectivity needed by a cell-centred finite-volume method; it still does **not** calculate mass, momentum, energy, pressure, or velocity fluxes. The face table has not yet been connected to a CFD time integrator or application UI.
