@@ -10,7 +10,7 @@ import {
 } from './physics/gmshFluidMesh';
 import { initializeTetraAir, validateTetraAirInitialization } from './physics/initialAir';
 import { solveTransientTetraEuler, validateTransientTetraEuler, type TransientTetraEulerResult } from './physics/transientTetraEuler';
-import { validateNewtonianViscousFlux3D, validateTetraGradientReconstruction3D, validateTetraCellGradientStencils3D } from './physics/tetraNavierStokes';
+import { validateNewtonianViscousFlux3D, validateTetraGradientReconstruction3D, validateTetraCellGradientStencils3D, validateTetraWallGradientStencils3D } from './physics/tetraNavierStokes';
 
 type LengthUnit = 'm' | 'cm' | 'mm';
 const scaleForUnit: Record<LengthUnit, number> = { m: 1, cm: 0.01, mm: 0.001 };
@@ -50,8 +50,9 @@ export default function FluidVolumeSolverPanel({ ambientPressureKPa }: { ambient
       const flux = validateNewtonianViscousFlux3D();
       const gradients = validateTetraGradientReconstruction3D();
       const meshStencils = validateTetraCellGradientStencils3D();
-      const checks = [...flux.checks, ...gradients.checks, ...meshStencils.checks];
-      const passed = flux.passed && gradients.passed && meshStencils.passed;
+      const wallStencils = validateTetraWallGradientStencils3D();
+      const checks = [...flux.checks, ...gradients.checks, ...meshStencils.checks, ...wallStencils.checks];
+      const passed = flux.passed && gradients.passed && meshStencils.passed && wallStencils.passed;
       setViscousValidation({ passed, checks });
       setError(passed ? '' : 'One or more viscous-kernel regression checks failed.');
     } catch (cause) {
