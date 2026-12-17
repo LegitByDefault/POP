@@ -102,4 +102,15 @@ This is **mesh-ingestion groundwork only**. It is not yet connected to the impor
 
 The mesh module now derives an oriented triangular face table from the SI-converted tetrahedra. Each face records its owner cell, optional neighbor cell, named boundary group, centroid, outward unit normal, and metric area. It also builds per-cell face-index lists and totals boundary areas by group. Regression checks cover SI cubic-volume scaling and the analytic surface area of a one-tetrahedron fixture.
 
-This provides geometric connectivity needed by a cell-centred finite-volume method; it still does **not** calculate mass, momentum, energy, pressure, or velocity fluxes. The face table has not yet been connected to a CFD time integrator or application UI.
+This provides geometric connectivity needed by a cell-centred finite-volume method. The subsequent flux-kernel milestone now evaluates inviscid Euler face fluxes on this topology, but there is still no 3D time integrator or application UI connection.
+
+
+# 3D tetrahedral Euler flux-kernel milestone
+
+A first 3D compressible-flow numerical kernel now evaluates the inviscid Euler equations on the SI tetrahedral finite-volume face topology. Each cell carries density, three velocity components, and static pressure; the kernel converts these primitive values to conservative mass, momentum, and total-energy states. It computes normal physical fluxes and a local Rusanov (local Lax-Friedrichs) numerical flux, integrates each flux by the actual triangular face area, and applies the same shared-face flux with opposite signs to its two adjacent cells.
+
+Named boundary faces use a transmissive copy of the adjacent cell state unless an explicit named boundary state is supplied to the kernel. This is a flux-operator default for numerical development, not a complete inlet/outlet/wall boundary-condition model. In particular, it does not yet implement no-slip viscous walls, pressure-controlled outlet treatment, time-dependent inlet histories, or moving piston boundaries.
+
+The initial regression fixtures check uniform-state geometric flux balance on one- and two-tetrahedron domains, finite acoustic wave-speed estimates, finite boundary mass flux, shared-face flux evaluation, and rejection of nonphysical negative-pressure states. These are kernel-level consistency checks, not shock-capturing, convergence, or experimental validation of a 3D flow solution.
+
+**Current scope:** the code can now calculate conservative inviscid 3D Euler face fluxes on an explicitly supplied tetrahedral fluid mesh. It does not yet advance those fluxes in time, produce a transient pressure field, calculate viscous/thermal wall losses, derive a fluid volume from imported surface geometry, or couple piston motion. It must not be presented as a calculated outlet pressure for an imported design.
