@@ -100,7 +100,7 @@ export default function FluidVolumeSolverPanel({ ambientPressureKPa }: { ambient
       setWallShear3DValidation(benchmark);
       setError(benchmark.passed ? '' : 'The 3D tetrahedral Couette wall-shear benchmark failed.');
     } catch (cause) {
-      setWallShear3DValidation({ passed: false, expectedShearPa: 0, measuredMeanShearPa: 0, relativeError: Infinity, faceCount: 0, checks: [{ name: cause instanceof Error ? cause.message : '3D wall-shear benchmark failed.', passed: false, value: 0, limit: 0 }] });
+      setWallShear3DValidation({ passed: false, expectedShearPa: 0, measuredMeanShearPa: 0, relativeError: Infinity, faceCount: 0, meshRuns: [], checks: [{ name: cause instanceof Error ? cause.message : '3D wall-shear benchmark failed.', passed: false, value: 0, limit: 0 }] });
       setError('3D tetrahedral Couette wall-shear benchmark could not complete.');
     }
   };
