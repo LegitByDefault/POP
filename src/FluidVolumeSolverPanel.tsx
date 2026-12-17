@@ -257,6 +257,10 @@ export default function FluidVolumeSolverPanel({ ambientPressureKPa }: { ambient
       {Object.entries(result.boundaryPressurePa).map(([name, pressure]) => <div className="metric" key={'p-' + name}><span>{name} · mean / min / max</span><b>{format(pressure.areaWeightedMeanPa / 1000, 4)} / {format(pressure.minimumPa / 1000, 4)} / {format(pressure.maximumPa / 1000, 4)} kPa</b></div>)}
       <p className="subtle"><strong>BOUNDARY MASS-FLOW REPORTS</strong> · time-integrated outward flow; negative values are net inward.</p>
       {Object.entries(result.boundaryMassFlow).map(([name, flow]) => <div className="metric" key={'m-' + name}><span>{name} · mean mass-flow rate</span><b>{format(flow.averageMassFlowKgPerS, 8)} kg/s</b></div>)}
+      {result.boundaryWallShearPa && <>
+        <p className="subtle"><strong>WALL SHEAR REPORTS</strong> · tangential viscous traction reconstructed from final wall-face fluxes.</p>
+        {Object.entries(result.boundaryWallShearPa).map(([name, shear]) => <div className="metric" key={'s-' + name}><span>{name} · area-weighted mean / peak shear</span><b>{format(shear.areaWeightedMeanPa, 5)} / {format(shear.maximumPa, 5)} Pa</b></div>)}
+      </>}
     </>}
     {error && <p className="error-text">{error}</p>}
   </div>;
