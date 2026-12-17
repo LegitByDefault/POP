@@ -35,7 +35,7 @@
       "icons/icon.ico"
     ],
     "shortDescription": "3D geometry and airflow visualization workspace",
-    "category": "Science",
+    "category": "Education",
     "windows": {
       "nsis": {
         "installMode": "currentUser",
