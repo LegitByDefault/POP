@@ -104,7 +104,16 @@ function residuals(
       const name = face.boundaryName ?? 'wall';
       const mode = options.boundaryModes?.[name] ?? (name === 'wall' || name === 'piston' ? 'slip-wall' : 'transmissive');
       if (mode === 'slip-wall') right = reflectNormalVelocity(left, face.outwardNormal);
-      else if (options.boundaryPressuresPa?.[name] !== undefined) right = { ...left, pressurePa: options.boundaryPressuresPa[name] };
+      else if (options.boundaryPressuresPa?.[name] !== undefined) {
+        // A finite-volume boundary flux uses the average of the interior and
+        // ghost pressure. Reflect about the prescribed face pressure so the
+        // numerical face pressure is the requested Dirichlet value.
+        const ghostPressurePa = 2 * options.boundaryPressuresPa[name] - left.pressurePa;
+        if (!Number.isFinite(ghostPressurePa) || ghostPressurePa <= 0) {
+          throw new Error(`Pressure boundary "${name}" cannot be imposed with a positive reflected ghost pressure.`);
+        }
+        right = { ...left, pressurePa: ghostPressurePa };
+      }
       else right = options.boundaryStates?.[name] ? options.boundaryStates[name]! : left;
     }
     const evaluated = rusanovEulerFlux3D(left, right, face.outwardNormal, options.gamma);
@@ -581,7 +590,20 @@ export function validateTransientTetraEuler(): { passed: boolean; checks: { name
   const viscousPressureChange = Math.max(...viscousCoupled.cellStates.map((state, cell) =>
     Math.abs(state.pressurePa - twoCellInitial[cell].pressurePa)
   ));
+  const pressureBoundaryTargetPa = 120000;
+  const pressureBoundaryInterior: EulerPrimitive3D = {
+    densityKgM3: 1.2, velocityMps: [0, 0, 0], pressurePa: 100000,
+  };
+  const pressureBoundaryGhost: EulerPrimitive3D = {
+    ...pressureBoundaryInterior,
+    pressurePa: 2 * pressureBoundaryTargetPa - pressureBoundaryInterior.pressurePa,
+  };
+  const pressureBoundaryFaceFlux = rusanovEulerFlux3D(
+    pressureBoundaryInterior, pressureBoundaryGhost, [1, 0, 0], DEFAULT_GAMMA,
+  ).flux[1];
+  const pressureBoundaryFaceErrorPa = Math.abs(pressureBoundaryFaceFlux - pressureBoundaryTargetPa);
   const checks = [
+    { name: 'Pressure-only ghost reflection imposes the requested face pressure', passed: pressureBoundaryFaceErrorPa < 1e-8, value: pressureBoundaryFaceErrorPa, limit: 1e-8 },
     { name: 'Time integration reaches the requested physical time', passed: Math.abs(closed.timeS - 1e-4) < 1e-15 && closed.steps > 0, value: closed.timeS, limit: 1e-4 },
     { name: 'Quiescent slip-wall gas remains in equilibrium', passed: equilibriumDrift < 1e-8, value: equilibriumDrift, limit: 1e-8 },
     { name: 'Uniform transmissive flow is preserved', passed: uniformDrift < 1e-8, value: uniformDrift, limit: 1e-8 },
