@@ -136,6 +136,44 @@ export function solveTransientTetraEuler(
       mesh.tetrahedra.some(cell => !Number.isFinite(cell.volumeM3) || cell.volumeM3 <= 0)) {
     throw new Error('A valid SI tetrahedral mesh, topology, and one initial state per cell are required.');
   }
+  // Independently reconstruct tetrahedron volumes from SI node coordinates.
+  // This prevents inconsistent volume metadata from corrupting CFL and mass updates.
+  if (!Number.isFinite(mesh.metersPerNativeUnit) || mesh.metersPerNativeUnit <= 0 ||
+      !Number.isFinite(mesh.totalVolumeM3) || mesh.totalVolumeM3 <= 0) {
+    throw new Error('SI mesh unit scale and total volume must be finite and positive.');
+  }
+  const nodeById = new Map<number, (typeof mesh.nodes)[number]>();
+  for (const node of mesh.nodes) {
+    if (!Number.isInteger(node.id) || node.id <= 0 ||
+        ![node.x, node.y, node.z].every(Number.isFinite) || nodeById.has(node.id)) {
+      throw new Error('SI mesh contains invalid, non-finite, or duplicate node records.');
+    }
+    nodeById.set(node.id, node);
+  }
+  const determinant3 = (a: number[], b: number[], c: number[]) =>
+    a[0] * (b[1] * c[2] - b[2] * c[1]) -
+    a[1] * (b[0] * c[2] - b[2] * c[0]) +
+    a[2] * (b[0] * c[1] - b[1] * c[0]);
+  let reconstructedTotalVolumeM3 = 0;
+  for (const cell of mesh.tetrahedra) {
+    if (new Set(cell.nodeIds).size !== 4) throw new Error('A tetrahedron contains repeated node IDs.');
+    const points = cell.nodeIds.map(id => nodeById.get(id));
+    if (points.some(point => !point)) throw new Error('A tetrahedron references a missing mesh node.');
+    const [a, b, c, d] = points as NonNullable<(typeof points)[number]>[];
+    const ab = [b.x-a.x, b.y-a.y, b.z-a.z];
+    const ac = [c.x-a.x, c.y-a.y, c.z-a.z];
+    const ad = [d.x-a.x, d.y-a.y, d.z-a.z];
+    const geometricVolume = Math.abs(determinant3(ab, ac, ad)) / 6;
+    if (!Number.isFinite(geometricVolume) || geometricVolume <= 0 ||
+        Math.abs(cell.volumeM3 - geometricVolume) > 1e-8 * Math.max(cell.volumeM3, geometricVolume)) {
+      throw new Error('Tetrahedron volume metadata does not match its SI node coordinates.');
+    }
+    reconstructedTotalVolumeM3 += geometricVolume;
+  }
+  if (Math.abs(mesh.totalVolumeM3 - reconstructedTotalVolumeM3) >
+      1e-8 * Math.max(mesh.totalVolumeM3, reconstructedTotalVolumeM3)) {
+    throw new Error('Mesh total volume does not match the sum of its geometric tetrahedron volumes.');
+  }
   // Reject stale or malformed topology before flux assembly. Each face must
   // appear exactly once for its owner and once for its neighbor, if present.
   const faceMembership = topology.faces.map(() => ({ owner: 0, neighbor: 0 }));
@@ -369,6 +407,9 @@ export function validateTransientTetraEuler(): { passed: boolean; checks: { name
     { name: 'Inconsistent reciprocal face signs are rejected', passed: (() => { try { solveTransientTetraEuler(mesh, { ...topology, cellFaceOrientations: [[1, -1, 1, 1]] }, [initial], { finalTimeS: 1e-5 }); return false; } catch { return true; } })(), value: 0, limit: 0 },
     { name: 'Duplicate cell-face membership is rejected', passed: (() => { try { solveTransientTetraEuler(mesh, { ...topology, cellFaceIndices: [[0, 0, 1, 2, 3]], cellFaceOrientations: [[1, 1, 1, 1, 1]] }, [initial], { finalTimeS: 1e-5 }); return false; } catch { return true; } })(), value: 0, limit: 0 },
     { name: 'Stale face geometry is rejected', passed: (() => { try { const altered = { ...topology, faces: topology.faces.map((face, index) => index === 0 ? { ...face, areaM2: face.areaM2 * 1.01 } : face) }; solveTransientTetraEuler(mesh, altered, [initial], { finalTimeS: 1e-5 }); return false; } catch { return true; } })(), value: 0, limit: 0 },
+    { name: 'Tetrahedron volume metadata must match node geometry', passed: (() => { try { solveTransientTetraEuler({ ...mesh, tetrahedra: [{ ...mesh.tetrahedra[0], volumeM3: 0.2 }], totalVolumeM3: 0.2 }, topology, [initial], { finalTimeS: 1e-5 }); return false; } catch { return true; } })(), value: 0, limit: 0 },
+    { name: 'Repeated tetrahedron node IDs are rejected', passed: (() => { try { solveTransientTetraEuler({ ...mesh, tetrahedra: [{ ...mesh.tetrahedra[0], nodeIds: [1, 2, 2, 4] }] }, topology, [initial], { finalTimeS: 1e-5 }); return false; } catch { return true; } })(), value: 0, limit: 0 },
+    { name: 'Missing tetrahedron node references are rejected', passed: (() => { try { solveTransientTetraEuler({ ...mesh, tetrahedra: [{ ...mesh.tetrahedra[0], nodeIds: [1, 2, 3, 99] }] }, topology, [initial], { finalTimeS: 1e-5 }); return false; } catch { return true; } })(), value: 0, limit: 0 },
     { name: 'Unknown boundary groups are rejected', passed: (() => { try { solveTransientTetraEuler(mesh, topology, [initial], { finalTimeS: 1e-5, boundaryModes: { inelt: 'transmissive' } as Record<string, TetraBoundaryMode> }); return false; } catch { return true; } })(), value: 0, limit: 0 },
     { name: 'Invalid boundary mode values are rejected', passed: (() => { try { solveTransientTetraEuler(mesh, topology, [initial], { finalTimeS: 1e-5, boundaryModes: { inlet: 'no-slip' as TetraBoundaryMode } }); return false; } catch { return true; } })(), value: 0, limit: 0 },
     { name: 'Nonphysical prescribed boundary states are rejected', passed: (() => { try { solveTransientTetraEuler(mesh, topology, [initial], { finalTimeS: 1e-5, boundaryStates: { inlet: { densityKgM3: -1, velocityMps: [0, 0, 0], pressurePa: 101325 } } }); return false; } catch { return true; } })(), value: 0, limit: 0 },
