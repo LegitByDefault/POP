@@ -165,6 +165,22 @@ export function solveTransientTetraEuler(
       throw new Error('Finite-volume face geometry or cell adjacency is invalid.');
     }
   });
+  const boundaryNames = new Set(topology.faces
+    .filter(face => face.neighborCell === null)
+    .map(face => face.boundaryName ?? 'wall'));
+  for (const [name, mode] of Object.entries(input.boundaryModes ?? {})) {
+    if (!boundaryNames.has(name)) throw new Error(`Boundary mode references unknown boundary group "${name}".`);
+    if (mode !== 'transmissive' && mode !== 'slip-wall') {
+      throw new Error(`Unsupported boundary mode for "${name}".`);
+    }
+  }
+  for (const [name, state] of Object.entries(input.boundaryStates ?? {})) {
+    if (!boundaryNames.has(name)) throw new Error(`Boundary state references unknown boundary group "${name}".`);
+    if ((input.boundaryModes?.[name] ?? (name === 'wall' || name === 'piston' ? 'slip-wall' : 'transmissive')) !== 'transmissive') {
+      throw new Error(`A prescribed flow state cannot be combined with slip-wall mode for "${name}".`);
+    }
+    primitiveToConserved3D(state, gamma);
+  }
   // Verify that the supplied face geometry and connectivity are the ones
   // generated from this exact SI mesh, not merely a self-consistent stale copy.
   const expectedTopology = buildGmshFiniteVolumeTopology(mesh);
@@ -353,6 +369,9 @@ export function validateTransientTetraEuler(): { passed: boolean; checks: { name
     { name: 'Inconsistent reciprocal face signs are rejected', passed: (() => { try { solveTransientTetraEuler(mesh, { ...topology, cellFaceOrientations: [[1, -1, 1, 1]] }, [initial], { finalTimeS: 1e-5 }); return false; } catch { return true; } })(), value: 0, limit: 0 },
     { name: 'Duplicate cell-face membership is rejected', passed: (() => { try { solveTransientTetraEuler(mesh, { ...topology, cellFaceIndices: [[0, 0, 1, 2, 3]], cellFaceOrientations: [[1, 1, 1, 1, 1]] }, [initial], { finalTimeS: 1e-5 }); return false; } catch { return true; } })(), value: 0, limit: 0 },
     { name: 'Stale face geometry is rejected', passed: (() => { try { const altered = { ...topology, faces: topology.faces.map((face, index) => index === 0 ? { ...face, areaM2: face.areaM2 * 1.01 } : face) }; solveTransientTetraEuler(mesh, altered, [initial], { finalTimeS: 1e-5 }); return false; } catch { return true; } })(), value: 0, limit: 0 },
+    { name: 'Unknown boundary groups are rejected', passed: (() => { try { solveTransientTetraEuler(mesh, topology, [initial], { finalTimeS: 1e-5, boundaryModes: { inelt: 'transmissive' } as Record<string, TetraBoundaryMode> }); return false; } catch { return true; } })(), value: 0, limit: 0 },
+    { name: 'Invalid boundary mode values are rejected', passed: (() => { try { solveTransientTetraEuler(mesh, topology, [initial], { finalTimeS: 1e-5, boundaryModes: { inlet: 'no-slip' as TetraBoundaryMode } }); return false; } catch { return true; } })(), value: 0, limit: 0 },
+    { name: 'Nonphysical prescribed boundary states are rejected', passed: (() => { try { solveTransientTetraEuler(mesh, topology, [initial], { finalTimeS: 1e-5, boundaryStates: { inlet: { densityKgM3: -1, velocityMps: [0, 0, 0], pressurePa: 101325 } } }); return false; } catch { return true; } })(), value: 0, limit: 0 },
     { name: 'Density and pressure remain positive', passed: closed.minimumDensityKgM3 > 0 && closed.minimumPressurePa > 0 && uniform.minimumDensityKgM3 > 0 && uniform.minimumPressurePa > 0, value: Math.min(closed.minimumDensityKgM3, uniform.minimumPressurePa), limit: 0 },
     { name: 'Pressure disturbance propagates across a shared tetrahedral face', passed: coupledPressureChange > 1e-6 && coupledVelocity > 1e-8, value: coupledPressureChange, limit: 1e-6 },
     { name: 'Two-cell closed domain conserves total mass', passed: Math.abs(coupled.massChangeKg) < 1e-12, value: Math.abs(coupled.massChangeKg), limit: 1e-12 },
