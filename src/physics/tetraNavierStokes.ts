@@ -322,3 +322,142 @@ export function validateTetraCellGradientStencils3D(): {
   ];
   return { passed: checks.every(check => check.passed), checks };
 }
+
+
+export type WallThermalBoundary3D =
+  | { mode: 'adiabatic' }
+  | { mode: 'isothermal'; temperatureK: number };
+
+export type TetraWallGradientOptions3D = {
+  wallBoundaryNames?: string[];
+  wallVelocityMps?: [number, number, number];
+  thermalBoundary?: WallThermalBoundary3D;
+};
+
+/**
+ * Add reflected ghost samples for explicitly tagged stationary/moving solid
+ * walls. Velocity uses a mirror state about the wall velocity (no-slip);
+ * temperature is either mirrored for zero normal heat flux or mirrored about
+ * an explicitly supplied isothermal wall temperature. No inlet/outlet ghost
+ * states are fabricated. Rank-deficient resulting stencils still fail in the
+ * least-squares reconstruction rather than receiving a guessed gradient.
+ */
+export function buildTetraWallGradientStencils3D(
+  mesh: import('./gmshFluidMesh').MetricGmshFluidMesh,
+  topology: import('./gmshFluidMesh').GmshFiniteVolumeTopology,
+  states: EulerPrimitive3D[],
+  options: TetraWallGradientOptions3D = {},
+): TetraCellGradientStencil3D[] {
+  const base = buildTetraCellGradientStencils3D(mesh, topology, states);
+  const wallNames = new Set(options.wallBoundaryNames ?? ['wall', 'piston']);
+  const wallVelocity = options.wallVelocityMps ?? [0, 0, 0];
+  const thermal = options.thermalBoundary ?? { mode: 'adiabatic' as const };
+  const gasConstant = 287.05;
+  if (!wallVelocity.every(Number.isFinite) ||
+      (thermal.mode !== 'adiabatic' && thermal.mode !== 'isothermal') ||
+      (thermal.mode === 'isothermal' && (!Number.isFinite(thermal.temperatureK) || thermal.temperatureK <= 0))) {
+    throw new RangeError('Wall gradient conditions require finite wall velocity and a valid thermal boundary condition.');
+  }
+  const nodes = new Map(mesh.nodes.map(node => [node.id, node]));
+  const centers = base.map(stencil => stencil.centerM);
+  const output = base.map(stencil => ({ ...stencil, samples: [...stencil.samples] }));
+  for (const face of topology.faces) {
+    if (face.neighborCell !== null || !wallNames.has(face.boundaryName ?? '')) continue;
+    const cellIndex = face.ownerCell;
+    if (!Number.isInteger(cellIndex) || cellIndex < 0 || cellIndex >= states.length ||
+        !face.centerM.every(Number.isFinite) || !face.outwardNormal.every(Number.isFinite) ||
+        Math.abs(Math.hypot(...face.outwardNormal) - 1) > 1e-8) {
+      throw new Error('Wall gradient topology contains invalid face geometry or owner-cell index.');
+    }
+    const center = centers[cellIndex];
+    const signedDistance = center.reduce((sum, value, axis) =>
+      sum + (value - face.centerM[axis]) * face.outwardNormal[axis], 0);
+    if (!Number.isFinite(signedDistance) || Math.abs(signedDistance) <= 1e-14) {
+      throw new Error('Wall face is coincident with its owner-cell centroid; cannot construct a reflected ghost sample.');
+    }
+    const positionM = center.map((value, axis) =>
+      value - 2 * signedDistance * face.outwardNormal[axis]
+    ) as [number, number, number];
+    const owner = states[cellIndex];
+    if (!Number.isFinite(owner.densityKgM3) || owner.densityKgM3 <= 0 ||
+        !Number.isFinite(owner.pressurePa) || owner.pressurePa <= 0 ||
+        owner.velocityMps.length !== 3 || !owner.velocityMps.every(Number.isFinite)) {
+      throw new RangeError('Wall ghost construction requires a physical owner-cell state.');
+    }
+    const ownerTemperature = owner.pressurePa / (owner.densityKgM3 * gasConstant);
+    const ghostTemperature = thermal.mode === 'isothermal'
+      ? 2 * thermal.temperatureK - ownerTemperature
+      : ownerTemperature;
+    if (!Number.isFinite(ghostTemperature) || ghostTemperature <= 0) {
+      throw new RangeError('Isothermal wall reflection produced a non-positive ghost temperature.');
+    }
+    const state: EulerPrimitive3D = {
+      densityKgM3: owner.densityKgM3,
+      velocityMps: owner.velocityMps.map((value, axis) =>
+        2 * wallVelocity[axis] - value
+      ) as [number, number, number],
+      pressurePa: owner.densityKgM3 * gasConstant * ghostTemperature,
+    };
+    output[cellIndex].samples.push({ positionM, state });
+  }
+  return output;
+}
+
+/** Checks no-slip mirror states, adiabatic/isothermal thermal mirrors and boundary filtering. */
+export function validateTetraWallGradientStencils3D(): {
+  passed: boolean;
+  checks: { name: string; passed: boolean; value: number; limit: number }[];
+} {
+  const mesh = {
+    format: 'Gmsh 2.2 ASCII',
+    nodes: [
+      { id: 1, x: 0, y: 0, z: 0 }, { id: 2, x: 1, y: 0, z: 0 },
+      { id: 3, x: 0, y: 1, z: 0 }, { id: 4, x: 0, y: 0, z: 1 },
+    ],
+    tetrahedra: [{ nodeIds: [1, 2, 3, 4] as [number, number, number, number], volumeM3: 1 / 6 }],
+    boundaryFaces: [],
+    physicalNames: new Map<string, number>(),
+    boundaryFaceCounts: {},
+    totalVolumeM3: 1 / 6,
+    minimumCellVolumeM3: 1 / 6,
+    maximumCellVolumeM3: 1 / 6,
+    connectedComponents: 1,
+    minimumCellQuality: 1,
+    metersPerNativeUnit: 1,
+  } as import('./gmshFluidMesh').MetricGmshFluidMesh;
+  const topology = {
+    faces: [
+      { ownerCell: 0, neighborCell: null, boundaryName: 'wall', centerM: [0, 0, 1/3], outwardNormal: [0, 0, -1], areaM2: 0.5 },
+      { ownerCell: 0, neighborCell: null, boundaryName: 'wall', centerM: [0, 1/3, 0], outwardNormal: [0, -1, 0], areaM2: 0.5 },
+      { ownerCell: 0, neighborCell: null, boundaryName: 'wall', centerM: [1/3, 0, 0], outwardNormal: [-1, 0, 0], areaM2: 0.5 },
+      { ownerCell: 0, neighborCell: null, boundaryName: 'inlet', centerM: [1/3, 1/3, 1/3], outwardNormal: [1, 1, 1].map(v => v / Math.sqrt(3)), areaM2: Math.sqrt(3)/2 },
+    ],
+    cellFaceIndices: [[0, 1, 2, 3]],
+  } as unknown as import('./gmshFluidMesh').GmshFiniteVolumeTopology;
+  const owner: EulerPrimitive3D = {
+    densityKgM3: 1.2, velocityMps: [3, -2, 1], pressurePa: 101325,
+  };
+  const adiabatic = buildTetraWallGradientStencils3D(mesh, topology, [owner])[0];
+  const isothermal = buildTetraWallGradientStencils3D(mesh, topology, [owner], {
+    thermalBoundary: { mode: 'isothermal', temperatureK: 350 },
+    wallVelocityMps: [0.5, 0, 0],
+  })[0];
+  const expectedTemperature = owner.pressurePa / (owner.densityKgM3 * 287.05);
+  const velocityError = Math.max(...adiabatic.samples.slice(-3).map(sample =>
+    Math.hypot(...sample.state.velocityMps.map((value, axis) => value + owner.velocityMps[axis]))
+  ));
+  const adiabaticTemperatureError = Math.max(...adiabatic.samples.slice(-3).map(sample =>
+    Math.abs(sample.state.pressurePa / (sample.state.densityKgM3 * 287.05) - expectedTemperature)
+  ));
+  const isothermalTemperatureError = Math.max(...isothermal.samples.slice(-3).map(sample =>
+    Math.abs(sample.state.pressurePa / (sample.state.densityKgM3 * 287.05) - (700 - expectedTemperature))
+  ));
+  const filtered = buildTetraWallGradientStencils3D(mesh, topology, [owner], { wallBoundaryNames: ['piston'] })[0];
+  const checks = [
+    { name: 'No-slip wall ghost velocities mirror about a stationary wall', passed: velocityError < 1e-12, value: velocityError, limit: 1e-12 },
+    { name: 'Adiabatic wall ghosts preserve owner-cell temperature', passed: adiabaticTemperatureError < 1e-10, value: adiabaticTemperatureError, limit: 1e-10 },
+    { name: 'Isothermal wall ghosts mirror temperature about the specified wall temperature', passed: isothermalTemperatureError < 1e-10, value: isothermalTemperatureError, limit: 1e-10 },
+    { name: 'Only explicitly selected solid boundary groups add ghost samples', passed: filtered.samples.length === 0, value: filtered.samples.length, limit: 0 },
+  ];
+  return { passed: checks.every(check => check.passed), checks };
+}
