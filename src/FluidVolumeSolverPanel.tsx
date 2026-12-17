@@ -201,6 +201,12 @@ export default function FluidVolumeSolverPanel({ ambientPressureKPa }: { ambient
       <p className="subtle"><strong>Time-step refinement · L2 difference from fine-step reference</strong></p>
       {poiseuilleValidation.timeStepErrors.map(run => <div className="metric" key={'poiseuille-time-' + run.diffusionNumber}><span>Diffusion number {run.diffusionNumber} · {format(run.steps, 0)} steps</span><b>{format(run.l2DifferenceFromReference, 8)}</b></div>)}
     </>}
+    <button onClick={runDuctReferenceValidation}>Run analytical 3D rectangular-duct reference checks</button>
+    {ductReferenceValidation && <>
+      <div className="metric"><span>3D rectangular-duct analytical reference</span><b>{ductReferenceValidation.passed ? 'PASS' : 'FAIL'} · {ductReferenceValidation.checks.filter(check => check.passed).length}/{ductReferenceValidation.checks.length} checks</b></div>
+      {ductReferenceValidation.checks.map((check, index) => <div className="metric" key={'duct-reference-' + index}><span>{check.name}</span><b>{check.passed ? 'PASS' : 'FAIL'}</b></div>)}
+      <p className="subtle">Analytical fully developed laminar rectangular-duct pressure-drop reference only. This does not yet compare a tetrahedral solver result against the reference.</p>
+    </>}
     <button onClick={runViscousValidation}>Run viscous and mesh-stencil self-validation</button>
     {viscousValidation && <>
       <div className="metric"><span>Viscous and gradient regression suite</span><b>{viscousValidation.passed ? 'PASS' : 'FAIL'} · {viscousValidation.checks.filter(check => check.passed).length}/{viscousValidation.checks.length} checks</b></div>
