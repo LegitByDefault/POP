@@ -105,7 +105,7 @@ export function validateTetraRectangularDuctPressureDrop3D(): {
   checks: { name: string; passed: boolean; value: number; limit: number }[];
 } {
   const lengthM = 0.05, widthM = 0.02, heightM = 0.01;
-  const viscosityPaS = 1.0, densityKgM3 = 1.2, temperatureK = 293.15;
+  const viscosityPaS = 1.0, temperatureK = 293.15;
   const inletPressurePa = 101375, outletPressurePa = 101275;
   const imposedPressureDropPa = inletPressurePa - outletPressurePa;
   const gamma = 1.4, gasConstant = 287.05;
