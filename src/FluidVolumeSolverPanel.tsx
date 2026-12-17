@@ -13,6 +13,7 @@ import { solveTransientTetraEuler, validateTransientTetraEuler, type TransientTe
 import { validateNewtonianViscousFlux3D, validateTetraGradientReconstruction3D, validateTetraCellGradientStencils3D, validateTetraWallGradientStencils3D, validateTetraGradientLimiter3D, validateTetraViscousFaceAssembly3D, validateViscousTimeStepLimit3D } from './physics/tetraNavierStokes';
 import { validatePlanarCouetteBenchmark, validatePlanarPoiseuilleBenchmark, type CouetteBenchmarkResult, type PoiseuilleBenchmarkResult } from './physics/laminarBenchmarks';
 import { validateRectangularDuctPressureDropReference } from './physics/threeDimensionalBenchmarks';
+import { validateTetraCouetteWallShear3D } from './physics/wallShearBenchmarks3D';
 
 type LengthUnit = 'm' | 'cm' | 'mm';
 const scaleForUnit: Record<LengthUnit, number> = { m: 1, cm: 0.01, mm: 0.001 };
@@ -39,6 +40,7 @@ export default function FluidVolumeSolverPanel({ ambientPressureKPa }: { ambient
   const [couetteValidation, setCouetteValidation] = useState<CouetteBenchmarkResult | null>(null);
   const [poiseuilleValidation, setPoiseuilleValidation] = useState<PoiseuilleBenchmarkResult | null>(null);
   const [ductReferenceValidation, setDuctReferenceValidation] = useState<ReturnType<typeof validateRectangularDuctPressureDropReference> | null>(null);
+  const [wallShear3DValidation, setWallShear3DValidation] = useState<ReturnType<typeof validateTetraCouetteWallShear3D> | null>(null);
 
   const runSolverValidation = () => {
     try {
@@ -89,6 +91,17 @@ export default function FluidVolumeSolverPanel({ ambientPressureKPa }: { ambient
     } catch (cause) {
       setDuctReferenceValidation({ passed: false, checks: [{ name: cause instanceof Error ? cause.message : 'Rectangular-duct reference failed.', passed: false, value: 0, limit: 0 }] });
       setError('Analytical 3D rectangular-duct reference checks could not complete.');
+    }
+  };
+
+  const runWallShear3DValidation = () => {
+    try {
+      const benchmark = validateTetraCouetteWallShear3D();
+      setWallShear3DValidation(benchmark);
+      setError(benchmark.passed ? '' : 'The 3D tetrahedral Couette wall-shear benchmark failed.');
+    } catch (cause) {
+      setWallShear3DValidation({ passed: false, expectedShearPa: 0, measuredMeanShearPa: 0, relativeError: Infinity, faceCount: 0, checks: [{ name: cause instanceof Error ? cause.message : '3D wall-shear benchmark failed.', passed: false, value: 0, limit: 0 }] });
+      setError('3D tetrahedral Couette wall-shear benchmark could not complete.');
     }
   };
 
@@ -215,6 +228,15 @@ export default function FluidVolumeSolverPanel({ ambientPressureKPa }: { ambient
       {poiseuilleValidation.timeStepErrors.map(run => <div className="metric" key={'poiseuille-time-' + run.diffusionNumber}><span>Diffusion number {run.diffusionNumber} · {format(run.steps, 0)} steps</span><b>{format(run.l2DifferenceFromReference, 8)}</b></div>)}
     </>}
     <button onClick={runDuctReferenceValidation}>Run analytical 3D rectangular-duct reference checks</button>
+    <button onClick={runWallShear3DValidation}>Run 3D tetrahedral Couette wall-shear validation</button>
+    {wallShear3DValidation && <>
+      <div className="metric"><span>3D tetrahedral Couette wall shear</span><b>{wallShear3DValidation.passed ? 'PASS' : 'FAIL'} · {wallShear3DValidation.checks.filter(check => check.passed).length}/{wallShear3DValidation.checks.length} checks</b></div>
+      <div className="metric"><span>Exact / solver mean wall shear</span><b>{format(wallShear3DValidation.expectedShearPa, 7)} / {format(wallShear3DValidation.measuredMeanShearPa, 7)} Pa</b></div>
+      <div className="metric"><span>Relative shear error / wall faces</span><b>{format(wallShear3DValidation.relativeError * 100, 4)}% / {format(wallShear3DValidation.faceCount, 0)}</b></div>
+      {wallShear3DValidation.checks.map((check, index) => <div className="metric" key={'wall-shear-3d-' + index}><span>{check.name}</span><b>{check.passed ? 'PASS' : 'FAIL'}</b></div>)}
+      <p className="subtle">Manufactured planar-Couette solution exercised through the 3D tetrahedral solver's gradient reconstruction, no-slip wall ghosts, viscous face fluxes and wall-shear diagnostic. This validates wall traction, not pressure-drop prediction.</p>
+    </>}
+
     {ductReferenceValidation && <>
       <div className="metric"><span>3D rectangular-duct analytical reference</span><b>{ductReferenceValidation.passed ? 'PASS' : 'FAIL'} · {ductReferenceValidation.checks.filter(check => check.passed).length}/{ductReferenceValidation.checks.length} checks</b></div>
       {ductReferenceValidation.checks.map((check, index) => <div className="metric" key={'duct-reference-' + index}><span>{check.name}</span><b>{check.passed ? 'PASS' : 'FAIL'}</b></div>)}
