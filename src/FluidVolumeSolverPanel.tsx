@@ -10,6 +10,7 @@ import {
 } from './physics/gmshFluidMesh';
 import { initializeTetraAir, validateTetraAirInitialization } from './physics/initialAir';
 import { solveTransientTetraEuler, validateTransientTetraEuler, type TransientTetraEulerResult } from './physics/transientTetraEuler';
+import { validateNewtonianViscousFlux3D, validateTetraGradientReconstruction3D } from './physics/tetraNavierStokes';
 
 type LengthUnit = 'm' | 'cm' | 'mm';
 const scaleForUnit: Record<LengthUnit, number> = { m: 1, cm: 0.01, mm: 0.001 };
@@ -31,6 +32,7 @@ export default function FluidVolumeSolverPanel({ ambientPressureKPa }: { ambient
   const [airMassKg, setAirMassKg] = useState<number | null>(null);
   const [initializationChecks, setInitializationChecks] = useState<boolean | null>(null);
   const [solverValidation, setSolverValidation] = useState<ReturnType<typeof validateTransientTetraEuler> | null>(null);
+  const [viscousValidation, setViscousValidation] = useState<{ passed: boolean; checks: { name: string; passed: boolean; value: number; limit: number }[] } | null>(null);
 
   const runSolverValidation = () => {
     try {
@@ -40,6 +42,19 @@ export default function FluidVolumeSolverPanel({ ambientPressureKPa }: { ambient
     } catch (cause) {
       setSolverValidation({ passed: false, checks: [{ name: cause instanceof Error ? cause.message : 'Solver validation failed.', passed: false, value: 0, limit: 0 }] });
       setError('3D solver self-validation could not complete.');
+    }
+  };
+
+  const runViscousValidation = () => {
+    try {
+      const flux = validateNewtonianViscousFlux3D();
+      const gradients = validateTetraGradientReconstruction3D();
+      const checks = [...flux.checks, ...gradients.checks];
+      setViscousValidation({ passed: flux.passed && gradients.passed, checks });
+      setError(flux.passed && gradients.passed ? '' : 'One or more viscous-kernel regression checks failed.');
+    } catch (cause) {
+      setViscousValidation({ passed: false, checks: [{ name: cause instanceof Error ? cause.message : 'Viscous validation failed.', passed: false, value: 0, limit: 0 }] });
+      setError('Viscous-kernel self-validation could not complete.');
     }
   };
 
@@ -134,6 +149,11 @@ export default function FluidVolumeSolverPanel({ ambientPressureKPa }: { ambient
     {solverValidation && <>
       <div className="metric"><span>3D solver regression suite</span><b>{solverValidation.passed ? 'PASS' : 'FAIL'} · {solverValidation.checks.filter(check => check.passed).length}/{solverValidation.checks.length} checks</b></div>
       {solverValidation.checks.map((check, index) => <div className="metric" key={'solver-check-' + index}><span>{check.name}</span><b>{check.passed ? 'PASS' : 'FAIL'}</b></div>)}
+    </>}
+    <button onClick={runViscousValidation}>Run viscous-kernel self-validation</button>
+    {viscousValidation && <>
+      <div className="metric"><span>Viscous and gradient regression suite</span><b>{viscousValidation.passed ? 'PASS' : 'FAIL'} · {viscousValidation.checks.filter(check => check.passed).length}/{viscousValidation.checks.length} checks</b></div>
+      {viscousValidation.checks.map((check, index) => <div className="metric" key={'viscous-check-' + index}><span>{check.name}</span><b>{check.passed ? 'PASS' : 'FAIL'}</b></div>)}
     </>}
     <p className="subtle">This workflow accepts a separately generated Gmsh 2.2 ASCII tetrahedral fluid-volume mesh (.msh), not the surface-only STL/OBJ/GLB model. Explicit inlet, outlet, wall and optional piston surface groups are required.</p>
     <input ref={fileRef} className="file-input" type="file" accept=".msh" onChange={event => void chooseMesh(event.target.files?.[0])} />
