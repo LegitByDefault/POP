@@ -524,6 +524,14 @@ export function validateTransientTetraEuler(): { passed: boolean; checks: { name
     Math.abs(coupled.cellStates[1].pressurePa - twoCellInitial[1].pressurePa),
   );
   const coupledVelocity = Math.max(...coupled.cellStates.map(state => Math.hypot(...state.velocityMps)));
+  const viscousCoupled = solveTransientTetraEuler(twoCellMesh, twoCellTopology, twoCellInitial, {
+    finalTimeS: 1e-5,
+    boundaryModes: { inlet: 'slip-wall', outlet: 'slip-wall', wall: 'slip-wall' },
+    viscousTransport: { dynamicViscosityPaS: 1.8e-5, thermalConductivityWPerMK: 0.026 },
+  });
+  const viscousPressureChange = Math.max(...viscousCoupled.cellStates.map((state, cell) =>
+    Math.abs(state.pressurePa - twoCellInitial[cell].pressurePa)
+  ));
   const checks = [
     { name: 'Time integration reaches the requested physical time', passed: Math.abs(closed.timeS - 1e-4) < 1e-15 && closed.steps > 0, value: closed.timeS, limit: 1e-4 },
     { name: 'Quiescent slip-wall gas remains in equilibrium', passed: equilibriumDrift < 1e-8, value: equilibriumDrift, limit: 1e-8 },
@@ -546,6 +554,8 @@ export function validateTransientTetraEuler(): { passed: boolean; checks: { name
     { name: 'Pressure disturbance propagates across a shared tetrahedral face', passed: coupledPressureChange > 1e-6 && coupledVelocity > 1e-8, value: coupledPressureChange, limit: 1e-6 },
     { name: 'Two-cell closed domain conserves total mass', passed: Math.abs(coupled.massChangeKg) < 1e-12, value: Math.abs(coupled.massChangeKg), limit: 1e-12 },
     { name: 'Two-cell transient state remains physical', passed: coupled.minimumDensityKgM3 > 0 && coupled.minimumPressurePa > 0, value: Math.min(coupled.minimumDensityKgM3, coupled.minimumPressurePa), limit: 0 },
+    { name: 'Opt-in laminar transport advances the transient pressure field', passed: viscousPressureChange > 0 && viscousCoupled.viscousTimeStepLimitS !== undefined && viscousCoupled.viscousTimeStepLimitS > 0, value: viscousPressureChange, limit: 0 },
+    { name: 'Viscous transient step preserves closed-domain mass and positive states', passed: Math.abs(viscousCoupled.massBalanceErrorKg) < 1e-12 && viscousCoupled.minimumDensityKgM3 > 0 && viscousCoupled.minimumPressurePa > 0, value: Math.abs(viscousCoupled.massBalanceErrorKg), limit: 1e-12 },
   ];
   return { passed: checks.every(check => check.passed), checks };
 }
