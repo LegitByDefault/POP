@@ -321,6 +321,7 @@ $EndElements`;
       { name: 'Two tetrahedra parse as one connected volume', passed: twoCellMesh.tetrahedra.length === 2 && twoCellMesh.connectedComponents === 1 && Math.abs(twoCellMesh.totalVolumeNativeUnits3 - 1 / 3) < 1e-12 },
       { name: 'Shared face has reciprocal cell adjacency', passed: twoCellTopology.interiorFaceCount === 1 && twoCellTopology.boundaryFaceCount === 6 && twoCellTopology.faces.length === 7 && twoCellTopology.cellFaceIndices.every(indices => indices.length === 4) && sharedFace?.neighborCell !== null && sharedFace?.ownerCell !== sharedFace?.neighborCell },
       { name: 'Shared-face normal points from owner toward neighbor', passed: !!sharedFace && normalTowardNeighbor > 0 },
+      { name: 'Shared-face flux orientation is opposite for adjacent cells', passed: twoCellTopology.cellFaceOrientations.every((orientations, cell) => orientations.length === 4 && orientations.reduce((sum, sign) => sum + sign, 0) === (cell === sharedFace?.ownerCell ? 2 : 4)) && twoCellTopology.cellFaceOrientations.flat().filter(sign => sign === -1).length === 1 },
       { name: 'Shared face area is correct', passed: !!sharedFace && Math.abs(sharedFace.areaM2 - 0.5) < 1e-12 },
     ];
     return { passed: checks.every(check => check.passed), checks };
@@ -342,6 +343,8 @@ export type GmshFiniteVolumeFace = {
 export type GmshFiniteVolumeTopology = {
   faces: GmshFiniteVolumeFace[];
   cellFaceIndices: number[][];
+  /** +1 means the stored face normal is outward from this cell; -1 means inward. */
+  cellFaceOrientations: number[][];
   interiorFaceCount: number;
   boundaryFaceCount: number;
   boundaryAreasM2: Record<string, number>;
@@ -359,6 +362,7 @@ export function buildGmshFiniteVolumeTopology(mesh: MetricGmshFluidMesh): GmshFi
   const boundaryByKey = new Map(mesh.boundaryFaces.map(face => [keyForFace(face.nodeIds), face]));
   const ownersByKey = new Map<string, { cell: number; oriented: [number, number, number] }[]>();
   const cellFaceIndices = mesh.tetrahedra.map(() => [] as number[]);
+  const cellFaceOrientations = mesh.tetrahedra.map(() => [] as number[]);
   const faceRecords: GmshFiniteVolumeFace[] = [];
   const cellFaces = [[0, 2, 1], [0, 1, 3], [1, 2, 3], [2, 0, 3]] as const;
   for (let cellIndex = 0; cellIndex < mesh.tetrahedra.length; cellIndex++) {
@@ -401,7 +405,11 @@ export function buildGmshFiniteVolumeTopology(mesh: MetricGmshFluidMesh): GmshFi
       outwardNormal: [areaVector[0] / areaM2, areaVector[1] / areaM2, areaVector[2] / areaM2], areaM2,
     });
     cellFaceIndices[owner.cell].push(faceIndex);
-    if (owners.length === 2) cellFaceIndices[owners[1].cell].push(faceIndex);
+    cellFaceOrientations[owner.cell].push(1);
+    if (owners.length === 2) {
+      cellFaceIndices[owners[1].cell].push(faceIndex);
+      cellFaceOrientations[owners[1].cell].push(-1);
+    }
   }
   const boundaryAreasM2: Record<string, number> = {};
   let interiorFaceCount = 0;
@@ -410,5 +418,5 @@ export function buildGmshFiniteVolumeTopology(mesh: MetricGmshFluidMesh): GmshFi
     else interiorFaceCount++;
   }
   for (const required of ['inlet', 'outlet', 'wall']) if (!(boundaryAreasM2[required] > 0)) throw new Error('Boundary group ' + required + ' has no positive metric area.');
-  return { faces: faceRecords, cellFaceIndices, interiorFaceCount, boundaryFaceCount: faceRecords.length - interiorFaceCount, boundaryAreasM2 };
+  return { faces: faceRecords, cellFaceIndices, cellFaceOrientations, interiorFaceCount, boundaryFaceCount: faceRecords.length - interiorFaceCount, boundaryAreasM2 };
 }
