@@ -14,7 +14,7 @@ import { validateNewtonianViscousFlux3D, validateTetraGradientReconstruction3D, 
 import { validatePlanarCouetteBenchmark, validatePlanarPoiseuilleBenchmark, type CouetteBenchmarkResult, type PoiseuilleBenchmarkResult } from './physics/laminarBenchmarks';
 import { validateRectangularDuctPressureDropReference } from './physics/threeDimensionalBenchmarks';
 import { validateTetraCouetteWallShear3D } from './physics/wallShearBenchmarks3D';
-import { validateTetraRectangularDuctPressureDrop3D } from './physics/rectangularDuctSolverBenchmark3D';
+import { validateTetraRectangularDuctPressureDrop3D, type DuctBenchmarkProgress } from './physics/rectangularDuctSolverBenchmark3D';
 
 type LengthUnit = 'm' | 'cm' | 'mm';
 const scaleForUnit: Record<LengthUnit, number> = { m: 1, cm: 0.01, mm: 0.001 };
@@ -22,6 +22,7 @@ const format = (value: number, digits = 5) => value.toLocaleString(undefined, { 
 
 export default function FluidVolumeSolverPanel({ ambientPressureKPa }: { ambientPressureKPa: number }) {
   const fileRef = useRef<HTMLInputElement>(null);
+  const ductWorkerRef = useRef<Worker | null>(null);
   const [fileName, setFileName] = useState('');
   const [nativeMesh, setNativeMesh] = useState<GmshFluidMesh | null>(null);
   const [metricMesh, setMetricMesh] = useState<MetricGmshFluidMesh | null>(null);
@@ -43,6 +44,8 @@ export default function FluidVolumeSolverPanel({ ambientPressureKPa }: { ambient
   const [ductReferenceValidation, setDuctReferenceValidation] = useState<ReturnType<typeof validateRectangularDuctPressureDropReference> | null>(null);
   const [wallShear3DValidation, setWallShear3DValidation] = useState<ReturnType<typeof validateTetraCouetteWallShear3D> | null>(null);
   const [ductSolver3DValidation, setDuctSolver3DValidation] = useState<ReturnType<typeof validateTetraRectangularDuctPressureDrop3D> | null>(null);
+  const [ductBenchmarkProgress, setDuctBenchmarkProgress] = useState<DuctBenchmarkProgress | null>(null);
+  const [ductBenchmarkRunning, setDuctBenchmarkRunning] = useState(false);
 
   const runSolverValidation = () => {
     try {
@@ -96,14 +99,47 @@ export default function FluidVolumeSolverPanel({ ambientPressureKPa }: { ambient
     }
   };
   const runDuctSolver3DValidation = () => {
-    try {
-      const benchmark = validateTetraRectangularDuctPressureDrop3D();
-      setDuctSolver3DValidation(benchmark);
-      setError(benchmark.passed ? '' : 'The pressure-driven 3D tetrahedral duct benchmark did not meet every acceptance check.');
-    } catch (cause) {
-      setDuctSolver3DValidation({ passed: false, meshRuns: [], timeStepRuns: [], checks: [{ name: cause instanceof Error ? cause.message : '3D duct benchmark failed.', passed: false, value: 0, limit: 0 }] });
-      setError('Pressure-driven 3D tetrahedral duct benchmark could not complete.');
-    }
+    if (ductWorkerRef.current) return;
+    setError('');
+    setDuctSolver3DValidation(null);
+    setDuctBenchmarkProgress({ phase: 'Starting benchmark', timeS: 0, finalTimeS: 0.002, steps: 0, maximumSteps: 200000 });
+    setDuctBenchmarkRunning(true);
+    const worker = new Worker(new URL('./workers/ductBenchmark.worker.ts', import.meta.url), { type: 'module' });
+    ductWorkerRef.current = worker;
+    const finish = () => {
+      worker.terminate();
+      ductWorkerRef.current = null;
+      setDuctBenchmarkRunning(false);
+    };
+    worker.onmessage = (event: MessageEvent) => {
+      const message = event.data as { type: string; progress?: DuctBenchmarkProgress; result?: ReturnType<typeof validateTetraRectangularDuctPressureDrop3D>; message?: string };
+      if (message.type === 'progress' && message.progress) {
+        setDuctBenchmarkProgress(message.progress);
+      } else if (message.type === 'result' && message.result) {
+        setDuctSolver3DValidation(message.result);
+        setError(message.result.passed ? '' : 'The pressure-driven 3D tetrahedral duct benchmark did not meet every acceptance check.');
+        setDuctBenchmarkProgress(null);
+        finish();
+      } else if (message.type === 'error') {
+        setError(message.message ?? 'Pressure-driven 3D tetrahedral duct benchmark could not complete.');
+        setDuctBenchmarkProgress(null);
+        finish();
+      }
+    };
+    worker.onerror = event => {
+      setError(event.message || 'Pressure-driven 3D tetrahedral duct benchmark worker failed.');
+      setDuctBenchmarkProgress(null);
+      finish();
+    };
+    worker.postMessage({ type: 'run' });
+  };
+
+  const cancelDuctSolver3DValidation = () => {
+    ductWorkerRef.current?.terminate();
+    ductWorkerRef.current = null;
+    setDuctBenchmarkRunning(false);
+    setDuctBenchmarkProgress(null);
+    setError('3D duct benchmark cancelled.');
   };
 
 
@@ -241,7 +277,16 @@ export default function FluidVolumeSolverPanel({ ambientPressureKPa }: { ambient
       {poiseuilleValidation.timeStepErrors.map(run => <div className="metric" key={'poiseuille-time-' + run.diffusionNumber}><span>Diffusion number {run.diffusionNumber} · {format(run.steps, 0)} steps</span><b>{format(run.l2DifferenceFromReference, 8)}</b></div>)}
     </>}
     <button onClick={runDuctReferenceValidation}>Run analytical 3D rectangular-duct reference checks</button>
-    <button onClick={runDuctSolver3DValidation}>Run pressure-driven 3D tetrahedral duct benchmark</button>
+    <button onClick={runDuctSolver3DValidation} disabled={ductBenchmarkRunning}>Run pressure-driven 3D tetrahedral duct benchmark</button>
+    {ductBenchmarkRunning && ductBenchmarkProgress && <>
+      <div className="metric"><span>Benchmark phase</span><b>{ductBenchmarkProgress.phase}</b></div>
+      <div className="metric"><span>Current solver steps</span><b>{format(ductBenchmarkProgress.steps, 0)} · max {format(ductBenchmarkProgress.maximumSteps, 0)}</b></div>
+      <div className="metric"><span>Simulation time</span><b>{format(ductBenchmarkProgress.timeS * 1000, 5)} / {format(ductBenchmarkProgress.finalTimeS * 1000, 5)} ms</b></div>
+      <div className="progress-track" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.min(100, 100 * ductBenchmarkProgress.timeS / Math.max(ductBenchmarkProgress.finalTimeS, 1e-30))}>
+        <div className="progress-fill" style={{ width: Math.min(100, 100 * ductBenchmarkProgress.timeS / Math.max(ductBenchmarkProgress.finalTimeS, 1e-30)) + '%' }} />
+      </div>
+      <button onClick={cancelDuctSolver3DValidation}>Cancel benchmark</button>
+    </>}
     {ductSolver3DValidation && <>
       <div className="metric"><span>Pressure-driven 3D tetrahedral duct benchmark</span><b>{ductSolver3DValidation.passed ? 'PASS' : 'FAIL'} · {ductSolver3DValidation.checks.filter(check => check.passed).length}/{ductSolver3DValidation.checks.length} checks</b></div>
       {ductSolver3DValidation.meshRuns.map(run => <div className="metric" key={'duct-3d-mesh-' + run.cellsPerAxis}>
