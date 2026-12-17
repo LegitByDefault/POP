@@ -29,6 +29,8 @@ export type TransientTetraEulerOptions = {
   viscousTransport?: LaminarTransportProperties;
   viscousWallOptions?: TetraWallGradientOptions3D;
   viscousCfl?: number;
+  /** Optional progress callback; invoked periodically during long integrations. */
+  onProgress?: (progress: { timeS: number; finalTimeS: number; steps: number; maximumSteps: number }) => void;
 };
 export type TransientTetraEulerResult = {
   cellStates: EulerPrimitive3D[];
@@ -392,6 +394,9 @@ export function solveTransientTetraEuler(
     time += dt;
     steps++;
     if (steps > maximumSteps) throw new Error('Transient 3D Euler solver exceeded its configured step limit.');
+    if (input.onProgress && (steps % 100 === 0 || time >= input.finalTimeS)) {
+      input.onProgress({ timeS: time, finalTimeS: input.finalTimeS, steps, maximumSteps });
+    }
   }
 
   const finalMassKg = states.reduce((sum, state, i) => sum + state.densityKgM3 * volumes[i], 0);
