@@ -92,7 +92,7 @@ export function validateTetraCouetteWallShear3D(): {
   measuredMeanShearPa: number;
   relativeError: number;
   faceCount: number;
-  meshRuns: { cellsPerAxis: number; tetrahedra: number; measuredShearPa: number; relativeError: number }[];
+  meshRuns: { cellsPerAxis: number; tetrahedra: number; measuredShearPa: number; lowerWallShearPa: number; upperWallShearPa: number; relativeError: number }[];
   checks: { name: string; passed: boolean; value: number; limit: number }[];
 } {
   const wallSpeedMps = 1;
