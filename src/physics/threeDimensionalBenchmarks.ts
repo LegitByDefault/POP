@@ -70,7 +70,13 @@ export function evaluateRectangularDuctVelocityMps(yM: number, zM: number, input
   let sum = 0;
   for (let index = 0; index < 120; index++) {
     const mode = 2 * index + 1;
-    const transverse = 1 - Math.cosh(mode * Math.PI * (zM - width / 2) / height) / Math.cosh(mode * Math.PI * width / (2 * height));
+    const numeratorArgument = Math.abs(mode * Math.PI * (zM - width / 2) / height);
+    const denominatorArgument = mode * Math.PI * width / (2 * height);
+    const coshRatio = denominatorArgument > 40
+      ? Math.exp(numeratorArgument - denominatorArgument) *
+        (1 + Math.exp(-2 * numeratorArgument)) / (1 + Math.exp(-2 * denominatorArgument))
+      : Math.cosh(numeratorArgument) / Math.cosh(denominatorArgument);
+    const transverse = 1 - coshRatio;
     sum += transverse * Math.sin(mode * Math.PI * yM / height) / mode ** 3;
   }
   return 4 * gradient * height ** 2 / (input.dynamicViscosityPaS * Math.PI ** 3) * sum;
