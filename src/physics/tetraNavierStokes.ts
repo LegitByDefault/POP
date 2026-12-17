@@ -658,3 +658,98 @@ export function validateTetraViscousFaceAssembly3D(): {
   ];
   return { passed: checks.every(check => check.passed), checks };
 }
+
+
+export type ViscousTimeStepLimit3D = {
+  maximumTimeStepS: number;
+  limitingCellIndex: number;
+  limitingCellLengthM: number;
+  limitingKinematicViscosityM2PerS: number;
+  limitingThermalDiffusivityM2PerS: number;
+};
+
+/** Explicit laminar diffusion-step estimate using h = 3V/sum(face areas). */
+export function computeViscousTimeStepLimit3D(
+  mesh: import('./gmshFluidMesh').MetricGmshFluidMesh,
+  topology: import('./gmshFluidMesh').GmshFiniteVolumeTopology,
+  states: EulerPrimitive3D[],
+  transport: LaminarTransportProperties,
+  options: { cfl?: number; specificHeatCvJPerKgK?: number } = {},
+): ViscousTimeStepLimit3D {
+  const cfl = options.cfl ?? 0.2;
+  const cv = options.specificHeatCvJPerKgK ?? 717.5;
+  if (!Number.isFinite(cfl) || cfl <= 0 || cfl > 0.5 || !Number.isFinite(cv) || cv <= 0 ||
+      !Number.isFinite(transport.dynamicViscosityPaS) || transport.dynamicViscosityPaS <= 0 ||
+      !Number.isFinite(transport.thermalConductivityWPerMK) || transport.thermalConductivityWPerMK < 0 ||
+      states.length !== mesh.tetrahedra.length || topology.cellFaceIndices.length !== states.length) {
+    throw new RangeError('Viscous time-step estimate requires valid CFL, heat capacity, transport properties, and one state/face list per cell.');
+  }
+  let maximumTimeStepS = Number.POSITIVE_INFINITY;
+  let limitingCellIndex = -1;
+  let limitingCellLengthM = 0;
+  let limitingKinematicViscosityM2PerS = 0;
+  let limitingThermalDiffusivityM2PerS = 0;
+  for (let cellIndex = 0; cellIndex < states.length; cellIndex++) {
+    const state = states[cellIndex];
+    const cell = mesh.tetrahedra[cellIndex];
+    const faceIndices = topology.cellFaceIndices[cellIndex];
+    if (!Number.isFinite(state.densityKgM3) || state.densityKgM3 <= 0 ||
+        !Number.isFinite(cell.volumeM3) || cell.volumeM3 <= 0 || !faceIndices.length) {
+      throw new RangeError('Viscous time-step estimate encountered a nonphysical cell state, volume, or empty face list.');
+    }
+    let totalArea = 0;
+    for (const faceIndex of faceIndices) {
+      const face = topology.faces[faceIndex];
+      if (!face || !Number.isFinite(face.areaM2) || face.areaM2 <= 0) {
+        throw new RangeError('Viscous time-step estimate encountered an invalid cell-face area.');
+      }
+      totalArea += face.areaM2;
+    }
+    const length = 3 * cell.volumeM3 / totalArea;
+    const nu = transport.dynamicViscosityPaS / state.densityKgM3;
+    const alpha = transport.thermalConductivityWPerMK / (state.densityKgM3 * cv);
+    const diffusivity = Math.max(nu, alpha);
+    if (!Number.isFinite(length) || length <= 0 || !Number.isFinite(diffusivity) || diffusivity <= 0) {
+      throw new RangeError('Viscous time-step estimate produced an invalid geometric length or diffusivity.');
+    }
+    const step = cfl * length * length / (2 * diffusivity);
+    if (step < maximumTimeStepS) {
+      maximumTimeStepS = step;
+      limitingCellIndex = cellIndex;
+      limitingCellLengthM = length;
+      limitingKinematicViscosityM2PerS = nu;
+      limitingThermalDiffusivityM2PerS = alpha;
+    }
+  }
+  if (!Number.isFinite(maximumTimeStepS) || maximumTimeStepS <= 0) {
+    throw new Error('No finite viscous time-step limit could be calculated.');
+  }
+  return { maximumTimeStepS, limitingCellIndex, limitingCellLengthM,
+    limitingKinematicViscosityM2PerS, limitingThermalDiffusivityM2PerS };
+}
+
+/** Checks inverse diffusivity scaling and rejection of invalid inputs. */
+export function validateViscousTimeStepLimit3D(): {
+  passed: boolean;
+  checks: { name: string; passed: boolean; value: number; limit: number }[];
+} {
+  const mesh = { tetrahedra: [{ nodeIds: [1, 2, 3, 4] as [number, number, number, number], volumeM3: 1 }] } as import('./gmshFluidMesh').MetricGmshFluidMesh;
+  const topology = { faces: [0, 1, 2, 3].map(() => ({ areaM2: 1 })), cellFaceIndices: [[0, 1, 2, 3]] } as unknown as import('./gmshFluidMesh').GmshFiniteVolumeTopology;
+  const states: EulerPrimitive3D[] = [{ densityKgM3: 1, velocityMps: [0, 0, 0], pressurePa: 101325 }];
+  const base = computeViscousTimeStepLimit3D(mesh, topology, states, { dynamicViscosityPaS: 1, thermalConductivityWPerMK: 0 });
+  const doubledMu = computeViscousTimeStepLimit3D(mesh, topology, states, { dynamicViscosityPaS: 2, thermalConductivityWPerMK: 0 });
+  const thermalBase = computeViscousTimeStepLimit3D(mesh, topology, states, { dynamicViscosityPaS: 0.001, thermalConductivityWPerMK: 717.5 });
+  const doubledK = computeViscousTimeStepLimit3D(mesh, topology, states, { dynamicViscosityPaS: 0.001, thermalConductivityWPerMK: 1435 });
+  const invalidRejected = (() => {
+    try { computeViscousTimeStepLimit3D(mesh, topology, states, { dynamicViscosityPaS: 0, thermalConductivityWPerMK: 0 }); return false; }
+    catch { return true; }
+  })();
+  const momentumRatio = doubledMu.maximumTimeStepS / base.maximumTimeStepS;
+  const thermalRatio = doubledK.maximumTimeStepS / thermalBase.maximumTimeStepS;
+  const checks = [
+    { name: 'Doubling kinematic viscosity halves the explicit diffusion time-step limit', passed: Math.abs(momentumRatio - 0.5) < 1e-12, value: Math.abs(momentumRatio - 0.5), limit: 1e-12 },
+    { name: 'Doubling thermal diffusivity halves the explicit diffusion time-step limit', passed: Math.abs(thermalRatio - 0.5) < 1e-12, value: Math.abs(thermalRatio - 0.5), limit: 1e-12 },
+    { name: 'Invalid transport properties are rejected', passed: invalidRejected, value: invalidRejected ? 0 : 1, limit: 0 },
+  ];
+  return { passed: checks.every(check => check.passed), checks };
+}
