@@ -12,6 +12,7 @@ import { initializeTetraAir, validateTetraAirInitialization } from './physics/in
 import { solveTransientTetraEuler, validateTransientTetraEuler, type TransientTetraEulerResult } from './physics/transientTetraEuler';
 import { validateNewtonianViscousFlux3D, validateTetraGradientReconstruction3D, validateTetraCellGradientStencils3D, validateTetraWallGradientStencils3D, validateTetraGradientLimiter3D, validateTetraViscousFaceAssembly3D, validateViscousTimeStepLimit3D } from './physics/tetraNavierStokes';
 import { validatePlanarCouetteBenchmark, validatePlanarPoiseuilleBenchmark, type CouetteBenchmarkResult, type PoiseuilleBenchmarkResult } from './physics/laminarBenchmarks';
+import { validateRectangularDuctPressureDropReference } from './physics/threeDimensionalBenchmarks';
 
 type LengthUnit = 'm' | 'cm' | 'mm';
 const scaleForUnit: Record<LengthUnit, number> = { m: 1, cm: 0.01, mm: 0.001 };
@@ -37,6 +38,7 @@ export default function FluidVolumeSolverPanel({ ambientPressureKPa }: { ambient
   const [viscousValidation, setViscousValidation] = useState<{ passed: boolean; checks: { name: string; passed: boolean; value: number; limit: number }[] } | null>(null);
   const [couetteValidation, setCouetteValidation] = useState<CouetteBenchmarkResult | null>(null);
   const [poiseuilleValidation, setPoiseuilleValidation] = useState<PoiseuilleBenchmarkResult | null>(null);
+  const [ductReferenceValidation, setDuctReferenceValidation] = useState<ReturnType<typeof validateRectangularDuctPressureDropReference> | null>(null);
 
   const runSolverValidation = () => {
     try {
@@ -76,6 +78,17 @@ export default function FluidVolumeSolverPanel({ ambientPressureKPa }: { ambient
     } catch (cause) {
       setCouetteValidation({ passed: false, meshRuns: [], timeStepErrors: [], checks: [{ name: cause instanceof Error ? cause.message : 'Couette benchmark failed.', passed: false, value: 0, limit: 0 }] });
       setError('Planar Couette benchmark could not complete.');
+    }
+  };
+
+  const runDuctReferenceValidation = () => {
+    try {
+      const benchmark = validateRectangularDuctPressureDropReference();
+      setDuctReferenceValidation(benchmark);
+      setError(benchmark.passed ? '' : 'The analytical 3D rectangular-duct reference checks failed.');
+    } catch (cause) {
+      setDuctReferenceValidation({ passed: false, checks: [{ name: cause instanceof Error ? cause.message : 'Rectangular-duct reference failed.', passed: false, value: 0, limit: 0 }] });
+      setError('Analytical 3D rectangular-duct reference checks could not complete.');
     }
   };
 
