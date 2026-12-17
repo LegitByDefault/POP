@@ -1,0 +1,174 @@
+import { useRef, useState } from 'react';
+import {
+  parseGmsh22FluidMesh,
+  validateGmshFluidMesh,
+  convertGmshFluidMeshToMeters,
+  buildGmshFiniteVolumeTopology,
+  type GmshFluidMesh,
+  type MetricGmshFluidMesh,
+  type GmshFiniteVolumeTopology,
+} from './physics/gmshFluidMesh';
+import { initializeTetraAir, validateTetraAirInitialization } from './physics/initialAir';
+import { solveTransientTetraEuler, type TransientTetraEulerResult } from './physics/transientTetraEuler';
+
+type LengthUnit = 'm' | 'cm' | 'mm';
+const scaleForUnit: Record<LengthUnit, number> = { m: 1, cm: 0.01, mm: 0.001 };
+const format = (value: number, digits = 5) => value.toLocaleString(undefined, { maximumFractionDigits: digits });
+
+export default function FluidVolumeSolverPanel({ ambientPressureKPa }: { ambientPressureKPa: number }) {
+  const fileRef = useRef<HTMLInputElement>(null);
+  const [fileName, setFileName] = useState('');
+  const [nativeMesh, setNativeMesh] = useState<GmshFluidMesh | null>(null);
+  const [metricMesh, setMetricMesh] = useState<MetricGmshFluidMesh | null>(null);
+  const [topology, setTopology] = useState<GmshFiniteVolumeTopology | null>(null);
+  const [unit, setUnit] = useState<LengthUnit>('mm');
+  const [initialPressureKPa, setInitialPressureKPa] = useState(ambientPressureKPa);
+  const [temperatureK, setTemperatureK] = useState(293.15);
+  const [inletPressureKPa, setInletPressureKPa] = useState(Math.max(ambientPressureKPa * 1.5, ambientPressureKPa + 1));
+  const [durationMs, setDurationMs] = useState(0.01);
+  const [error, setError] = useState('');
+  const [validationError, setValidationError] = useState<string[]>([]);
+  const [result, setResult] = useState<TransientTetraEulerResult | null>(null);
+  const [airMassKg, setAirMassKg] = useState<number | null>(null);
+  const [initializationChecks, setInitializationChecks] = useState<boolean | null>(null);
+
+  const chooseMesh = async (file?: File) => {
+    if (!file) return;
+    setError('');
+    setValidationError([]);
+    setResult(null);
+    setMetricMesh(null);
+    setTopology(null);
+    setAirMassKg(null);
+    setInitializationChecks(null);
+    setFileName(file.name);
+    try {
+      const parsed = parseGmsh22FluidMesh(await file.text());
+      const validation = validateGmshFluidMesh(parsed);
+      if (!validation.passed) throw new Error(validation.errors.join(' '));
+      setNativeMesh(parsed);
+    } catch (cause) {
+      setNativeMesh(null);
+      setError(cause instanceof Error ? cause.message : 'Unable to read this Gmsh fluid-volume mesh.');
+    }
+  };
+
+  const prepareMesh = () => {
+    if (!nativeMesh) return;
+    try {
+      setError('');
+      setResult(null);
+      const metric = convertGmshFluidMeshToMeters(nativeMesh, scaleForUnit[unit]);
+      const fv = buildGmshFiniteVolumeTopology(metric);
+      setMetricMesh(metric);
+      setTopology(fv);
+      setAirMassKg(null);
+    } catch (cause) {
+      setMetricMesh(null);
+      setTopology(null);
+      setError(cause instanceof Error ? cause.message : 'Unable to prepare the SI fluid mesh.');
+    }
+  };
+
+  const initializeAir = () => {
+    if (!metricMesh) return;
+    try {
+      setError('');
+      const state = initializeTetraAir(metricMesh, {
+        pressurePa: initialPressureKPa * 1000,
+        temperatureK,
+      });
+      setAirMassKg(state.totalAirMassKg);
+      setInitializationChecks(validateTetraAirInitialization().passed);
+      setResult(null);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Initial air setup failed.');
+    }
+  };
+
+  const runCalculation = () => {
+    if (!metricMesh || !topology) return;
+    try {
+      setError('');
+      if (metricMesh.tetrahedra.length > 20000) {
+        throw new Error('This in-browser prototype is limited to 20,000 tetrahedra per run. Use a smaller mesh for this preview.');
+      }
+      const initial = initializeTetraAir(metricMesh, {
+        pressurePa: initialPressureKPa * 1000,
+        temperatureK,
+      });
+      const inletPressurePa = inletPressureKPa * 1000;
+      const inletDensity = inletPressurePa / (287.05 * temperatureK);
+      const solverResult = solveTransientTetraEuler(metricMesh, topology, initial.cellStates, {
+        finalTimeS: durationMs / 1000,
+        cfl: 0.15,
+        maximumSteps: 20000,
+        boundaryModes: { inlet: 'transmissive', outlet: 'transmissive' },
+        boundaryStates: {
+          inlet: { densityKgM3: inletDensity, pressurePa: inletPressurePa, velocityMps: [0, 0, 0] },
+        },
+      });
+      setAirMassKg(initial.totalAirMassKg);
+      setInitializationChecks(validateTetraAirInitialization().passed);
+      setResult(solverResult);
+    } catch (cause) {
+      setResult(null);
+      setError(cause instanceof Error ? cause.message : '3D tetrahedral Euler calculation failed.');
+    }
+  };
+
+  return <div className="inspector-block fluid-volume-solver">
+    <h4>3D FLUID-VOLUME SOLVER · EXPERIMENTAL</h4>
+    <p className="subtle">This workflow accepts a separately generated Gmsh 2.2 ASCII tetrahedral fluid-volume mesh (.msh), not the surface-only STL/OBJ/GLB model. Explicit inlet, outlet, wall and optional piston surface groups are required.</p>
+    <input ref={fileRef} className="file-input" type="file" accept=".msh" onChange={event => void chooseMesh(event.target.files?.[0])} />
+    <button onClick={() => fileRef.current?.click()}>Import Gmsh fluid-volume mesh (.msh)</button>
+    {fileName && <div className="metric"><span>Mesh file</span><b>{fileName}</b></div>}
+    {nativeMesh && <>
+      <div className="metric"><span>Mesh validation</span><b>PASS</b></div>
+      <div className="metric"><span>Nodes / tetrahedra</span><b>{format(nativeMesh.nodes.length, 0)} / {format(nativeMesh.tetrahedra.length, 0)}</b></div>
+      <div className="metric"><span>Connected fluid regions</span><b>{nativeMesh.connectedComponents}</b></div>
+      <div className="metric"><span>Minimum cell quality</span><b>{nativeMesh.minimumCellQuality.toPrecision(4)}</b></div>
+      <div className="metric"><span>Boundary faces</span><b>{Object.entries(nativeMesh.boundaryFaceCounts).map(([name, count]) => name + ': ' + count).join(' · ')}</b></div>
+      <label className="control-label" htmlFor="fluid-mesh-units">CONFIRM MESH NATIVE LENGTH UNIT</label>
+      <select id="fluid-mesh-units" value={unit} onChange={event => { setUnit(event.target.value as LengthUnit); setMetricMesh(null); setTopology(null); setResult(null); }}>
+        <option value="m">Meters</option><option value="cm">Centimeters</option><option value="mm">Millimeters</option>
+      </select>
+      <p className="subtle">The unit is an explicit user confirmation. No scale is inferred from the imported surface model.</p>
+      <button onClick={prepareMesh}>Prepare SI finite-volume mesh</button>
+    </>}
+    {metricMesh && topology && <>
+      <div className="metric"><span>SI fluid volume</span><b>{format(metricMesh.totalVolumeM3, 8)} m³</b></div>
+      <div className="metric"><span>Finite-volume faces</span><b>{format(topology.faces.length, 0)} · {topology.interiorFaceCount} internal</b></div>
+      <div className="metric"><span>Boundary areas</span><b>{Object.entries(topology.boundaryAreasM2).map(([name, area]) => name + ': ' + format(area, 7) + ' m²').join(' · ')}</b></div>
+      <label className="control-label" htmlFor="fluid-initial-pressure">INITIAL DEAD-AIR ABSOLUTE PRESSURE · kPa</label>
+      <input id="fluid-initial-pressure" type="number" min="1" step="0.1" value={initialPressureKPa} onChange={event => setInitialPressureKPa(Math.max(1, Number(event.target.value) || 1))} />
+      <label className="control-label" htmlFor="fluid-temperature">INITIAL AIR TEMPERATURE · K</label>
+      <input id="fluid-temperature" type="number" min="100" max="2000" step="0.1" value={temperatureK} onChange={event => setTemperatureK(Math.max(100, Number(event.target.value) || 100))} />
+      <button onClick={initializeAir}>Initialize air throughout fluid volume</button>
+      {airMassKg !== null && <>
+        <div className="metric"><span>Initial air mass</span><b>{format(airMassKg, 8)} kg</b></div>
+        <div className="metric"><span>Initial-air inventory checks</span><b>{initializationChecks ? 'PASS' : 'FAIL'}</b></div>
+        <p className="subtle">Every tetrahedral cell starts at the specified absolute pressure and temperature, at rest. Blind branches and dead-end volumes are included if they are present in the supplied fluid mesh.</p>
+      </>}
+      <label className="control-label" htmlFor="fluid-inlet-pressure">INLET BOUNDARY ABSOLUTE PRESSURE · kPa</label>
+      <input id="fluid-inlet-pressure" type="number" min="1" step="0.1" value={inletPressureKPa} onChange={event => setInletPressureKPa(Math.max(1, Number(event.target.value) || 1))} />
+      <label className="control-label" htmlFor="fluid-duration">TRANSIENT DURATION · ms</label>
+      <input id="fluid-duration" type="number" min="0.0001" max="10" step="0.001" value={durationMs} onChange={event => setDurationMs(Math.max(0.0001, Number(event.target.value) || 0.0001))} />
+      <button onClick={runCalculation}>Run experimental 3D fluid-volume calculation</button>
+      <p className="subtle">Initial air is stationary throughout the meshed volume. The inlet uses a prescribed pressure state; outlet is transmissive; walls and a tagged piston are stationary inviscid slip walls. This fixed-mesh, inviscid Euler experiment omits viscous wall friction, heat transfer, turbulence, moving-piston coupling, and solver-driven particle advection. It is not yet a validated engineering pressure prediction.</p>
+    </>}
+    {result && <>
+      <div className="metric"><span>Simulation time / steps</span><b>{format(result.timeS * 1000, 5)} ms / {format(result.steps, 0)}</b></div>
+      <div className="metric"><span>Final minimum static pressure</span><b>{format(result.minimumPressurePa / 1000, 5)} kPa</b></div>
+      <div className="metric"><span>Final maximum Mach</span><b>{format(result.maximumMach, 5)}</b></div>
+      <div className="metric"><span>Initial / final air mass</span><b>{format(result.initialMassKg, 8)} / {format(result.finalMassKg, 8)} kg</b></div>
+      <div className="metric"><span>Integrated boundary mass balance error</span><b>{format(result.massBalanceErrorKg, 10)} kg</b></div>
+      <div className="metric"><span>Global net boundary outflow</span><b>{format(result.netBoundaryMassOutflowKg, 10)} kg</b></div>
+      <p className="subtle"><strong>BOUNDARY STATIC-PRESSURE REPORTS</strong> · area-weighted adjacent-cell pressure (not face-extrapolated).</p>
+      {Object.entries(result.boundaryPressurePa).map(([name, pressure]) => <div className="metric" key={'p-' + name}><span>{name} · mean / min / max</span><b>{format(pressure.areaWeightedMeanPa / 1000, 4)} / {format(pressure.minimumPa / 1000, 4)} / {format(pressure.maximumPa / 1000, 4)} kPa</b></div>)}
+      <p className="subtle"><strong>BOUNDARY MASS-FLOW REPORTS</strong> · time-integrated outward flow; negative values are net inward.</p>
+      {Object.entries(result.boundaryMassFlow).map(([name, flow]) => <div className="metric" key={'m-' + name}><span>{name} · mean mass-flow rate</span><b>{format(flow.averageMassFlowKgPerS, 8)} kg/s</b></div>)}
+    </>}
+    {error && <p className="error-text">{error}</p>}
+  </div>;
+}
