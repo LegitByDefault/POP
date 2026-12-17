@@ -102,6 +102,7 @@ export function validateTetraRectangularDuctPressureDrop3D(): {
     pressureDropRelativeError: number; wallShearRelativeError: number;
     massBalanceRelativeError: number;
   }[];
+  timeStepRuns: { cfl: number; steps: number; pressureDropPa: number; wallShearPa: number; volumetricFlowM3PerS: number; combinedRelativeDifference: number }[];
   checks: { name: string; passed: boolean; value: number; limit: number }[];
 } {
   const lengthM = 0.05, widthM = 0.02, heightM = 0.01;
@@ -165,12 +166,60 @@ export function validateTetraRectangularDuctPressureDrop3D(): {
     };
   });
   const finest = meshRuns[meshRuns.length-1];
+  // Hold the coarsest mesh and physical end time fixed while refining both
+  // acoustic and viscous CFL controls. Compare independent solver outputs,
+  // not merely the step counts, against the finest-step result.
+  const timeStepCfls = [0.18, 0.09, 0.045, 0.0225];
+  const timeStepMesh = makeDuctMesh(2);
+  const timeStepTopology = buildGmshFiniteVolumeTopology(timeStepMesh);
+  const timeStepInitial = timeStepMesh.tetrahedra.map((): EulerPrimitive3D => ({
+    densityKgM3: (0.5 * (inletPressurePa + outletPressurePa)) / (gasConstant * temperatureK),
+    pressurePa: 0.5 * (inletPressurePa + outletPressurePa), velocityMps: [0,0,0],
+  }));
+  const timeStepRuns = timeStepCfls.map(cfl => {
+    const result = solveTransientTetraEuler(timeStepMesh, timeStepTopology, timeStepInitial, {
+      finalTimeS: 0.0005, cfl, viscousCfl: cfl, gamma, maximumSteps: 50000,
+      boundaryModes: { inlet: 'transmissive', outlet: 'transmissive', wall: 'slip-wall' },
+      boundaryStates: {
+        inlet: { densityKgM3: inletPressurePa / (gasConstant * temperatureK), pressurePa: inletPressurePa, velocityMps: [0,0,0] },
+        outlet: { densityKgM3: outletPressurePa / (gasConstant * temperatureK), pressurePa: outletPressurePa, velocityMps: [0,0,0] },
+      },
+      viscousTransport: { dynamicViscosityPaS: viscosityPaS, thermalConductivityWPerMK: 0 },
+      viscousWallOptions: {
+        wallBoundaryNames: ['wall'], zeroGradientBoundaryNames: ['inlet','outlet'],
+        thermalBoundary: { mode: 'adiabatic' },
+      },
+    });
+    const pressureDropPa = fitPressureDropPa(timeStepMesh, result.cellStates);
+    const wallShearPa = result.boundaryWallShearPa?.wall?.areaWeightedMeanPa ?? Number.NaN;
+    const outletDensity = outletPressurePa / (gasConstant * temperatureK);
+    const finalMassFlow = timeStepTopology.faces.reduce((sum, face) => {
+      if (face.neighborCell !== null || face.boundaryName !== 'outlet') return sum;
+      const left = result.cellStates[face.ownerCell];
+      const right = { densityKgM3: outletDensity, pressurePa: outletPressurePa, velocityMps: [0,0,0] as [number,number,number] };
+      return sum + rusanovEulerFlux3D(left, right, face.outwardNormal, gamma).flux[0] * face.areaM2;
+    }, 0);
+    return {
+      cfl, steps: result.steps, pressureDropPa, wallShearPa,
+      volumetricFlowM3PerS: Math.abs(finalMassFlow) / outletDensity,
+      combinedRelativeDifference: 0,
+    };
+  });
+  const fineTimeStep = timeStepRuns[timeStepRuns.length - 1];
+  for (const run of timeStepRuns) {
+    run.combinedRelativeDifference = Math.max(
+      Math.abs(run.pressureDropPa - fineTimeStep.pressureDropPa) / Math.max(Math.abs(fineTimeStep.pressureDropPa), 1e-30),
+      Math.abs(run.wallShearPa - fineTimeStep.wallShearPa) / Math.max(Math.abs(fineTimeStep.wallShearPa), 1e-30),
+      Math.abs(run.volumetricFlowM3PerS - fineTimeStep.volumetricFlowM3PerS) / Math.max(Math.abs(fineTimeStep.volumetricFlowM3PerS), 1e-30),
+    );
+  }
   const checks = [
     { name: 'Pressure-driven 3D tetrahedral solver produces finite positive flow and pressure drop on every mesh', passed: meshRuns.every(run => run.volumetricFlowM3PerS > 0 && run.computedPressureDropPa > 0 && Number.isFinite(run.computedPressureDropPa)), value: meshRuns.reduce((sum,run)=>sum+run.volumetricFlowM3PerS,0), limit: 0 },
     { name: 'Computed pressure drop agrees with analytical rectangular-duct resistance', passed: finest.pressureDropRelativeError < 0.35, value: finest.pressureDropRelativeError, limit: 0.35 },
     { name: 'Area-averaged 3D wall shear agrees with pressure-force momentum balance', passed: finest.wallShearRelativeError < 0.35, value: finest.wallShearRelativeError, limit: 0.35 },
     { name: 'Global mass balance remains small during the transient', passed: meshRuns.every(run => run.massBalanceRelativeError < 0.02), value: Math.max(...meshRuns.map(run=>run.massBalanceRelativeError)), limit: 0.02 },
     { name: 'Pressure-drop error improves under tetrahedral mesh refinement', passed: finest.pressureDropRelativeError <= meshRuns[0].pressureDropRelativeError * 1.1, value: finest.pressureDropRelativeError, limit: meshRuns[0].pressureDropRelativeError * 1.1 },
+    { name: 'Fixed-mesh time-step refinement reduces combined pressure, shear and flow differences', passed: timeStepRuns.slice(1).every((run,index) => run.combinedRelativeDifference <= timeStepRuns[index].combinedRelativeDifference * 1.05), value: Math.max(...timeStepRuns.slice(1).map(run=>run.combinedRelativeDifference)), limit: timeStepRuns[0].combinedRelativeDifference },
   ];
-  return { passed: checks.every(check=>check.passed), meshRuns, checks };
+  return { passed: checks.every(check=>check.passed), meshRuns, timeStepRuns, checks };
 }
