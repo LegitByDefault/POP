@@ -233,6 +233,8 @@ export default function FluidVolumeSolverPanel({ ambientPressureKPa }: { ambient
       <div className="metric"><span>3D tetrahedral Couette wall shear</span><b>{wallShear3DValidation.passed ? 'PASS' : 'FAIL'} · {wallShear3DValidation.checks.filter(check => check.passed).length}/{wallShear3DValidation.checks.length} checks</b></div>
       <div className="metric"><span>Exact / solver mean wall shear</span><b>{format(wallShear3DValidation.expectedShearPa, 7)} / {format(wallShear3DValidation.measuredMeanShearPa, 7)} Pa</b></div>
       <div className="metric"><span>Relative shear error / wall faces</span><b>{format(wallShear3DValidation.relativeError * 100, 4)}% / {format(wallShear3DValidation.faceCount, 0)}</b></div>
+      <p className="subtle"><strong>Tetrahedral mesh refinement · exact Couette wall shear</strong></p>
+      {wallShear3DValidation.meshRuns.map(run => <div className="metric" key={'wall-shear-mesh-' + run.cellsPerAxis}><span>{run.cellsPerAxis}³ hexa blocks · {format(run.tetrahedra, 0)} tetrahedra</span><b>{format(run.measuredShearPa, 7)} Pa · {format(run.relativeError * 100, 5)}% error</b></div>)}
       {wallShear3DValidation.checks.map((check, index) => <div className="metric" key={'wall-shear-3d-' + index}><span>{check.name}</span><b>{check.passed ? 'PASS' : 'FAIL'}</b></div>)}
       <p className="subtle">Manufactured planar-Couette solution exercised through the 3D tetrahedral solver's gradient reconstruction, no-slip wall ghosts, viscous face fluxes and wall-shear diagnostic. This validates wall traction, not pressure-drop prediction.</p>
     </>}
