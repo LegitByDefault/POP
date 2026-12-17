@@ -542,3 +542,119 @@ export function validateTetraGradientLimiter3D(): {
   ];
   return { passed: checks.every(check => check.passed), checks };
 }
+
+
+export type TetraViscousAssembly3D = {
+  /** Cell-integrated viscous contribution to dU/dt; subtract this from Euler residuals. */
+  cellResiduals: EulerConserved3D[];
+  /** Per-face viscous flux integrated over area, oriented owner-outward. */
+  integratedFaceFluxes: EulerConserved3D[];
+  maximumViscousMomentumFluxMagnitude: number;
+};
+
+/**
+ * Assemble viscous face contributions conservatively on the tetrahedral
+ * finite-volume topology. Interior-face gradients/states are arithmetic
+ * averages; tagged solid-wall faces use the owner gradient and wall velocity.
+ * Unspecified non-wall boundaries are deliberately omitted until their
+ * viscous boundary conditions are supplied. Caller subtracts this residual
+ * from the inviscid Euler residual.
+ *
+ * This is a face-assembly kernel, not yet connected to the transient integrator.
+ */
+export function assembleTetraViscousFaceFluxes3D(
+  topology: import('./gmshFluidMesh').GmshFiniteVolumeTopology,
+  cellStates: EulerPrimitive3D[],
+  cellGradients: PrimitiveGradients3D[],
+  transport: LaminarTransportProperties,
+  options: TetraWallGradientOptions3D = {},
+): TetraViscousAssembly3D {
+  if (!cellStates.length || cellGradients.length !== cellStates.length) {
+    throw new Error('Viscous face assembly requires one state and gradient per tetrahedral cell.');
+  }
+  const wallNames = new Set(options.wallBoundaryNames ?? ['wall', 'piston']);
+  const wallVelocity = options.wallVelocityMps ?? [0, 0, 0];
+  if (!wallVelocity.every(Number.isFinite)) throw new RangeError('Wall velocity must be finite.');
+  const cellResiduals = cellStates.map(() => [0, 0, 0, 0, 0] as EulerConserved3D);
+  const integratedFaceFluxes: EulerConserved3D[] = [];
+  let maximumViscousMomentumFluxMagnitude = 0;
+  for (const face of topology.faces) {
+    const owner = face.ownerCell;
+    if (!Number.isInteger(owner) || owner < 0 || owner >= cellStates.length ||
+        !Number.isFinite(face.areaM2) || face.areaM2 <= 0 ||
+        !face.outwardNormal.every(Number.isFinite) ||
+        Math.abs(Math.hypot(...face.outwardNormal) - 1) > 1e-8) {
+      throw new Error('Viscous assembly received invalid face geometry or owner-cell index.');
+    }
+    const neighbor = face.neighborCell;
+    const isWall = neighbor === null && wallNames.has(face.boundaryName ?? '');
+    if (neighbor === null && !isWall) {
+      integratedFaceFluxes.push([0, 0, 0, 0, 0]);
+      continue;
+    }
+    if (neighbor !== null && (!Number.isInteger(neighbor) || neighbor < 0 || neighbor >= cellStates.length || neighbor === owner)) {
+      throw new Error('Viscous assembly received an invalid interior-face neighbor.');
+    }
+    const state = neighbor === null ? cellStates[owner] : {
+      densityKgM3: 0.5 * (cellStates[owner].densityKgM3 + cellStates[neighbor].densityKgM3),
+      pressurePa: 0.5 * (cellStates[owner].pressurePa + cellStates[neighbor].pressurePa),
+      velocityMps: cellStates[owner].velocityMps.map((value, axis) =>
+        0.5 * (value + cellStates[neighbor!].velocityMps[axis])
+      ) as [number, number, number],
+    };
+    const gradients = neighbor === null ? cellGradients[owner] : {
+      velocityGradientPerS: cellGradients[owner].velocityGradientPerS.map((row, i) =>
+        row.map((value, j) => 0.5 * (value + cellGradients[neighbor!].velocityGradientPerS[i][j]))
+      ) as PrimitiveGradients3D['velocityGradientPerS'],
+      temperatureGradientKPerM: cellGradients[owner].temperatureGradientKPerM.map((value, axis) =>
+        0.5 * (value + cellGradients[neighbor!].temperatureGradientKPerM[axis])
+      ) as [number, number, number],
+    };
+    const fluxState = isWall ? { ...state, velocityMps: [...wallVelocity] as [number, number, number] } : state;
+    const evaluated = evaluateNewtonianViscousFlux3D(fluxState, gradients, transport, face.outwardNormal);
+    const integrated = evaluated.flux.map(value => value * face.areaM2) as EulerConserved3D;
+    integratedFaceFluxes.push(integrated);
+    for (let component = 1; component <= 3; component++) {
+      maximumViscousMomentumFluxMagnitude = Math.max(maximumViscousMomentumFluxMagnitude, Math.abs(integrated[component]));
+    }
+    // Navier–Stokes total flux is F_Euler - F_viscous.
+    for (let component = 0; component < 5; component++) {
+      cellResiduals[owner][component] -= integrated[component];
+      if (neighbor !== null) cellResiduals[neighbor][component] += integrated[component];
+    }
+  }
+  return { cellResiduals, integratedFaceFluxes, maximumViscousMomentumFluxMagnitude };
+}
+
+/** Checks shared-face equal/opposite assembly and omission of unspecified open-boundary viscous fluxes. */
+export function validateTetraViscousFaceAssembly3D(): {
+  passed: boolean;
+  checks: { name: string; passed: boolean; value: number; limit: number }[];
+} {
+  const topology = {
+    faces: [
+      { ownerCell: 0, neighborCell: 1, boundaryName: null, outwardNormal: [0, 1, 0], areaM2: 2 },
+      { ownerCell: 0, neighborCell: null, boundaryName: 'outlet', outwardNormal: [1, 0, 0], areaM2: 1 },
+    ],
+  } as unknown as import('./gmshFluidMesh').GmshFiniteVolumeTopology;
+  const states: EulerPrimitive3D[] = [
+    { densityKgM3: 1.2, velocityMps: [1, 0, 0], pressurePa: 101325 },
+    { densityKgM3: 1.2, velocityMps: [2, 0, 0], pressurePa: 101325 },
+  ];
+  const gradient: PrimitiveGradients3D = {
+    velocityGradientPerS: [[0, 2, 0], [0, 0, 0], [0, 0, 0]],
+    temperatureGradientKPerM: [0, 10, 0],
+  };
+  const transport = { dynamicViscosityPaS: 0.01, thermalConductivityWPerMK: 0.02 };
+  const assembled = assembleTetraViscousFaceFluxes3D(topology, states, [gradient, gradient], transport);
+  const equalOppositeError = Math.max(...assembled.cellResiduals[0].map((value, index) =>
+    Math.abs(value + assembled.cellResiduals[1][index])
+  ));
+  const openBoundaryFluxMagnitude = Math.max(...assembled.integratedFaceFluxes[1].map(Math.abs));
+  const checks = [
+    { name: 'Interior viscous face contributes equal and opposite cell residuals', passed: equalOppositeError < 1e-12, value: equalOppositeError, limit: 1e-12 },
+    { name: 'Unspecified outlet viscous boundary flux is not fabricated', passed: openBoundaryFluxMagnitude === 0, value: openBoundaryFluxMagnitude, limit: 0 },
+    { name: 'Integrated viscous face flux is finite and nonzero for the shear fixture', passed: assembled.integratedFaceFluxes[0].every(Number.isFinite) && Math.abs(assembled.integratedFaceFluxes[0][1]) > 0, value: Math.abs(assembled.integratedFaceFluxes[0][1]), limit: 0 },
+  ];
+  return { passed: checks.every(check => check.passed), checks };
+}
