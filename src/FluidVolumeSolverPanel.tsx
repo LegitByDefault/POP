@@ -245,7 +245,7 @@ export default function FluidVolumeSolverPanel({ ambientPressureKPa }: { ambient
     {ductSolver3DValidation && <>
       <div className="metric"><span>Pressure-driven 3D tetrahedral duct benchmark</span><b>{ductSolver3DValidation.passed ? 'PASS' : 'FAIL'} · {ductSolver3DValidation.checks.filter(check => check.passed).length}/{ductSolver3DValidation.checks.length} checks</b></div>
       {ductSolver3DValidation.meshRuns.map(run => <div className="metric" key={'duct-3d-mesh-' + run.cellsPerAxis}>
-        <span>{run.cellsPerAxis}×{run.cellsPerAxis}×{run.cellsPerAxis} blocks · {format(run.tetrahedra,0)} tets · {format(run.steps,0)} steps</span>
+        <span>{run.cellsPerAxis*2}×{run.cellsPerAxis}×{run.cellsPerAxis} blocks · {format(run.tetrahedra,0)} tets · {format(run.steps,0)} steps</span>
         <b>Δp {format(run.computedPressureDropPa,5)} / ref {format(run.referencePressureDropPa,5)} Pa · shear {format(run.wallShearPa,5)} / {format(run.referenceMeanWallShearPa,5)} Pa · Δp err {format(run.pressureDropRelativeError*100,2)}%</b>
       </div>)}
       {ductSolver3DValidation.checks.map((check,index)=><div className="metric" key={'duct-3d-check-'+index}><span>{check.name}</span><b>{check.passed?'PASS':'FAIL'} · {format(check.value,6)} / {format(check.limit,6)}</b></div>)}
