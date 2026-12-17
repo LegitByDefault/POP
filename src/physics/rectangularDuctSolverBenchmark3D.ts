@@ -1,7 +1,7 @@
 import { buildGmshFiniteVolumeTopology, type MetricGmshFluidMesh, type GmshBoundaryFace } from './gmshFluidMesh';
 import { solveTransientTetraEuler } from './transientTetraEuler';
 import { calculateRectangularDuctPressureDrop } from './threeDimensionalBenchmarks';
-import type { EulerPrimitive3D } from './tetraEuler';
+import { rusanovEulerFlux3D, type EulerPrimitive3D } from './tetraEuler';
 
 type Point = { id: number; x: number; y: number; z: number };
 const faceKey = (ids: number[]) => [...ids].sort((a, b) => a - b).join(':');
@@ -98,7 +98,7 @@ export function validateTetraRectangularDuctPressureDrop3D(): {
   meshRuns: {
     cellsPerAxis: number; tetrahedra: number; timeS: number; steps: number;
     computedPressureDropPa: number; referencePressureDropPa: number;
-    volumetricFlowM3PerS: number; wallShearPa: number; referenceMeanWallShearPa: number;
+    volumetricFlowM3PerS: number; timeAveragedVolumetricFlowM3PerS: number; finalToMeanFlowRatio: number; wallShearPa: number; referenceMeanWallShearPa: number;
     pressureDropRelativeError: number; wallShearRelativeError: number;
     massBalanceRelativeError: number;
   }[];
@@ -120,7 +120,7 @@ export function validateTetraRectangularDuctPressureDrop3D(): {
     const inletDensity = inletPressurePa / (gasConstant * temperatureK);
     const outletDensity = outletPressurePa / (gasConstant * temperatureK);
     const result = solveTransientTetraEuler(mesh, topology, initial, {
-      finalTimeS: 0.00025, cfl: 0.18, viscousCfl: 0.18, gamma, maximumSteps: 50000,
+      finalTimeS: 0.0005, cfl: 0.18, viscousCfl: 0.18, gamma, maximumSteps: 50000,
       boundaryModes: { inlet: 'transmissive', outlet: 'transmissive', wall: 'slip-wall' },
       boundaryStates: {
         inlet: { densityKgM3: inletDensity, pressurePa: inletPressurePa, velocityMps: [0,0,0] },
@@ -135,7 +135,16 @@ export function validateTetraRectangularDuctPressureDrop3D(): {
     });
     const computedPressureDropPa = fitPressureDropPa(mesh, result.cellStates);
     const outletFlow = result.boundaryMassFlow.outlet?.averageMassFlowKgPerS ?? 0;
-    const volumetricFlowM3PerS = Math.abs(outletFlow) / outletDensity;
+    const timeAveragedVolumetricFlowM3PerS = Math.abs(outletFlow) / outletDensity;
+    const finalOutletMassFlowKgPerS = topology.faces.reduce((sum, face) => {
+      if (face.neighborCell !== null || face.boundaryName !== 'outlet') return sum;
+      const left = result.cellStates[face.ownerCell];
+      const right = { densityKgM3: outletDensity, pressurePa: outletPressurePa, velocityMps: [0,0,0] as [number,number,number] };
+      return sum + rusanovEulerFlux3D(left, right, face.outwardNormal, gamma).flux[0] * face.areaM2;
+    }, 0);
+    const volumetricFlowM3PerS = Math.abs(finalOutletMassFlowKgPerS) / outletDensity;
+    const finalToMeanFlowRatio = timeAveragedVolumetricFlowM3PerS > 0
+      ? volumetricFlowM3PerS / timeAveragedVolumetricFlowM3PerS : Number.POSITIVE_INFINITY;
     if (!(volumetricFlowM3PerS > 0) || !Number.isFinite(volumetricFlowM3PerS)) {
       throw new Error('Pressure-driven tetrahedral duct produced no finite positive outlet flow.');
     }
@@ -151,7 +160,7 @@ export function validateTetraRectangularDuctPressureDrop3D(): {
     return {
       cellsPerAxis, tetrahedra: mesh.tetrahedra.length, timeS: result.timeS, steps: result.steps,
       computedPressureDropPa, referencePressureDropPa: reference.pressureDropPa,
-      volumetricFlowM3PerS, wallShearPa, referenceMeanWallShearPa,
+      volumetricFlowM3PerS, timeAveragedVolumetricFlowM3PerS, finalToMeanFlowRatio, wallShearPa, referenceMeanWallShearPa,
       pressureDropRelativeError, wallShearRelativeError, massBalanceRelativeError,
     };
   });
