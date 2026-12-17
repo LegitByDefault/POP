@@ -123,7 +123,9 @@ export function validateTetraRectangularDuctPressureDrop3D(
   // Extend the physical transient well beyond the prior 0.5 ms run so the
   // pressure-driven start-up has more time to approach its developed regime.
   const simulationDurationS = 0.002;
-  const meshRuns = [2,3,4].map(cellsPerAxis => {
+  // Include a substantially finer 12×6×6 mesh to test whether the apparent
+  // excess flow on the 8×4×4 mesh is a spatial-resolution error.
+  const meshRuns = [2,4,6].map(cellsPerAxis => {
     const mesh = makeDuctMesh(cellsPerAxis);
     const topology = buildGmshFiniteVolumeTopology(mesh);
     const initialPressure = 0.5 * (inletPressurePa + outletPressurePa);
@@ -221,13 +223,18 @@ export function validateTetraRectangularDuctPressureDrop3D(
       Math.abs(run.volumetricFlowM3PerS - fineTimeStep.volumetricFlowM3PerS) / Math.max(Math.abs(fineTimeStep.volumetricFlowM3PerS), 1e-30),
     );
   }
+  const maximumTimeStepDifference = Math.max(...timeStepRuns.map(run => run.combinedRelativeDifference));
+  const timeStepCountsIncrease = timeStepRuns.slice(1).every((run, index) => run.steps > timeStepRuns[index].steps);
+  const meshErrorsDecrease = meshRuns.slice(1).every((run, index) =>
+    run.pressureDropRelativeError < meshRuns[index].pressureDropRelativeError
+  );
   const checks = [
     { name: 'Pressure-driven 3D tetrahedral solver produces finite positive flow and pressure drop on every mesh', passed: meshRuns.every(run => run.volumetricFlowM3PerS > 0 && run.computedPressureDropPa > 0 && Number.isFinite(run.computedPressureDropPa)), value: meshRuns.reduce((sum,run)=>sum+run.volumetricFlowM3PerS,0), limit: 0 },
     { name: 'Computed pressure drop agrees with analytical rectangular-duct resistance', passed: finest.pressureDropRelativeError < 0.35, value: finest.pressureDropRelativeError, limit: 0.35 },
     { name: 'Area-averaged 3D wall shear agrees with pressure-force momentum balance', passed: finest.wallShearRelativeError < 0.35, value: finest.wallShearRelativeError, limit: 0.35 },
     { name: 'Global mass balance remains small during the transient', passed: meshRuns.every(run => run.massBalanceRelativeError < 0.02), value: Math.max(...meshRuns.map(run=>run.massBalanceRelativeError)), limit: 0.02 },
-    { name: 'Pressure-drop error improves under tetrahedral mesh refinement', passed: finest.pressureDropRelativeError <= meshRuns[0].pressureDropRelativeError * 1.1, value: finest.pressureDropRelativeError, limit: meshRuns[0].pressureDropRelativeError * 1.1 },
-    { name: 'Fixed-mesh time-step refinement reduces combined pressure, shear and flow differences', passed: timeStepRuns.slice(1).every((run,index) => run.combinedRelativeDifference <= timeStepRuns[index].combinedRelativeDifference * 1.05), value: Math.max(...timeStepRuns.slice(1).map(run=>run.combinedRelativeDifference)), limit: timeStepRuns[0].combinedRelativeDifference },
+    { name: 'Pressure-drop error decreases at every mesh-refinement level', passed: meshErrorsDecrease, value: finest.pressureDropRelativeError, limit: meshRuns[0].pressureDropRelativeError },
+    { name: 'Fixed-mesh time-step refinement remains within 0.5% of the finest-step result', passed: timeStepCountsIncrease && maximumTimeStepDifference <= 0.005, value: maximumTimeStepDifference, limit: 0.005 },
   ];
   return { passed: checks.every(check=>check.passed), meshRuns, timeStepRuns, checks };
 }
