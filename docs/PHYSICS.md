@@ -157,3 +157,10 @@ Regression checks verify analytic tetrahedron centroids and reciprocal state sam
 The tetrahedral gradient-stencil groundwork now supports reflected ghost samples on explicitly named solid boundaries (by default, `wall` and `piston`). Velocity is mirrored about the specified wall velocity, imposing a no-slip face value in the least-squares stencil. Thermal treatment is explicit: adiabatic reflection gives zero normal temperature difference, while an isothermal option mirrors temperature about a user-specified wall temperature. Inlet and outlet groups are not assigned fabricated ghost states. Degenerate face geometry, nonphysical owner states, and non-positive reflected temperatures are rejected.
 
 Regression checks exercise stationary-wall no-slip reflection, adiabatic and isothermal temperature treatment, and boundary-group filtering. These are ghost-stencil consistency checks only. The reflected samples are not yet used by the transient solver; gradient limiting, viscous face-flux assembly, viscous stability limits, and transient Navier–Stokes integration remain outstanding. The experimental application calculation therefore remains inviscid Euler and does not report geometry-dependent viscous pressure losses.
+
+
+## Bounded tetrahedral gradient reconstruction
+
+A Barth–Jespersen-style scalar limiter now scales a reconstructed cell gradient when its predictions at the supplied neighboring or wall-ghost sample locations would exceed the local sample-value minimum/maximum. Regression checks verify that an overshooting linear reconstruction is bounded, an admissible affine 3D gradient is left unchanged, and non-finite gradients are rejected.
+
+This is a limiter primitive and regression milestone. It is not yet applied to every primitive variable in the transient solver, and sample-point boundedness alone does not guarantee bounded interpolation over every point of a skewed triangular face. The transient application calculation remains inviscid Euler; viscous face-flux assembly and integration are still outstanding.
