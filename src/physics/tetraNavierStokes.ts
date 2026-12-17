@@ -234,3 +234,91 @@ export function validateTetraGradientReconstruction3D(): {
   ];
   return { passed: checks.every(check => check.passed), checks };
 }
+
+
+export type TetraCellGradientStencil3D = {
+  centerM: [number, number, number];
+  neighborCellIndices: number[];
+  samples: { positionM: [number, number, number]; state: EulerPrimitive3D }[];
+};
+
+/**
+ * Build cell-centred least-squares stencils from the actual tetrahedral
+ * finite-volume adjacency. Only interior face-neighbors are included;
+ * boundary ghost states are deliberately not invented here.
+ */
+export function buildTetraCellGradientStencils3D(
+  mesh: import('./gmshFluidMesh').MetricGmshFluidMesh,
+  topology: import('./gmshFluidMesh').GmshFiniteVolumeTopology,
+  states: EulerPrimitive3D[],
+): TetraCellGradientStencil3D[] {
+  const count = mesh.tetrahedra.length;
+  if (!count || states.length !== count || topology.cellFaceIndices.length !== count) {
+    throw new Error('Gradient stencils require one state and one face-index list per tetrahedral cell.');
+  }
+  const nodes = new Map(mesh.nodes.map(node => [node.id, node]));
+  const centers = mesh.tetrahedra.map(cell => {
+    const points = cell.nodeIds.map(id => nodes.get(id));
+    if (points.some(point => !point)) throw new Error('Gradient stencil cell references a missing mesh node.');
+    return [0, 1, 2].map(axis =>
+      points.reduce((sum, point) => sum + (axis === 0 ? point!.x : axis === 1 ? point!.y : point!.z), 0) / 4
+    ) as [number, number, number];
+  });
+  const neighborSets = mesh.tetrahedra.map(() => new Set<number>());
+  for (const face of topology.faces) {
+    if (!Number.isInteger(face.ownerCell) || face.ownerCell < 0 || face.ownerCell >= count ||
+        (face.neighborCell !== null && (!Number.isInteger(face.neighborCell) || face.neighborCell < 0 || face.neighborCell >= count))) {
+      throw new Error('Gradient stencil topology contains an invalid cell index.');
+    }
+    if (face.neighborCell !== null) {
+      if (face.neighborCell === face.ownerCell) throw new Error('A cell cannot be its own gradient-stencil neighbor.');
+      neighborSets[face.ownerCell].add(face.neighborCell);
+      neighborSets[face.neighborCell].add(face.ownerCell);
+    }
+  }
+  return centers.map((centerM, cellIndex) => {
+    const neighborCellIndices = [...neighborSets[cellIndex]].sort((a, b) => a - b);
+    return {
+      centerM,
+      neighborCellIndices,
+      samples: neighborCellIndices.map(index => ({ positionM: centers[index], state: states[index] })),
+    };
+  });
+}
+
+/** Regression checks for mesh-derived cell centres and reciprocal face neighbors. */
+export function validateTetraCellGradientStencils3D(): {
+  passed: boolean;
+  checks: { name: string; passed: boolean; value: number; limit: number }[];
+} {
+  const mesh = {
+    tetrahedra: [
+      { nodeIds: [1, 2, 3, 4] as [number, number, number, number], volumeM3: 1 / 6 },
+      { nodeIds: [2, 3, 4, 5] as [number, number, number, number], volumeM3: 1 / 6 },
+    ],
+    nodes: [
+      { id: 1, x: 0, y: 0, z: 0 }, { id: 2, x: 1, y: 0, z: 0 },
+      { id: 3, x: 0, y: 1, z: 0 }, { id: 4, x: 0, y: 0, z: 1 },
+      { id: 5, x: 1, y: 1, z: 1 },
+    ],
+  } as import('./gmshFluidMesh').MetricGmshFluidMesh;
+  const topology = {
+    faces: [{ ownerCell: 0, neighborCell: 1 }],
+    cellFaceIndices: [[0], [0]],
+  } as unknown as import('./gmshFluidMesh').GmshFiniteVolumeTopology;
+  const states: EulerPrimitive3D[] = [
+    { densityKgM3: 1, velocityMps: [1, 0, 0], pressurePa: 100000 },
+    { densityKgM3: 1, velocityMps: [2, 0, 0], pressurePa: 100000 },
+  ];
+  const stencils = buildTetraCellGradientStencils3D(mesh, topology, states);
+  const centerError = Math.hypot(...stencils[0].centerM.map((value, axis) => value - [0.25, 0.25, 0.25][axis]));
+  const reciprocal = stencils[0].neighborCellIndices[0] === 1 &&
+    stencils[1].neighborCellIndices[0] === 0 &&
+    stencils[0].samples[0].state === states[1] &&
+    stencils[1].samples[0].state === states[0];
+  const checks = [
+    { name: 'Cell centres are calculated from the four SI mesh vertices', passed: centerError < 1e-14, value: centerError, limit: 1e-14 },
+    { name: 'Interior face adjacency creates reciprocal neighbor-state samples', passed: reciprocal, value: reciprocal ? 0 : 1, limit: 0 },
+  ];
+  return { passed: checks.every(check => check.passed), checks };
+}
