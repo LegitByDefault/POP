@@ -282,8 +282,8 @@ export default function FluidVolumeSolverPanel({ ambientPressureKPa }: { ambient
       <div className="metric"><span>Benchmark phase</span><b>{ductBenchmarkProgress.phase}</b></div>
       <div className="metric"><span>Current solver steps</span><b>{format(ductBenchmarkProgress.steps, 0)} · max {format(ductBenchmarkProgress.maximumSteps, 0)}</b></div>
       <div className="metric"><span>Simulation time</span><b>{format(ductBenchmarkProgress.timeS * 1000, 5)} / {format(ductBenchmarkProgress.finalTimeS * 1000, 5)} ms</b></div>
-      <div className="progress-track" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.min(100, 100 * ductBenchmarkProgress.timeS / Math.max(ductBenchmarkProgress.finalTimeS, 1e-30))}>
-        <div className="progress-fill" style={{ width: Math.min(100, 100 * ductBenchmarkProgress.timeS / Math.max(ductBenchmarkProgress.finalTimeS, 1e-30)) + '%' }} />
+      <div role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.min(100, 100 * ductBenchmarkProgress.timeS / Math.max(ductBenchmarkProgress.finalTimeS, 1e-30))} style={{ height: 8, borderRadius: 4, background: 'var(--border-color, #ccc)', overflow: 'hidden', margin: '8px 0' }}>
+        <div style={{ height: '100%', width: Math.min(100, 100 * ductBenchmarkProgress.timeS / Math.max(ductBenchmarkProgress.finalTimeS, 1e-30)) + '%', background: 'var(--accent-color, #3978d4)', transition: 'width 120ms linear' }} />
       </div>
       <button onClick={cancelDuctSolver3DValidation}>Cancel benchmark</button>
     </>}
