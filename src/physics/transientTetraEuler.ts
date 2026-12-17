@@ -165,6 +165,29 @@ export function solveTransientTetraEuler(
       throw new Error('Finite-volume face geometry or cell adjacency is invalid.');
     }
   });
+  // Verify that the supplied face geometry and connectivity are the ones
+  // generated from this exact SI mesh, not merely a self-consistent stale copy.
+  const expectedTopology = buildGmshFiniteVolumeTopology(mesh);
+  const close = (a: number, b: number): boolean =>
+    Math.abs(a - b) <= 1e-10 * Math.max(1, Math.abs(a), Math.abs(b));
+  if (topology.faces.length !== expectedTopology.faces.length ||
+      topology.cellFaceIndices.some((indices, cell) =>
+        indices.length !== expectedTopology.cellFaceIndices[cell].length ||
+        indices.some((value, index) => value !== expectedTopology.cellFaceIndices[cell][index]) ||
+        topology.cellFaceOrientations[cell].some((value, index) => value !== expectedTopology.cellFaceOrientations[cell][index]))) {
+    throw new Error('Finite-volume topology does not match the supplied tetrahedral mesh.');
+  }
+  topology.faces.forEach((face, index) => {
+    const expected = expectedTopology.faces[index];
+    if (face.ownerCell !== expected.ownerCell || face.neighborCell !== expected.neighborCell ||
+        face.boundaryName !== expected.boundaryName ||
+        face.nodeIds.some((id, axis) => id !== expected.nodeIds[axis]) ||
+        !close(face.areaM2, expected.areaM2) ||
+        face.centerM.some((value, axis) => !close(value, expected.centerM[axis])) ||
+        face.outwardNormal.some((value, axis) => !close(value, expected.outwardNormal[axis]))) {
+      throw new Error('Finite-volume face geometry does not match the supplied tetrahedral mesh.');
+    }
+  });
   let states = initialStates.map(state => {
     primitiveToConserved3D(state, gamma);
     return cloneState(state);
@@ -329,6 +352,7 @@ export function validateTransientTetraEuler(): { passed: boolean; checks: { name
     { name: 'Integrated boundary mass balance closes', passed: Math.abs(closed.massBalanceErrorKg) < 1e-12, value: Math.abs(closed.massBalanceErrorKg), limit: 1e-12 },
     { name: 'Inconsistent reciprocal face signs are rejected', passed: (() => { try { solveTransientTetraEuler(mesh, { ...topology, cellFaceOrientations: [[1, -1, 1, 1]] }, [initial], { finalTimeS: 1e-5 }); return false; } catch { return true; } })(), value: 0, limit: 0 },
     { name: 'Duplicate cell-face membership is rejected', passed: (() => { try { solveTransientTetraEuler(mesh, { ...topology, cellFaceIndices: [[0, 0, 1, 2, 3]], cellFaceOrientations: [[1, 1, 1, 1, 1]] }, [initial], { finalTimeS: 1e-5 }); return false; } catch { return true; } })(), value: 0, limit: 0 },
+    { name: 'Stale face geometry is rejected', passed: (() => { try { const altered = { ...topology, faces: topology.faces.map((face, index) => index === 0 ? { ...face, areaM2: face.areaM2 * 1.01 } : face) }; solveTransientTetraEuler(mesh, altered, [initial], { finalTimeS: 1e-5 }); return false; } catch { return true; } })(), value: 0, limit: 0 },
     { name: 'Density and pressure remain positive', passed: closed.minimumDensityKgM3 > 0 && closed.minimumPressurePa > 0 && uniform.minimumDensityKgM3 > 0 && uniform.minimumPressurePa > 0, value: Math.min(closed.minimumDensityKgM3, uniform.minimumPressurePa), limit: 0 },
     { name: 'Pressure disturbance propagates across a shared tetrahedral face', passed: coupledPressureChange > 1e-6 && coupledVelocity > 1e-8, value: coupledPressureChange, limit: 1e-6 },
     { name: 'Two-cell closed domain conserves total mass', passed: Math.abs(coupled.massChangeKg) < 1e-12, value: Math.abs(coupled.massChangeKg), limit: 1e-12 },
