@@ -123,3 +123,14 @@ The tetrahedral solver groundwork now includes an explicit pre-test air initiali
 This distinction matters: a blind branch connected to the main passage can begin full of stationary air and then exchange/compress as the test starts; a truly sealed pocket remains isolated only if its geometry and boundary topology represent it as sealed. The initializer does not guess internal cavities from STL/OBJ/GLB/glTF surface geometry, nor does it yet classify trapped pockets or simulate their pressure equalization. Surface-only imports still require a valid fluid-volume extraction/mesh step.
 
 The initializer is an initial-condition and mass-inventory module, not a transient flow solution. The current 3D Euler kernel still needs a time integrator and physically appropriate boundary conditions before it can predict how this initially stationary air accelerates, compresses, vents, or remains trapped. Initial pressure and temperature are explicit inputs; they are not inferred from the fact that a design has not been tested.
+
+
+## Transient tetrahedral Euler time-integration milestone
+
+A first transient integrator now advances cell-centred 3D ideal-gas Euler states on the tetrahedral finite-volume topology. It uses the existing area-integrated Rusanov face flux and a two-stage SSP-RK2 update. The global time step is constrained by a per-cell acoustic/convective spectral-rate estimate and a configurable CFL number; invalid density or pressure states stop the calculation instead of being silently accepted.
+
+Boundary treatment is explicit and intentionally limited: named inlet/outlet faces default to transmissive states, while wall and piston-tagged faces default to inviscid slip-wall reflection. A user may select transmissive or slip-wall behavior by boundary name and supply fixed named boundary states. This does **not** yet provide pressure-regulated outlet conditions, time-varying inlet conditions, viscous no-slip walls, moving-wall mesh fluxes, or piston dynamics. A piston tag currently behaves as a stationary inviscid wall unless explicitly configured otherwise.
+
+The result reports the transient cell states, elapsed time and step count, minimum density and pressure, maximum Mach number, initial/final mass, mass change, integrated net boundary mass outflow, and maximum acoustic/convective wave speed. Regression checks exercise time advancement, quiescent slip-wall equilibrium, uniform transmissive-flow preservation, closed-wall mass conservation, and positive density/pressure.
+
+This is the first time-advancing 3D inviscid Euler prototype, not yet a validated design solver. It has no viscous or thermal transport, turbulence model, geometry extraction from surface imports, moving piston, solver-driven particle advection, or outlet-boundary pressure statistics. It must not be used as a solver-backed pressure prediction for an imported design until those missing physics and validation gates are completed.
