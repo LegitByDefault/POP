@@ -324,3 +324,114 @@ $EndElements`;
     return { passed: false, checks: [{ name: 'Valid minimal Gmsh fixture', passed: false }] };
   }
 }
+
+
+export type GmshFiniteVolumeFace = {
+  nodeIds: [number, number, number];
+  ownerCell: number;
+  neighborCell: number | null;
+  boundaryName: string | null;
+  centerM: [number, number, number];
+  outwardNormal: [number, number, number];
+  areaM2: number;
+};
+
+export type GmshFiniteVolumeTopology = {
+  faces: GmshFiniteVolumeFace[];
+  cellFaceIndices: number[][];
+  interiorFaceCount: number;
+  boundaryFaceCount: number;
+  boundaryAreasM2: Record<string, number>;
+};
+
+/**
+ * Builds oriented face connectivity and metric face geometry for a validated
+ * SI tetrahedral mesh. The normal points out of ownerCell; for an interior
+ * face, neighborCell is across that face. No flow equations are solved here.
+ */
+export function buildGmshFiniteVolumeTopology(mesh: MetricGmshFluidMesh): GmshFiniteVolumeTopology {
+  if (!Number.isFinite(mesh.metersPerNativeUnit) || mesh.metersPerNativeUnit <= 0) {
+    throw new Error('Finite-volume topology requires an SI-converted mesh.');
+  }
+  if (mesh.connectedComponents !== 1 || mesh.tetrahedra.length === 0) {
+    throw new Error('Finite-volume topology requires one non-empty connected fluid volume.');
+  }
+  const nodeById = new Map(mesh.nodes.map(node => [node.id, node]));
+  const boundaryByKey = new Map(mesh.boundaryFaces.map(face => [keyForFace(face.nodeIds), face]));
+  const ownersByKey = new Map<string, { cell: number; oriented: [number, number, number] }[]>();
+  const cellFaceIndices = mesh.tetrahedra.map(() => [] as number[]);
+  const faceRecords: GmshFiniteVolumeFace[] = [];
+  const cellFaces = [
+    [0, 2, 1], [0, 1, 3], [1, 2, 3], [2, 0, 3],
+  ] as const;
+
+  for (let cellIndex = 0; cellIndex < mesh.tetrahedra.length; cellIndex++) {
+    const ids = mesh.tetrahedra[cellIndex].nodeIds;
+    const [a, b, c, d] = ids.map(id => nodeById.get(id)!);
+    const signed6 = determinant(vector(a, b), vector(a, c), vector(a, d));
+    if (!Number.isFinite(signed6) || Math.abs(signed6) <= 0) {
+      throw new Error('Invalid tetrahedron orientation while constructing face topology.');
+    }
+    for (const localFace of cellFaces) {
+      let oriented = localFace.map(index => ids[index]) as [number, number, number];
+      if (signed6 < 0) oriented = [oriented[0], oriented[2], oriented[1]];
+      const key = keyForFace(oriented);
+      const owners = ownersByKey.get(key) ?? [];
+      owners.push({ cell: cellIndex, oriented });
+      ownersByKey.set(key, owners);
+    }
+  }
+
+  for (const [key, owners] of ownersByKey) {
+    if (owners.length > 2) throw new Error('Non-manifold face encountered while constructing finite-volume topology.');
+    const owner = owners[0];
+    const boundary = boundaryByKey.get(key);
+    if (owners.length === 1 && !boundary) throw new Error('An exterior finite-volume face has no named boundary condition.');
+    if (owners.length === 2 && boundary) throw new Error('An interior finite-volume face is incorrectly tagged as a boundary.');
+    const p0 = nodeById.get(owner.oriented[0])!;
+    const p1 = nodeById.get(owner.oriented[1])!;
+    const p2 = nodeById.get(owner.oriented[2])!;
+    const u = vector(p0, p1);
+    const v = vector(p0, p2);
+    const areaVector: [number, number, number] = [
+      0.5 * (u[1] * v[2] - u[2] * v[1]),
+      0.5 * (u[2] * v[0] - u[0] * v[2]),
+      0.5 * (u[0] * v[1] - u[1] * v[0]),
+    ];
+    const areaM2 = Math.hypot(...areaVector);
+    if (!Number.isFinite(areaM2) || areaM2 <= 0) throw new Error('Degenerate face area detected.');
+    const faceIndex = faceRecords.length;
+    faceRecords.push({
+      nodeIds: owner.oriented,
+      ownerCell: owner.cell,
+      neighborCell: owners.length === 2 ? owners[1].cell : null,
+      boundaryName: boundary?.physicalName ?? null,
+      centerM: [
+        (p0.x + p1.x + p2.x) / 3,
+        (p0.y + p1.y + p2.y) / 3,
+        (p0.z + p1.z + p2.z) / 3,
+      ],
+      outwardNormal: [areaVector[0] / areaM2, areaVector[1] / areaM2, areaVector[2] / areaM2],
+      areaM2,
+    });
+    cellFaceIndices[owner.cell].push(faceIndex);
+    if (owners.length === 2) cellFaceIndices[owners[1].cell].push(faceIndex);
+  }
+
+  const boundaryAreasM2: Record<string, number> = {};
+  let interiorFaceCount = 0;
+  for (const face of faceRecords) {
+    if (face.boundaryName) boundaryAreasM2[face.boundaryName] = (boundaryAreasM2[face.boundaryName] ?? 0) + face.areaM2;
+    else interiorFaceCount++;
+  }
+  for (const required of ['inlet', 'outlet', 'wall']) {
+    if (!(boundaryAreasM2[required] > 0)) throw new Error('Boundary group ' + required + ' has no positive metric area.');
+  }
+  return {
+    faces: faceRecords,
+    cellFaceIndices,
+    interiorFaceCount,
+    boundaryFaceCount: faceRecords.length - interiorFaceCount,
+    boundaryAreasM2,
+  };
+}
