@@ -333,6 +333,8 @@ export type TetraWallGradientOptions3D = {
   wallVelocityMps?: [number, number, number];
   /** Optional per-boundary wall velocities, overriding wallVelocityMps. */
   wallVelocityByBoundaryNameMps?: Record<string, [number, number, number]>;
+  /** Explicit transmissive boundaries that need reflected zero-normal-gradient stencil samples. */
+  zeroGradientBoundaryNames?: string[];
   thermalBoundary?: WallThermalBoundary3D;
 };
 
@@ -340,9 +342,10 @@ export type TetraWallGradientOptions3D = {
  * Add reflected ghost samples for explicitly tagged stationary/moving solid
  * walls. Velocity uses a mirror state about the wall velocity (no-slip);
  * temperature is either mirrored for zero normal heat flux or mirrored about
- * an explicitly supplied isothermal wall temperature. No inlet/outlet ghost
- * states are fabricated. Rank-deficient resulting stencils still fail in the
- * least-squares reconstruction rather than receiving a guessed gradient.
+ * an explicitly supplied isothermal wall temperature. Callers may separately
+ * name transmissive boundaries for reflected zero-normal-gradient samples;
+ * no open-boundary ghost is added unless explicitly requested. Rank-deficient
+ * stencils still fail rather than receiving a guessed gradient.
  */
 export function buildTetraWallGradientStencils3D(
   mesh: import('./gmshFluidMesh').MetricGmshFluidMesh,
@@ -352,6 +355,7 @@ export function buildTetraWallGradientStencils3D(
 ): TetraCellGradientStencil3D[] {
   const base = buildTetraCellGradientStencils3D(mesh, topology, states);
   const wallNames = new Set(options.wallBoundaryNames ?? ['wall', 'piston']);
+  const zeroGradientNames = new Set(options.zeroGradientBoundaryNames ?? []);
   const wallVelocity = options.wallVelocityMps ?? [0, 0, 0];
   const thermal = options.thermalBoundary ?? { mode: 'adiabatic' as const };
   const gasConstant = 287.05;
@@ -364,7 +368,12 @@ export function buildTetraWallGradientStencils3D(
   const centers = base.map(stencil => stencil.centerM);
   const output = base.map(stencil => ({ ...stencil, samples: [...stencil.samples] }));
   for (const face of topology.faces) {
-    if (face.neighborCell !== null || !wallNames.has(face.boundaryName ?? '')) continue;
+    if (face.neighborCell !== null) continue;
+    const boundaryName = face.boundaryName ?? '';
+    const isWall = wallNames.has(boundaryName);
+    const isZeroGradient = zeroGradientNames.has(boundaryName);
+    if (!isWall && !isZeroGradient) continue;
+    if (isWall && isZeroGradient) throw new Error(`Boundary group \"${boundaryName}\" cannot be both no-slip wall and zero-gradient.`);
     const cellIndex = face.ownerCell;
     if (!Number.isInteger(cellIndex) || cellIndex < 0 || cellIndex >= states.length ||
         !face.centerM.every(Number.isFinite) || !face.outwardNormal.every(Number.isFinite) ||
@@ -386,6 +395,10 @@ export function buildTetraWallGradientStencils3D(
         owner.velocityMps.length !== 3 || !owner.velocityMps.every(Number.isFinite)) {
       throw new RangeError('Wall ghost construction requires a physical owner-cell state.');
     }
+    if (isZeroGradient) {
+      output[cellIndex].samples.push({ positionM, state: { ...owner, velocityMps: [...owner.velocityMps] as [number, number, number] } });
+      continue;
+    }
     const ownerTemperature = owner.pressurePa / (owner.densityKgM3 * gasConstant);
     const ghostTemperature = thermal.mode === 'isothermal'
       ? 2 * thermal.temperatureK - ownerTemperature
@@ -393,7 +406,7 @@ export function buildTetraWallGradientStencils3D(
     if (!Number.isFinite(ghostTemperature) || ghostTemperature <= 0) {
       throw new RangeError('Isothermal wall reflection produced a non-positive ghost temperature.');
     }
-    const faceWallVelocity = options.wallVelocityByBoundaryNameMps?.[face.boundaryName ?? ''] ?? wallVelocity;
+    const faceWallVelocity = options.wallVelocityByBoundaryNameMps?.[boundaryName] ?? wallVelocity;
     const state: EulerPrimitive3D = {
       densityKgM3: owner.densityKgM3,
       velocityMps: owner.velocityMps.map((value, axis) =>
