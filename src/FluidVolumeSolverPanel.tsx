@@ -10,7 +10,7 @@ import {
 } from './physics/gmshFluidMesh';
 import { initializeTetraAir, validateTetraAirInitialization } from './physics/initialAir';
 import { solveTransientTetraEuler, validateTransientTetraEuler, type TransientTetraEulerResult } from './physics/transientTetraEuler';
-import { validateNewtonianViscousFlux3D, validateTetraGradientReconstruction3D } from './physics/tetraNavierStokes';
+import { validateNewtonianViscousFlux3D, validateTetraGradientReconstruction3D, validateTetraCellGradientStencils3D } from './physics/tetraNavierStokes';
 
 type LengthUnit = 'm' | 'cm' | 'mm';
 const scaleForUnit: Record<LengthUnit, number> = { m: 1, cm: 0.01, mm: 0.001 };
@@ -49,9 +49,11 @@ export default function FluidVolumeSolverPanel({ ambientPressureKPa }: { ambient
     try {
       const flux = validateNewtonianViscousFlux3D();
       const gradients = validateTetraGradientReconstruction3D();
-      const checks = [...flux.checks, ...gradients.checks];
-      setViscousValidation({ passed: flux.passed && gradients.passed, checks });
-      setError(flux.passed && gradients.passed ? '' : 'One or more viscous-kernel regression checks failed.');
+      const meshStencils = validateTetraCellGradientStencils3D();
+      const checks = [...flux.checks, ...gradients.checks, ...meshStencils.checks];
+      const passed = flux.passed && gradients.passed && meshStencils.passed;
+      setViscousValidation({ passed, checks });
+      setError(passed ? '' : 'One or more viscous-kernel regression checks failed.');
     } catch (cause) {
       setViscousValidation({ passed: false, checks: [{ name: cause instanceof Error ? cause.message : 'Viscous validation failed.', passed: false, value: 0, limit: 0 }] });
       setError('Viscous-kernel self-validation could not complete.');
@@ -150,7 +152,7 @@ export default function FluidVolumeSolverPanel({ ambientPressureKPa }: { ambient
       <div className="metric"><span>3D solver regression suite</span><b>{solverValidation.passed ? 'PASS' : 'FAIL'} · {solverValidation.checks.filter(check => check.passed).length}/{solverValidation.checks.length} checks</b></div>
       {solverValidation.checks.map((check, index) => <div className="metric" key={'solver-check-' + index}><span>{check.name}</span><b>{check.passed ? 'PASS' : 'FAIL'}</b></div>)}
     </>}
-    <button onClick={runViscousValidation}>Run viscous-kernel self-validation</button>
+    <button onClick={runViscousValidation}>Run viscous and mesh-stencil self-validation</button>
     {viscousValidation && <>
       <div className="metric"><span>Viscous and gradient regression suite</span><b>{viscousValidation.passed ? 'PASS' : 'FAIL'} · {viscousValidation.checks.filter(check => check.passed).length}/{viscousValidation.checks.length} checks</b></div>
       {viscousValidation.checks.map((check, index) => <div className="metric" key={'viscous-check-' + index}><span>{check.name}</span><b>{check.passed ? 'PASS' : 'FAIL'}</b></div>)}
