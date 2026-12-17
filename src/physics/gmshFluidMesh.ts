@@ -67,12 +67,9 @@ export function parseGmsh22FluidMesh(source: string): GmshFluidMesh {
     if (end < 0) throw new Error(`Missing $End${name} section.`);
     return lines.slice(start + 1, end).filter(Boolean);
   };
-
   const format = section('MeshFormat');
   const formatParts = format[0]?.split(/\s+/).map(Number) ?? [];
-  if (formatParts[0] !== 2.2 || formatParts[1] !== 0) {
-    throw new Error('Only Gmsh 2.2 ASCII meshes are supported; binary and other versions are rejected.');
-  }
+  if (formatParts[0] !== 2.2 || formatParts[1] !== 0) throw new Error('Only Gmsh 2.2 ASCII meshes are supported; binary and other versions are rejected.');
 
   const physicalNames = new Map<string, number>();
   const physicalTagNames = new Map<number, string>();
@@ -92,15 +89,11 @@ export function parseGmsh22FluidMesh(source: string): GmshFluidMesh {
 
   const nodeRows = section('Nodes');
   const nodeCount = Number(nodeRows[0]);
-  if (!Number.isInteger(nodeCount) || nodeCount < 4 || nodeCount > 5_000_000 || nodeRows.length !== nodeCount + 1) {
-    throw new Error('Invalid Gmsh node count or incomplete node section.');
-  }
+  if (!Number.isInteger(nodeCount) || nodeCount < 4 || nodeCount > 5_000_000 || nodeRows.length !== nodeCount + 1) throw new Error('Invalid Gmsh node count or incomplete node section.');
   const nodes = new Map<number, GmshNode>();
   for (const row of nodeRows.slice(1)) {
     const values = row.split(/\s+/).map(Number);
-    if (values.length !== 4 || !values.every(Number.isFinite) || !Number.isInteger(values[0])) {
-      throw new Error(`Invalid Gmsh node row: ${row}`);
-    }
+    if (values.length !== 4 || !values.every(Number.isFinite) || !Number.isInteger(values[0])) throw new Error(`Invalid Gmsh node row: ${row}`);
     const [id, x, y, z] = values;
     if (id <= 0 || nodes.has(id)) throw new Error(`Invalid or duplicate node ID ${id}.`);
     nodes.set(id, { id, x, y, z });
@@ -108,9 +101,7 @@ export function parseGmsh22FluidMesh(source: string): GmshFluidMesh {
 
   const elementRows = section('Elements');
   const elementCount = Number(elementRows[0]);
-  if (!Number.isInteger(elementCount) || elementCount < 1 || elementCount > 10_000_000 || elementRows.length !== elementCount + 1) {
-    throw new Error('Invalid Gmsh element count or incomplete element section.');
-  }
+  if (!Number.isInteger(elementCount) || elementCount < 1 || elementCount > 10_000_000 || elementRows.length !== elementCount + 1) throw new Error('Invalid Gmsh element count or incomplete element section.');
   const tetrahedra: GmshTetrahedron[] = [];
   const boundaryFaces: GmshBoundaryFace[] = [];
   const faceUse = new Map<string, number>();
@@ -121,17 +112,14 @@ export function parseGmsh22FluidMesh(source: string): GmshFluidMesh {
     const values = row.split(/\s+/).map(Number);
     if (values.length < 4 || !values.every(Number.isFinite)) throw new Error(`Invalid Gmsh element row: ${row}`);
     const [, type, tagCount, ...tail] = values;
-    if (!Number.isInteger(type) || !Number.isInteger(tagCount) || tagCount < 0 || tail.length < tagCount) {
-      throw new Error(`Malformed Gmsh element row: ${row}`);
-    }
+    if (!Number.isInteger(type) || !Number.isInteger(tagCount) || tagCount < 0 || tail.length < tagCount) throw new Error(`Malformed Gmsh element row: ${row}`);
     const tags = tail.slice(0, tagCount);
     const ids = tail.slice(tagCount);
     const physicalTag = tags[0] ?? 0;
     if (type === 4) {
       if (ids.length !== 4 || !ids.every(id => nodes.has(id))) throw new Error('A tetrahedron references missing nodes or has an invalid node count.');
       const [a, b, c, d] = ids.map(id => nodes.get(id)!);
-      const signed6 = determinant(vector(a, b), vector(a, c), vector(a, d));
-      const volume = Math.abs(signed6) / 6;
+      const volume = Math.abs(determinant(vector(a, b), vector(a, c), vector(a, d))) / 6;
       if (!Number.isFinite(volume) || volume <= 0) throw new Error('Degenerate or zero-volume tetrahedron detected.');
       const edgePairs = [[a,b],[a,c],[a,d],[b,c],[b,d],[c,d]];
       const edgeSquareSum = edgePairs.reduce((sum, pair) => sum + (pair[0].x-pair[1].x)**2 + (pair[0].y-pair[1].y)**2 + (pair[0].z-pair[1].z)**2, 0);
@@ -167,9 +155,7 @@ export function parseGmsh22FluidMesh(source: string): GmshFluidMesh {
     if (uses > 2) errors.push(`Non-manifold tetrahedral face ${face} is shared by ${uses} cells.`);
     if (uses === 1 && !boundaryLabels.has(face)) errors.push(`Exterior tetrahedral face ${face} has no named boundary element.`);
   }
-  for (const face of boundaryLabels.keys()) {
-    if (faceUse.get(face) !== 1) errors.push(`Tagged boundary face ${face} is not an exterior tetrahedral face.`);
-  }
+  for (const face of boundaryLabels.keys()) if (faceUse.get(face) !== 1) errors.push(`Tagged boundary face ${face} is not an exterior tetrahedral face.`);
   if (errors.length) throw new Error('Invalid fluid-volume boundary topology: ' + errors.slice(0, 8).join(' '));
 
   const parents = tetrahedra.map((_, index) => index);
@@ -192,22 +178,15 @@ export function parseGmsh22FluidMesh(source: string): GmshFluidMesh {
 
   const boundaryFaceCounts: Record<string, number> = {};
   for (const face of boundaryFaces) boundaryFaceCounts[face.physicalName] = (boundaryFaceCounts[face.physicalName] ?? 0) + 1;
-  const requiredGroups = ['inlet', 'outlet', 'wall'];
-  const missingGroups = requiredGroups.filter(name => !boundaryFaceCounts[name]);
+  const missingGroups = ['inlet', 'outlet', 'wall'].filter(name => !boundaryFaceCounts[name]);
   if (missingGroups.length) throw new Error(`Missing required named boundary group(s): ${missingGroups.join(', ')}.`);
   const totalVolumeNativeUnits3 = tetrahedra.reduce((sum, cell) => sum + cell.volumeNativeUnits3, 0);
   return {
-    format: 'Gmsh 2.2 ASCII',
-    nodes: [...nodes.values()],
-    tetrahedra,
-    boundaryFaces,
-    physicalNames,
-    boundaryFaceCounts,
+    format: 'Gmsh 2.2 ASCII', nodes: [...nodes.values()], tetrahedra, boundaryFaces, physicalNames, boundaryFaceCounts,
     totalVolumeNativeUnits3,
     minimumCellVolumeNativeUnits3: tetrahedra.reduce((min, cell) => Math.min(min, cell.volumeNativeUnits3), Number.POSITIVE_INFINITY),
     maximumCellVolumeNativeUnits3: tetrahedra.reduce((max, cell) => Math.max(max, cell.volumeNativeUnits3), 0),
-    connectedComponents,
-    minimumCellQuality: tetrahedra.reduce((min, cell) => Math.min(min, cell.quality), Number.POSITIVE_INFINITY),
+    connectedComponents, minimumCellQuality: tetrahedra.reduce((min, cell) => Math.min(min, cell.quality), Number.POSITIVE_INFINITY),
   };
 }
 
@@ -228,56 +207,31 @@ export function validateGmshFluidMesh(mesh: GmshFluidMesh): GmshMeshValidation {
   if (exterior.some(([key]) => !boundaryKeys.has(key))) errors.push('One or more exterior tetrahedral faces are unlabelled.');
   if ([...faceUse.values()].some(count => count > 2)) errors.push('Non-manifold internal tetrahedral face detected.');
   if (!mesh.tetrahedra.length || !Number.isFinite(mesh.totalVolumeNativeUnits3) || mesh.totalVolumeNativeUnits3 <= 0) errors.push('Fluid volume is empty or invalid.');
-  if (!mesh.boundaryFaceCounts.inlet || !mesh.boundaryFaceCounts.outlet || !mesh.boundaryFaceCounts.wall) {
-    errors.push('Named inlet, outlet, and wall boundary groups are required.');
-  }
+  if (!mesh.boundaryFaceCounts.inlet || !mesh.boundaryFaceCounts.outlet || !mesh.boundaryFaceCounts.wall) errors.push('Named inlet, outlet, and wall boundary groups are required.');
   if (mesh.boundaryFaceCounts.piston === undefined) warnings.push('No moving-piston boundary group is tagged; piston coupling cannot be enabled for this mesh.');
   if (mesh.connectedComponents !== 1) errors.push('Fluid volume must be one connected tetrahedral region.');
   if (mesh.minimumCellQuality < 1e-8) errors.push('At least one tetrahedron is numerically degenerate by the normalized mean-ratio quality metric.');
   else if (mesh.minimumCellQuality < 0.05) warnings.push('Poor tetrahedron shape quality detected; refine or remesh before simulation.');
   return {
-    passed: errors.length === 0,
-    errors,
-    warnings,
-    nodeCount: mesh.nodes.length,
-    tetrahedronCount: mesh.tetrahedra.length,
-    boundaryFaceCount: mesh.boundaryFaces.length,
-    totalVolumeNativeUnits3: mesh.totalVolumeNativeUnits3,
-    connectedComponents: mesh.connectedComponents,
-    minimumCellQuality: mesh.minimumCellQuality,
-    boundaryFaceCounts: mesh.boundaryFaceCounts,
+    passed: errors.length === 0, errors, warnings, nodeCount: mesh.nodes.length, tetrahedronCount: mesh.tetrahedra.length,
+    boundaryFaceCount: mesh.boundaryFaces.length, totalVolumeNativeUnits3: mesh.totalVolumeNativeUnits3,
+    connectedComponents: mesh.connectedComponents, minimumCellQuality: mesh.minimumCellQuality, boundaryFaceCounts: mesh.boundaryFaceCounts,
   };
 }
 
-
 /** Convert a parsed mesh to SI only after the user confirms its native length unit. */
 export function convertGmshFluidMeshToMeters(mesh: GmshFluidMesh, metersPerNativeUnit: number): MetricGmshFluidMesh {
-  if (!Number.isFinite(metersPerNativeUnit) || metersPerNativeUnit <= 0) {
-    throw new RangeError('A finite, positive, user-confirmed mesh unit scale is required.');
-  }
+  if (!Number.isFinite(metersPerNativeUnit) || metersPerNativeUnit <= 0) throw new RangeError('A finite, positive, user-confirmed mesh unit scale is required.');
   const volumeScale = metersPerNativeUnit ** 3;
-  const tetrahedra = mesh.tetrahedra.map(cell => ({
-    nodeIds: cell.nodeIds,
-    volumeM3: cell.volumeNativeUnits3 * volumeScale,
-  }));
+  const tetrahedra = mesh.tetrahedra.map(cell => ({ nodeIds: cell.nodeIds, volumeM3: cell.volumeNativeUnits3 * volumeScale }));
   return {
     format: mesh.format,
-    nodes: mesh.nodes.map(node => ({
-      id: node.id,
-      x: node.x * metersPerNativeUnit,
-      y: node.y * metersPerNativeUnit,
-      z: node.z * metersPerNativeUnit,
-    })),
-    tetrahedra,
-    boundaryFaces: mesh.boundaryFaces,
-    physicalNames: new Map(mesh.physicalNames),
-    boundaryFaceCounts: { ...mesh.boundaryFaceCounts },
-    totalVolumeM3: mesh.totalVolumeNativeUnits3 * volumeScale,
+    nodes: mesh.nodes.map(node => ({ id: node.id, x: node.x * metersPerNativeUnit, y: node.y * metersPerNativeUnit, z: node.z * metersPerNativeUnit })),
+    tetrahedra, boundaryFaces: mesh.boundaryFaces, physicalNames: new Map(mesh.physicalNames),
+    boundaryFaceCounts: { ...mesh.boundaryFaceCounts }, totalVolumeM3: mesh.totalVolumeNativeUnits3 * volumeScale,
     minimumCellVolumeM3: mesh.minimumCellVolumeNativeUnits3 * volumeScale,
     maximumCellVolumeM3: mesh.maximumCellVolumeNativeUnits3 * volumeScale,
-    connectedComponents: mesh.connectedComponents,
-    minimumCellQuality: mesh.minimumCellQuality,
-    metersPerNativeUnit,
+    connectedComponents: mesh.connectedComponents, minimumCellQuality: mesh.minimumCellQuality, metersPerNativeUnit,
   };
 }
 
@@ -314,6 +268,46 @@ $EndElements`;
     const metricMesh = convertGmshFluidMeshToMeters(mesh, 0.001);
     const topology = buildGmshFiniteVolumeTopology(metricMesh);
     const expectedBoundaryArea = (3 + Math.sqrt(3)) / 2 * 1e-6;
+
+    const twoCellFixture = `$MeshFormat
+2.2 0 8
+$EndMeshFormat
+$PhysicalNames
+3
+2 1 "inlet"
+2 2 "outlet"
+2 3 "wall"
+$EndPhysicalNames
+$Nodes
+5
+1 0 0 0
+2 1 0 0
+3 0 1 0
+4 0 0 1
+5 0 0 -1
+$EndNodes
+$Elements
+8
+1 2 2 1 1 1 2 4
+2 2 2 2 2 1 3 5
+3 2 2 3 3 2 3 4
+4 2 2 3 3 3 1 4
+5 2 2 3 3 1 2 5
+6 2 2 3 3 2 3 5
+7 4 2 5 5 1 2 3 4
+8 4 2 5 5 1 3 2 5
+$EndElements`;
+    const twoCellMesh = parseGmsh22FluidMesh(twoCellFixture);
+    const twoCellMetric = convertGmshFluidMeshToMeters(twoCellMesh, 1);
+    const twoCellTopology = buildGmshFiniteVolumeTopology(twoCellMetric);
+    const sharedFace = twoCellTopology.faces.find(face => face.neighborCell !== null);
+    const cellCentroids = twoCellMesh.tetrahedra.map(cell => {
+      const points = cell.nodeIds.map(id => twoCellMesh.nodes.find(node => node.id === id)!);
+      return points.reduce((sum, point) => [sum[0] + point.x / 4, sum[1] + point.y / 4, sum[2] + point.z / 4], [0, 0, 0] as number[]);
+    });
+    const centerToNeighbor = cellCentroids[sharedFace?.neighborCell ?? 1].map((value, axis) => value - cellCentroids[sharedFace?.ownerCell ?? 0][axis]);
+    const normalTowardNeighbor = sharedFace ? sharedFace.outwardNormal.reduce((sum, value, axis) => sum + value * centerToNeighbor[axis], 0) : -1;
+
     const checks = [
       { name: 'One tetrahedron parsed', passed: mesh.tetrahedra.length === 1 },
       { name: 'Tetrahedron volume is correct', passed: Math.abs(mesh.totalVolumeNativeUnits3 - 1 / 6) < 1e-12 },
@@ -324,13 +318,16 @@ $EndElements`;
       { name: 'SI conversion scales volume cubically', passed: Math.abs(metricMesh.totalVolumeM3 - 1 / 6e9) < 1e-20 },
       { name: 'Finite-volume faces are oriented and connected', passed: topology.faces.length === 4 && topology.interiorFaceCount === 0 && topology.cellFaceIndices[0].length === 4 },
       { name: 'Boundary face areas are computed in SI', passed: Math.abs(Object.values(topology.boundaryAreasM2).reduce((sum, area) => sum + area, 0) - expectedBoundaryArea) < 1e-12 },
+      { name: 'Two tetrahedra parse as one connected volume', passed: twoCellMesh.tetrahedra.length === 2 && twoCellMesh.connectedComponents === 1 && Math.abs(twoCellMesh.totalVolumeNativeUnits3 - 1 / 3) < 1e-12 },
+      { name: 'Shared face has reciprocal cell adjacency', passed: twoCellTopology.interiorFaceCount === 1 && twoCellTopology.boundaryFaceCount === 6 && twoCellTopology.faces.length === 7 && twoCellTopology.cellFaceIndices.every(indices => indices.length === 4) && sharedFace?.neighborCell !== null && sharedFace?.ownerCell !== sharedFace?.neighborCell },
+      { name: 'Shared-face normal points from owner toward neighbor', passed: !!sharedFace && normalTowardNeighbor > 0 },
+      { name: 'Shared face area is correct', passed: !!sharedFace && Math.abs(sharedFace.areaM2 - 0.5) < 1e-12 },
     ];
     return { passed: checks.every(check => check.passed), checks };
   } catch {
-    return { passed: false, checks: [{ name: 'Valid minimal Gmsh fixture', passed: false }] };
+    return { passed: false, checks: [{ name: 'Valid Gmsh topology regression fixtures', passed: false }] };
   }
 }
-
 
 export type GmshFiniteVolumeFace = {
   nodeIds: [number, number, number];
@@ -356,28 +353,19 @@ export type GmshFiniteVolumeTopology = {
  * face, neighborCell is across that face. No flow equations are solved here.
  */
 export function buildGmshFiniteVolumeTopology(mesh: MetricGmshFluidMesh): GmshFiniteVolumeTopology {
-  if (!Number.isFinite(mesh.metersPerNativeUnit) || mesh.metersPerNativeUnit <= 0) {
-    throw new Error('Finite-volume topology requires an SI-converted mesh.');
-  }
-  if (mesh.connectedComponents !== 1 || mesh.tetrahedra.length === 0) {
-    throw new Error('Finite-volume topology requires one non-empty connected fluid volume.');
-  }
+  if (!Number.isFinite(mesh.metersPerNativeUnit) || mesh.metersPerNativeUnit <= 0) throw new Error('Finite-volume topology requires an SI-converted mesh.');
+  if (mesh.connectedComponents !== 1 || mesh.tetrahedra.length === 0) throw new Error('Finite-volume topology requires one non-empty connected fluid volume.');
   const nodeById = new Map(mesh.nodes.map(node => [node.id, node]));
   const boundaryByKey = new Map(mesh.boundaryFaces.map(face => [keyForFace(face.nodeIds), face]));
   const ownersByKey = new Map<string, { cell: number; oriented: [number, number, number] }[]>();
   const cellFaceIndices = mesh.tetrahedra.map(() => [] as number[]);
   const faceRecords: GmshFiniteVolumeFace[] = [];
-  const cellFaces = [
-    [0, 2, 1], [0, 1, 3], [1, 2, 3], [2, 0, 3],
-  ] as const;
-
+  const cellFaces = [[0, 2, 1], [0, 1, 3], [1, 2, 3], [2, 0, 3]] as const;
   for (let cellIndex = 0; cellIndex < mesh.tetrahedra.length; cellIndex++) {
     const ids = mesh.tetrahedra[cellIndex].nodeIds;
     const [a, b, c, d] = ids.map(id => nodeById.get(id)!);
     const signed6 = determinant(vector(a, b), vector(a, c), vector(a, d));
-    if (!Number.isFinite(signed6) || Math.abs(signed6) <= 0) {
-      throw new Error('Invalid tetrahedron orientation while constructing face topology.');
-    }
+    if (!Number.isFinite(signed6) || Math.abs(signed6) <= 0) throw new Error('Invalid tetrahedron orientation while constructing face topology.');
     for (const localFace of cellFaces) {
       let oriented = localFace.map(index => ids[index]) as [number, number, number];
       if (signed6 < 0) oriented = [oriented[0], oriented[2], oriented[1]];
@@ -387,7 +375,6 @@ export function buildGmshFiniteVolumeTopology(mesh: MetricGmshFluidMesh): GmshFi
       ownersByKey.set(key, owners);
     }
   }
-
   for (const [key, owners] of ownersByKey) {
     if (owners.length > 2) throw new Error('Non-manifold face encountered while constructing finite-volume topology.');
     const owner = owners[0];
@@ -408,36 +395,20 @@ export function buildGmshFiniteVolumeTopology(mesh: MetricGmshFluidMesh): GmshFi
     if (!Number.isFinite(areaM2) || areaM2 <= 0) throw new Error('Degenerate face area detected.');
     const faceIndex = faceRecords.length;
     faceRecords.push({
-      nodeIds: owner.oriented,
-      ownerCell: owner.cell,
-      neighborCell: owners.length === 2 ? owners[1].cell : null,
+      nodeIds: owner.oriented, ownerCell: owner.cell, neighborCell: owners.length === 2 ? owners[1].cell : null,
       boundaryName: boundary?.physicalName ?? null,
-      centerM: [
-        (p0.x + p1.x + p2.x) / 3,
-        (p0.y + p1.y + p2.y) / 3,
-        (p0.z + p1.z + p2.z) / 3,
-      ],
-      outwardNormal: [areaVector[0] / areaM2, areaVector[1] / areaM2, areaVector[2] / areaM2],
-      areaM2,
+      centerM: [(p0.x + p1.x + p2.x) / 3, (p0.y + p1.y + p2.y) / 3, (p0.z + p1.z + p2.z) / 3],
+      outwardNormal: [areaVector[0] / areaM2, areaVector[1] / areaM2, areaVector[2] / areaM2], areaM2,
     });
     cellFaceIndices[owner.cell].push(faceIndex);
     if (owners.length === 2) cellFaceIndices[owners[1].cell].push(faceIndex);
   }
-
   const boundaryAreasM2: Record<string, number> = {};
   let interiorFaceCount = 0;
   for (const face of faceRecords) {
     if (face.boundaryName) boundaryAreasM2[face.boundaryName] = (boundaryAreasM2[face.boundaryName] ?? 0) + face.areaM2;
     else interiorFaceCount++;
   }
-  for (const required of ['inlet', 'outlet', 'wall']) {
-    if (!(boundaryAreasM2[required] > 0)) throw new Error('Boundary group ' + required + ' has no positive metric area.');
-  }
-  return {
-    faces: faceRecords,
-    cellFaceIndices,
-    interiorFaceCount,
-    boundaryFaceCount: faceRecords.length - interiorFaceCount,
-    boundaryAreasM2,
-  };
+  for (const required of ['inlet', 'outlet', 'wall']) if (!(boundaryAreasM2[required] > 0)) throw new Error('Boundary group ' + required + ' has no positive metric area.');
+  return { faces: faceRecords, cellFaceIndices, interiorFaceCount, boundaryFaceCount: faceRecords.length - interiorFaceCount, boundaryAreasM2 };
 }
