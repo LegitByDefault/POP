@@ -29,6 +29,8 @@ export type TransientTetraEulerResult = {
   /** Final minus initial mass plus integrated outward boundary mass; zero is conservative. */
   massBalanceErrorKg: number;
   maximumWaveSpeedMps: number;
+  /** Final adjacent-cell static-pressure summaries by named exterior boundary. */
+  boundaryPressurePa: Record<string, { areaM2: number; areaWeightedMeanPa: number; minimumPa: number; maximumPa: number; faceCount: number }>;
 };
 
 const DEFAULT_GAMMA = 1.4;
@@ -289,6 +291,28 @@ export function solveTransientTetraEuler(
   const maximumMach = Math.max(...states.map(state =>
     Math.hypot(...state.velocityMps) / Math.sqrt(gamma * state.pressurePa / state.densityKgM3)
   ));
+  const boundaryPressurePa: TransientTetraEulerResult['boundaryPressurePa'] = {};
+  topology.faces.forEach(face => {
+    if (face.neighborCell !== null) return;
+    const name = face.boundaryName ?? 'wall';
+    const pressure = states[face.ownerCell].pressurePa;
+    const summary = boundaryPressurePa[name] ?? {
+      areaM2: 0, areaWeightedPressurePa: 0, minimumPa: Number.POSITIVE_INFINITY,
+      maximumPa: Number.NEGATIVE_INFINITY, faceCount: 0,
+    };
+    summary.areaM2 += face.areaM2;
+    summary.areaWeightedPressurePa += pressure * face.areaM2;
+    summary.minimumPa = Math.min(summary.minimumPa, pressure);
+    summary.maximumPa = Math.max(summary.maximumPa, pressure);
+    summary.faceCount++;
+    boundaryPressurePa[name] = summary as typeof boundaryPressurePa[string] & { areaWeightedPressurePa: number };
+  });
+  for (const summary of Object.values(boundaryPressurePa) as Array<{
+    areaM2: number; areaWeightedPressurePa: number; minimumPa: number; maximumPa: number; faceCount: number;
+  }>) {
+    (summary as { areaWeightedMeanPa?: number }).areaWeightedMeanPa = summary.areaWeightedPressurePa / summary.areaM2;
+    delete (summary as { areaWeightedPressurePa?: number }).areaWeightedPressurePa;
+  }
   return {
     cellStates: states, timeS: time, steps,
     minimumDensityKgM3: Math.min(...states.map(state => state.densityKgM3)),
@@ -298,6 +322,7 @@ export function solveTransientTetraEuler(
     netBoundaryMassOutflowKg: netBoundaryMassOutflow,
     massBalanceErrorKg: finalMassKg - initialMassKg + netBoundaryMassOutflow,
     maximumWaveSpeedMps,
+    boundaryPressurePa,
   };
 }
 
@@ -413,6 +438,7 @@ export function validateTransientTetraEuler(): { passed: boolean; checks: { name
     { name: 'Unknown boundary groups are rejected', passed: (() => { try { solveTransientTetraEuler(mesh, topology, [initial], { finalTimeS: 1e-5, boundaryModes: { inelt: 'transmissive' } as Record<string, TetraBoundaryMode> }); return false; } catch { return true; } })(), value: 0, limit: 0 },
     { name: 'Invalid boundary mode values are rejected', passed: (() => { try { solveTransientTetraEuler(mesh, topology, [initial], { finalTimeS: 1e-5, boundaryModes: { inlet: 'no-slip' as TetraBoundaryMode } }); return false; } catch { return true; } })(), value: 0, limit: 0 },
     { name: 'Nonphysical prescribed boundary states are rejected', passed: (() => { try { solveTransientTetraEuler(mesh, topology, [initial], { finalTimeS: 1e-5, boundaryStates: { inlet: { densityKgM3: -1, velocityMps: [0, 0, 0], pressurePa: 101325 } } }); return false; } catch { return true; } })(), value: 0, limit: 0 },
+    { name: 'Named boundary pressure reports area-weighted static pressure and extrema', passed: Boolean(closed.boundaryPressurePa.inlet && Math.abs(closed.boundaryPressurePa.inlet.areaWeightedMeanPa - initial.pressurePa) < 1e-8 && Math.abs(closed.boundaryPressurePa.inlet.minimumPa - initial.pressurePa) < 1e-8 && Math.abs(closed.boundaryPressurePa.inlet.maximumPa - initial.pressurePa) < 1e-8 && closed.boundaryPressurePa.inlet.areaM2 > 0 && closed.boundaryPressurePa.inlet.faceCount > 0), value: closed.boundaryPressurePa.inlet?.areaWeightedMeanPa ?? 0, limit: initial.pressurePa },
     { name: 'Density and pressure remain positive', passed: closed.minimumDensityKgM3 > 0 && closed.minimumPressurePa > 0 && uniform.minimumDensityKgM3 > 0 && uniform.minimumPressurePa > 0, value: Math.min(closed.minimumDensityKgM3, uniform.minimumPressurePa), limit: 0 },
     { name: 'Pressure disturbance propagates across a shared tetrahedral face', passed: coupledPressureChange > 1e-6 && coupledVelocity > 1e-8, value: coupledPressureChange, limit: 1e-6 },
     { name: 'Two-cell closed domain conserves total mass', passed: Math.abs(coupled.massChangeKg) < 1e-12, value: Math.abs(coupled.massChangeKg), limit: 1e-12 },
