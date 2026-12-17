@@ -358,7 +358,6 @@ export function buildTetraWallGradientStencils3D(
       (thermal.mode === 'isothermal' && (!Number.isFinite(thermal.temperatureK) || thermal.temperatureK <= 0))) {
     throw new RangeError('Wall gradient conditions require finite wall velocity and a valid thermal boundary condition.');
   }
-  const nodes = new Map(mesh.nodes.map(node => [node.id, node]));
   const centers = base.map(stencil => stencil.centerM);
   const output = base.map(stencil => ({ ...stencil, samples: [...stencil.samples] }));
   for (const face of topology.faces) {
