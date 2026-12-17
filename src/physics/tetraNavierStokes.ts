@@ -331,6 +331,8 @@ export type WallThermalBoundary3D =
 export type TetraWallGradientOptions3D = {
   wallBoundaryNames?: string[];
   wallVelocityMps?: [number, number, number];
+  /** Optional per-boundary wall velocities, overriding wallVelocityMps. */
+  wallVelocityByBoundaryNameMps?: Record<string, [number, number, number]>;
   thermalBoundary?: WallThermalBoundary3D;
 };
 
@@ -354,6 +356,7 @@ export function buildTetraWallGradientStencils3D(
   const thermal = options.thermalBoundary ?? { mode: 'adiabatic' as const };
   const gasConstant = 287.05;
   if (!wallVelocity.every(Number.isFinite) ||
+      Object.values(options.wallVelocityByBoundaryNameMps ?? {}).some(velocity => !velocity.every(Number.isFinite)) ||
       (thermal.mode !== 'adiabatic' && thermal.mode !== 'isothermal') ||
       (thermal.mode === 'isothermal' && (!Number.isFinite(thermal.temperatureK) || thermal.temperatureK <= 0))) {
     throw new RangeError('Wall gradient conditions require finite wall velocity and a valid thermal boundary condition.');
@@ -390,10 +393,11 @@ export function buildTetraWallGradientStencils3D(
     if (!Number.isFinite(ghostTemperature) || ghostTemperature <= 0) {
       throw new RangeError('Isothermal wall reflection produced a non-positive ghost temperature.');
     }
+    const faceWallVelocity = options.wallVelocityByBoundaryNameMps?.[face.boundaryName ?? ''] ?? wallVelocity;
     const state: EulerPrimitive3D = {
       densityKgM3: owner.densityKgM3,
       velocityMps: owner.velocityMps.map((value, axis) =>
-        2 * wallVelocity[axis] - value
+        2 * faceWallVelocity[axis] - value
       ) as [number, number, number],
       pressurePa: owner.densityKgM3 * gasConstant * ghostTemperature,
     };
@@ -574,7 +578,10 @@ export function assembleTetraViscousFaceFluxes3D(
   }
   const wallNames = new Set(options.wallBoundaryNames ?? ['wall', 'piston']);
   const wallVelocity = options.wallVelocityMps ?? [0, 0, 0];
-  if (!wallVelocity.every(Number.isFinite)) throw new RangeError('Wall velocity must be finite.');
+  if (!wallVelocity.every(Number.isFinite) ||
+      Object.values(options.wallVelocityByBoundaryNameMps ?? {}).some(velocity => !velocity.every(Number.isFinite))) {
+    throw new RangeError('Wall velocities must be finite.');
+  }
   const cellResiduals = cellStates.map(() => [0, 0, 0, 0, 0] as EulerConserved3D);
   const integratedFaceFluxes: EulerConserved3D[] = [];
   let maximumViscousMomentumFluxMagnitude = 0;
@@ -610,7 +617,8 @@ export function assembleTetraViscousFaceFluxes3D(
         0.5 * (value + cellGradients[neighbor!].temperatureGradientKPerM[axis])
       ) as [number, number, number],
     };
-    const fluxState = isWall ? { ...state, velocityMps: [...wallVelocity] as [number, number, number] } : state;
+    const faceWallVelocity = options.wallVelocityByBoundaryNameMps?.[face.boundaryName ?? ''] ?? wallVelocity;
+    const fluxState = isWall ? { ...state, velocityMps: [...faceWallVelocity] as [number, number, number] } : state;
     const evaluated = evaluateNewtonianViscousFlux3D(fluxState, gradients, transport, face.outwardNormal);
     const integrated = evaluated.flux.map(value => value * face.areaM2) as EulerConserved3D;
     integratedFaceFluxes.push(integrated);
