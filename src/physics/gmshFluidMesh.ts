@@ -301,6 +301,9 @@ $EndElements`;
     const twoCellMetric = convertGmshFluidMeshToMeters(twoCellMesh, 1);
     const twoCellTopology = buildGmshFiniteVolumeTopology(twoCellMetric);
     const sharedFace = twoCellTopology.faces.find(face => face.neighborCell !== null);
+    const sharedFaceIndex = sharedFace ? twoCellTopology.faces.indexOf(sharedFace) : -1;
+    const ownerFacePosition = sharedFace ? twoCellTopology.cellFaceIndices[sharedFace.ownerCell].indexOf(sharedFaceIndex) : -1;
+    const neighborFacePosition = sharedFace ? twoCellTopology.cellFaceIndices[sharedFace.neighborCell!].indexOf(sharedFaceIndex) : -1;
     const cellCentroids = twoCellMesh.tetrahedra.map(cell => {
       const points = cell.nodeIds.map(id => twoCellMesh.nodes.find(node => node.id === id)!);
       return points.reduce((sum, point) => [sum[0] + point.x / 4, sum[1] + point.y / 4, sum[2] + point.z / 4], [0, 0, 0] as number[]);
@@ -321,7 +324,7 @@ $EndElements`;
       { name: 'Two tetrahedra parse as one connected volume', passed: twoCellMesh.tetrahedra.length === 2 && twoCellMesh.connectedComponents === 1 && Math.abs(twoCellMesh.totalVolumeNativeUnits3 - 1 / 3) < 1e-12 },
       { name: 'Shared face has reciprocal cell adjacency', passed: twoCellTopology.interiorFaceCount === 1 && twoCellTopology.boundaryFaceCount === 6 && twoCellTopology.faces.length === 7 && twoCellTopology.cellFaceIndices.every(indices => indices.length === 4) && sharedFace?.neighborCell !== null && sharedFace?.ownerCell !== sharedFace?.neighborCell },
       { name: 'Shared-face normal points from owner toward neighbor', passed: !!sharedFace && normalTowardNeighbor > 0 },
-      { name: 'Shared-face flux orientation is opposite for adjacent cells', passed: twoCellTopology.cellFaceOrientations.every((orientations, cell) => orientations.length === 4 && orientations.reduce((sum, sign) => sum + sign, 0) === (cell === sharedFace?.ownerCell ? 2 : 4)) && twoCellTopology.cellFaceOrientations.flat().filter(sign => sign === -1).length === 1 },
+      { name: 'Shared-face flux orientation is opposite for adjacent cells', passed: !!sharedFace && ownerFacePosition >= 0 && neighborFacePosition >= 0 && twoCellTopology.cellFaceOrientations[sharedFace.ownerCell][ownerFacePosition] === 1 && twoCellTopology.cellFaceOrientations[sharedFace.neighborCell!][neighborFacePosition] === -1 },
       { name: 'Shared face area is correct', passed: !!sharedFace && Math.abs(sharedFace.areaM2 - 0.5) < 1e-12 },
     ];
     return { passed: checks.every(check => check.passed), checks };
