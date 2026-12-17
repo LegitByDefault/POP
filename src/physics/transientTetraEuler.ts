@@ -1,5 +1,14 @@
 import { buildGmshFiniteVolumeTopology, type MetricGmshFluidMesh, type GmshFiniteVolumeTopology } from './gmshFluidMesh';
 import {
+  buildTetraWallGradientStencils3D,
+  reconstructPrimitiveGradients3D,
+  limitLeastSquaresGradient3D,
+  assembleTetraViscousFaceFluxes3D,
+  computeViscousTimeStepLimit3D,
+  type LaminarTransportProperties,
+  type TetraWallGradientOptions3D,
+} from './tetraNavierStokes';
+import {
   primitiveToConserved3D,
   rusanovEulerFlux3D,
   type EulerConserved3D,
@@ -14,6 +23,10 @@ export type TransientTetraEulerOptions = {
   boundaryModes?: Record<string, TetraBoundaryMode>;
   boundaryStates?: Record<string, EulerPrimitive3D>;
   maximumSteps?: number;
+  /** Opt-in constant-property laminar Navier–Stokes transport. Omit to retain inviscid Euler. */
+  viscousTransport?: LaminarTransportProperties;
+  viscousWallOptions?: TetraWallGradientOptions3D;
+  viscousCfl?: number;
 };
 export type TransientTetraEulerResult = {
   cellStates: EulerPrimitive3D[];
@@ -33,6 +46,9 @@ export type TransientTetraEulerResult = {
   boundaryPressurePa: Record<string, { areaM2: number; areaWeightedMeanPa: number; minimumPa: number; maximumPa: number; faceCount: number }>;
   /** Time-integrated outward mass flow and its simulation-time average, grouped by exterior boundary. */
   boundaryMassFlow: Record<string, { areaM2: number; netMassOutflowKg: number; averageMassFlowKgPerS: number; faceCount: number }>;
+  /** Present only when constant-property laminar transport is enabled. */
+  viscousTimeStepLimitS?: number;
+  maximumViscousMomentumFluxMagnitude?: number;
 };
 
 const DEFAULT_GAMMA = 1.4;
@@ -69,8 +85,8 @@ function residuals(
   mesh: MetricGmshFluidMesh,
   topology: GmshFiniteVolumeTopology,
   states: EulerPrimitive3D[],
-  options: Required<Pick<TransientTetraEulerOptions, 'gamma'>> & Pick<TransientTetraEulerOptions, 'boundaryModes' | 'boundaryStates'>,
-): { residual: EulerConserved3D[]; boundaryMassOutflow: number; boundaryMassOutflowByName: Map<string, number>; maxWave: number } {
+  options: Required<Pick<TransientTetraEulerOptions, 'gamma'>> & Pick<TransientTetraEulerOptions, 'boundaryModes' | 'boundaryStates' | 'viscousTransport' | 'viscousWallOptions'>,
+): { residual: EulerConserved3D[]; boundaryMassOutflow: number; boundaryMassOutflowByName: Map<string, number>; maxWave: number; maxViscousMomentumFlux: number } {
   const residual = states.map(() => [0, 0, 0, 0, 0] as EulerConserved3D);
   let boundaryMassOutflow = 0;
   const boundaryMassOutflowByName = new Map<string, number>();
@@ -99,8 +115,39 @@ function residuals(
       boundaryMassOutflowByName.set(name, (boundaryMassOutflowByName.get(name) ?? 0) + integrated[0]);
     }
   }
+  let maxViscousMomentumFlux = 0;
+  if (options.viscousTransport) {
+    const stencils = buildTetraWallGradientStencils3D(
+      mesh, topology, states, options.viscousWallOptions,
+    );
+    const gradients = stencils.map((stencil, cellIndex) => {
+      const origin = states[cellIndex];
+      const reconstructed = reconstructPrimitiveGradients3D(stencil.centerM, origin, stencil.samples);
+      const scalarSamples = (value: (state: EulerPrimitive3D) => number) =>
+        stencil.samples.map(sample => ({ positionM: sample.positionM, value: value(sample.state) }));
+      const velocityGradientPerS = reconstructed.velocityGradientPerS.map((gradient, component) =>
+        limitLeastSquaresGradient3D(
+          stencil.centerM, origin.velocityMps[component], gradient,
+          scalarSamples(state => state.velocityMps[component]),
+        ).gradient
+      ) as typeof reconstructed.velocityGradientPerS;
+      const temperature = (state: EulerPrimitive3D) => state.pressurePa / (state.densityKgM3 * 287.05);
+      const temperatureGradientKPerM = limitLeastSquaresGradient3D(
+        stencil.centerM, temperature(origin), reconstructed.temperatureGradientKPerM,
+        scalarSamples(temperature),
+      ).gradient;
+      return { velocityGradientPerS, temperatureGradientKPerM };
+    });
+    const viscous = assembleTetraViscousFaceFluxes3D(
+      topology, states, gradients, options.viscousTransport, options.viscousWallOptions,
+    );
+    viscous.cellResiduals.forEach((cellResidual, cell) => {
+      for (let component = 0; component < 5; component++) residual[cell][component] += cellResidual[component];
+    });
+    maxViscousMomentumFlux = viscous.maximumViscousMomentumFluxMagnitude;
+  }
   if (mesh.tetrahedra.length !== states.length) throw new Error('Mesh and flow-state cell counts differ.');
-  return { residual, boundaryMassOutflow, boundaryMassOutflowByName, maxWave };
+  return { residual, boundaryMassOutflow, boundaryMassOutflowByName, maxWave, maxViscousMomentumFlux };
 }
 
 function advance(
@@ -136,7 +183,8 @@ export function solveTransientTetraEuler(
   if (!Number.isFinite(input.finalTimeS) || input.finalTimeS <= 0 ||
       !Number.isFinite(gamma) || gamma <= 1 || gamma > 2 ||
       !Number.isFinite(cfl) || cfl <= 0 || cfl > 0.25 ||
-      !Number.isInteger(maximumSteps) || maximumSteps < 1 || maximumSteps > 200000) {
+      !Number.isInteger(maximumSteps) || maximumSteps < 1 || maximumSteps > 200000 ||
+      (input.viscousCfl !== undefined && (!Number.isFinite(input.viscousCfl) || input.viscousCfl <= 0 || input.viscousCfl > 0.5))) {
     throw new RangeError('Use positive final time, 1 < gamma <= 2, 0 < CFL <= 0.25, and a step limit from 1 to 200000.');
   }
   if (!mesh.tetrahedra.length || mesh.tetrahedra.length !== initialStates.length ||
@@ -271,10 +319,14 @@ export function solveTransientTetraEuler(
     boundaryGeometry.set(name, geometry);
   }
   let maximumWaveSpeedMps = 0;
+  let maximumViscousMomentumFluxMagnitude = 0;
+  let minimumViscousTimeStepS = Number.POSITIVE_INFINITY;
+  const residualOptions = { gamma, boundaryModes: input.boundaryModes, boundaryStates: input.boundaryStates, viscousTransport: input.viscousTransport, viscousWallOptions: input.viscousWallOptions };
 
   while (time < input.finalTimeS) {
-    const current = residuals(mesh, topology, states, { gamma, boundaryModes: input.boundaryModes, boundaryStates: input.boundaryStates });
+    const current = residuals(mesh, topology, states, residualOptions);
     maximumWaveSpeedMps = Math.max(maximumWaveSpeedMps, current.maxWave);
+    maximumViscousMomentumFluxMagnitude = Math.max(maximumViscousMomentumFluxMagnitude, current.maxViscousMomentumFlux);
     const spectralRates = topology.cellFaceIndices.map((faceIndices, cell) =>
       faceIndices.reduce((sum, faceIndex) => {
         const face = topology.faces[faceIndex];
@@ -285,10 +337,18 @@ export function solveTransientTetraEuler(
     );
     const maximumRate = spectralRates.reduce((maximum, rate) => Math.max(maximum, rate), 0);
     if (!Number.isFinite(maximumRate) || maximumRate <= 0) throw new Error('Invalid tetrahedral CFL spectral rate.');
-    const dt = Math.min(cfl / maximumRate, input.finalTimeS - time);
+    let dt = Math.min(cfl / maximumRate, input.finalTimeS - time);
+    if (input.viscousTransport) {
+      const viscousLimit = computeViscousTimeStepLimit3D(
+        mesh, topology, states, input.viscousTransport, { cfl: input.viscousCfl ?? 0.2 },
+      ).maximumTimeStepS;
+      minimumViscousTimeStepS = Math.min(minimumViscousTimeStepS, viscousLimit);
+      dt = Math.min(dt, viscousLimit);
+    }
     const stage = advance(states, volumes, current.residual, dt, gamma);
-    const second = residuals(mesh, topology, stage, { gamma, boundaryModes: input.boundaryModes, boundaryStates: input.boundaryStates });
+    const second = residuals(mesh, topology, stage, residualOptions);
     maximumWaveSpeedMps = Math.max(maximumWaveSpeedMps, second.maxWave);
+    maximumViscousMomentumFluxMagnitude = Math.max(maximumViscousMomentumFluxMagnitude, second.maxViscousMomentumFlux);
     const corrected = states.map((state, cell) => {
       const original = primitiveToConserved3D(state, gamma);
       const stageConserved = primitiveToConserved3D(stage[cell], gamma);
@@ -363,6 +423,7 @@ export function solveTransientTetraEuler(
     maximumWaveSpeedMps,
     boundaryPressurePa,
     boundaryMassFlow,
+    ...(input.viscousTransport ? { viscousTimeStepLimitS: minimumViscousTimeStepS, maximumViscousMomentumFluxMagnitude } : {}),
   };
 }
 
