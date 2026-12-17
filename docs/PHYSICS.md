@@ -143,3 +143,10 @@ A separate 3D face-flux kernel now evaluates the constant-property Newtonian vis
 Algebraic regression checks cover zero-gradient equilibrium, the analytic shear stress for a linear Couette velocity profile, zero deviatoric stress for isotropic expansion, Fourier heat-flow direction/magnitude, and rejection of invalid transport data or face normals.
 
 **This is a constitutive face-kernel milestone only.** It does not reconstruct gradients on tetrahedra, impose no-slip wall ghost states, integrate viscous fluxes into the transient solver, select temperature-dependent air properties, or calculate a geometry-dependent pressure drop. It assumes laminar Newtonian flow and constant transport coefficients; it contains no turbulence closure. Until gradient reconstruction, boundary treatment, transient Navier–Stokes integration, and canonical duct/Poiseuille mesh-refinement validation are implemented, the existing 3D solver remains inviscid Euler and must not claim viscous-loss predictions.
+
+
+## Tetrahedral mesh-neighbor gradient stencils
+
+The laminar transport groundwork now includes a mesh-connectivity adapter that calculates each tetrahedron's SI cell centroid and builds reciprocal neighbor-state samples from the actual shared interior faces in the finite-volume topology. It does not infer neighbors from geometric proximity, and it does not invent boundary ghost states. The resulting samples can be passed to the weighted least-squares velocity/temperature gradient reconstruction.
+
+Regression checks verify analytic tetrahedron centroids and reciprocal state sampling across a shared face. This remains a reconstruction-input milestone: boundary-cell stencils may be geometrically rank-deficient, and the reconstruction routine rejects such stencils rather than fabricating a gradient. Boundary ghost treatment, robust gradient limiting, viscous face-flux assembly, viscous time-step restrictions, and transient Navier–Stokes integration remain unimplemented. The experimental 3D panel still runs the inviscid Euler solver only.
