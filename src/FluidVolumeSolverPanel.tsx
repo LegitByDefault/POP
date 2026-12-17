@@ -139,6 +139,7 @@ export default function FluidVolumeSolverPanel({ ambientPressureKPa }: { ambient
         boundaryStates: {
           inlet: { densityKgM3: inletDensity, pressurePa: inletPressurePa, velocityMps: [0, 0, 0] },
         },
+        ...(enableLaminarTransport ? { viscousTransport: { dynamicViscosityPaS: 1.8e-5, thermalConductivityWPerMK: 0.026 } } : {}),
       });
       setAirMassKg(initial.totalAirMassKg);
       setInitializationChecks(validateTetraAirInitialization().passed);
