@@ -62,9 +62,10 @@ function makeCouetteMesh(nx: number, ny: number, nz: number): MetricGmshFluidMes
     const tolerance = 1e-10;
     const name = Math.abs(x) < tolerance ? 'inlet'
       : Math.abs(x - length) < tolerance ? 'outlet'
-      : Math.abs(y) < tolerance || Math.abs(y - height) < tolerance ? 'wall'
+      : Math.abs(y) < tolerance ? 'wall'
+      : Math.abs(y - height) < tolerance ? 'movingWall'
       : 'side';
-    const physicalTag = name === 'inlet' ? 1 : name === 'outlet' ? 2 : name === 'wall' ? 3 : 4;
+    const physicalTag = name === 'inlet' ? 1 : name === 'outlet' ? 2 : name === 'wall' ? 3 : name === 'side' ? 4 : 5;
     boundaryFaces.push({ nodeIds: ids, physicalTag, physicalName: name });
     counts[name] = (counts[name] ?? 0) + 1;
     void z;
@@ -72,7 +73,7 @@ function makeCouetteMesh(nx: number, ny: number, nz: number): MetricGmshFluidMes
   const totalVolumeM3 = tetrahedra.reduce((sum, cell) => sum + cell.volumeM3, 0);
   return {
     format: 'Gmsh 2.2 ASCII', nodes, tetrahedra, boundaryFaces,
-    physicalNames: new Map([['inlet', 1], ['outlet', 2], ['wall', 3], ['side', 4]]),
+    physicalNames: new Map([['inlet', 1], ['outlet', 2], ['wall', 3], ['side', 4], ['movingWall', 5]]),
     boundaryFaceCounts: counts, totalVolumeM3,
     minimumCellVolumeM3: Math.min(...tetrahedra.map(cell => cell.volumeM3)),
     maximumCellVolumeM3: Math.max(...tetrahedra.map(cell => cell.volumeM3)),
@@ -115,9 +116,14 @@ export function validateTetraCouetteWallShear3D(): {
       finalTimeS: 1e-12,
       cfl: 0.1,
       maximumSteps: 10,
-      boundaryModes: { inlet: 'transmissive', outlet: 'transmissive', side: 'transmissive', wall: 'slip-wall' },
+      boundaryModes: { inlet: 'transmissive', outlet: 'transmissive', side: 'transmissive', wall: 'slip-wall', movingWall: 'slip-wall' },
       viscousTransport: { dynamicViscosityPaS: viscosityPaS, thermalConductivityWPerMK: 0 },
-      viscousWallOptions: { wallBoundaryNames: ['wall'], wallVelocityMps: [0, 0, 0], thermalBoundary: { mode: 'adiabatic' } },
+      viscousWallOptions: {
+        wallBoundaryNames: ['wall', 'movingWall'],
+        wallVelocityMps: [0, 0, 0],
+        wallVelocityByBoundaryNameMps: { movingWall: [wallSpeedMps, 0, 0] },
+        thermalBoundary: { mode: 'adiabatic' },
+      },
     });
     const measured = result.boundaryWallShearPa?.wall;
     if (!measured) throw new Error('Manufactured Couette benchmark did not report wall shear.');
