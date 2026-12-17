@@ -118,3 +118,108 @@ export function validatePlanarCouetteBenchmark(): CouetteBenchmarkResult {
   ];
   return { passed: checks.every(check => check.passed), meshRuns, timeStepErrors, checks };
 }
+
+
+export type PoiseuilleBenchmarkRun = {
+  cells: number;
+  steps: number;
+  normalizedL2Error: number;
+  maximumAbsoluteError: number;
+};
+
+export type PoiseuilleBenchmarkResult = {
+  passed: boolean;
+  meshRuns: PoiseuilleBenchmarkRun[];
+  timeStepErrors: { diffusionNumber: number; steps: number; l2DifferenceFromReference: number }[];
+  checks: { name: string; passed: boolean; value: number; limit: number }[];
+};
+
+type PoiseuilleProfile = { values: number[]; steps: number };
+
+/**
+ * One-dimensional finite-volume pressure-gradient/body-force channel benchmark.
+ * Both walls are stationary and no-slip. Unit density, viscosity, channel
+ * height and pressure-gradient acceleration give u(y)=y(1-y)/2 at steady state.
+ * This isolated benchmark does not exercise the tetrahedral 3D solver.
+ */
+function advancePoiseuilleProfile(cells: number, finalTimeS: number, diffusionNumber: number): PoiseuilleProfile {
+  if (!Number.isInteger(cells) || cells < 4 || cells > 256 ||
+      !Number.isFinite(finalTimeS) || finalTimeS <= 0 ||
+      !Number.isFinite(diffusionNumber) || diffusionNumber <= 0 || diffusionNumber > 0.2) {
+    throw new RangeError('Poiseuille benchmark requires 4–256 cells, positive time, and diffusion number ≤ 0.2.');
+  }
+  const heightM = 1;
+  const kinematicViscosityM2PerS = 1;
+  const pressureGradientAccelerationMps2 = 1;
+  const spacing = heightM / cells;
+  const steps = Math.ceil(finalTimeS / (diffusionNumber * spacing * spacing / kinematicViscosityM2PerS));
+  if (!Number.isSafeInteger(steps) || steps > 1_000_000) throw new RangeError('Poiseuille benchmark step cap exceeded.');
+  const timeStepS = finalTimeS / steps;
+  let velocity = Array.from({ length: cells }, () => 0);
+  for (let step = 0; step < steps; step++) {
+    const previous = velocity;
+    const next = new Array<number>(cells);
+    for (let cell = 0; cell < cells; cell++) {
+      let laplacian: number;
+      if (cell === 0) {
+        laplacian = (previous[1] - 3 * previous[0]) / (spacing * spacing);
+      } else if (cell === cells - 1) {
+        laplacian = (previous[cells - 2] - 3 * previous[cells - 1]) / (spacing * spacing);
+      } else {
+        laplacian = (previous[cell + 1] - 2 * previous[cell] + previous[cell - 1]) / (spacing * spacing);
+      }
+      next[cell] = previous[cell] + timeStepS *
+        (kinematicViscosityM2PerS * laplacian + pressureGradientAccelerationMps2);
+    }
+    velocity = next;
+  }
+  return { values: velocity, steps };
+}
+
+function exactPoiseuilleVelocity(yOverHeight: number): number {
+  return 0.5 * yOverHeight * (1 - yOverHeight);
+}
+
+function poiseuilleProfileError(values: number[]): { l2: number; maximum: number } {
+  let sumSquares = 0;
+  let maximum = 0;
+  for (let index = 0; index < values.length; index++) {
+    const exact = exactPoiseuilleVelocity((index + 0.5) / values.length);
+    const error = Math.abs(values[index] - exact);
+    sumSquares += error * error;
+    maximum = Math.max(maximum, error);
+  }
+  return { l2: Math.sqrt(sumSquares / values.length), maximum };
+}
+
+/** Pressure-driven channel benchmark with spatial and temporal refinement. */
+export function validatePlanarPoiseuilleBenchmark(): PoiseuilleBenchmarkResult {
+  const finalTimeS = 1.5;
+  const meshRuns = [12, 24, 48].map(cells => {
+    const profile = advancePoiseuilleProfile(cells, finalTimeS, 0.12);
+    const error = poiseuilleProfileError(profile.values);
+    return { cells, steps: profile.steps, normalizedL2Error: error.l2, maximumAbsoluteError: error.maximum };
+  });
+  const temporalCells = 32;
+  const reference = advancePoiseuilleProfile(temporalCells, finalTimeS, 0.003).values;
+  const timeStepErrors = [0.12, 0.06, 0.03, 0.015].map(diffusionNumber => {
+    const profile = advancePoiseuilleProfile(temporalCells, finalTimeS, diffusionNumber);
+    const difference = Math.sqrt(profile.values.reduce((sum, value, index) =>
+      sum + (value - reference[index]) ** 2, 0) / temporalCells);
+    return { diffusionNumber, steps: profile.steps, l2DifferenceFromReference: difference };
+  });
+  const meshMonotonic = meshRuns[1].normalizedL2Error < meshRuns[0].normalizedL2Error &&
+    meshRuns[2].normalizedL2Error < meshRuns[1].normalizedL2Error;
+  const timeMonotonic = timeStepErrors.every((entry, index) =>
+    index === 0 || entry.l2DifferenceFromReference < timeStepErrors[index - 1].l2DifferenceFromReference
+  );
+  const bounded = meshRuns.every(run => Number.isFinite(run.normalizedL2Error) &&
+    run.maximumAbsoluteError < 0.01) &&
+    timeStepErrors.every(entry => Number.isFinite(entry.l2DifferenceFromReference));
+  const checks = [
+    { name: 'Pressure-driven channel profile agrees with the analytical parabolic solution', passed: bounded, value: meshRuns[2].maximumAbsoluteError, limit: 0.01 },
+    { name: 'Analytical-profile error decreases under 12/24/48-cell mesh refinement', passed: meshMonotonic, value: meshRuns[2].normalizedL2Error, limit: meshRuns[0].normalizedL2Error },
+    { name: 'Time-integration difference decreases under four time-step refinements', passed: timeMonotonic, value: timeStepErrors[3].l2DifferenceFromReference, limit: timeStepErrors[0].l2DifferenceFromReference },
+  ];
+  return { passed: checks.every(check => check.passed), meshRuns, timeStepErrors, checks };
+}
