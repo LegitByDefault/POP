@@ -291,7 +291,7 @@ export default function FluidVolumeSolverPanel({ ambientPressureKPa }: { ambient
       <div className="metric"><span>Pressure-driven 3D tetrahedral duct benchmark</span><b>{ductSolver3DValidation.passed ? 'PASS' : 'FAIL'} · {ductSolver3DValidation.checks.filter(check => check.passed).length}/{ductSolver3DValidation.checks.length} checks</b></div>
       {ductSolver3DValidation.meshRuns.map(run => <div className="metric" key={'duct-3d-mesh-' + run.cellsPerAxis}>
         <span>{run.cellsPerAxis*2}×{run.cellsPerAxis}×{run.cellsPerAxis} blocks · {format(run.tetrahedra,0)} tets · {format(run.steps,0)} steps</span>
-        <b>Δp {format(run.computedPressureDropPa,5)} / ref {format(run.referencePressureDropPa,5)} Pa · shear {format(run.wallShearPa,5)} / {format(run.referenceMeanWallShearPa,5)} Pa · final/mean Q {format(run.finalToMeanFlowRatio,3)} · Δp err {format(run.pressureDropRelativeError*100,2)}%</b>
+        <b>Δp {format(run.computedPressureDropPa,5)} / ref {format(run.referencePressureDropPa,5)} Pa · Q {format(run.volumetricFlowM3PerS,8)} m³/s · shear {format(run.wallShearPa,5)} / {format(run.referenceMeanWallShearPa,5)} Pa · final/mean Q {format(run.finalToMeanFlowRatio,3)} · Δp err {format(run.pressureDropRelativeError*100,2)}%</b>
       </div>)}
       <p className="subtle"><strong>Fixed-mesh time-step refinement · coarsest tetrahedral mesh</strong></p>
       {ductSolver3DValidation.timeStepRuns.map(run => <div className="metric" key={'duct-3d-time-'+run.cfl}><span>CFL {format(run.cfl,4)} · {format(run.steps,0)} steps</span><b>Δp {format(run.pressureDropPa,5)} Pa · shear {format(run.wallShearPa,5)} Pa · Q {format(run.volumetricFlowM3PerS,8)} m³/s · difference {format(run.combinedRelativeDifference*100,4)}%</b></div>)}
