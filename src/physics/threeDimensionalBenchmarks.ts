@@ -87,7 +87,7 @@ export function validateRectangularDuctPressureDropReference(): {
     dynamicViscosityPaS: 1, volumetricFlowM3PerS: 1,
   });
   const wide = calculateRectangularDuctPressureDrop({
-    lengthM: 1, widthM: 1000, heightM: 1,
+    lengthM: 1, widthM: 1_000_000, heightM: 1,
     dynamicViscosityPaS: 1, volumetricFlowM3PerS: 1,
   });
   const flowRatio = doubledFlow.pressureDropPa / base.pressureDropPa;
