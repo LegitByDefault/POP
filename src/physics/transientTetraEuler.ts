@@ -26,6 +26,8 @@ export type TransientTetraEulerResult = {
   finalMassKg: number;
   massChangeKg: number;
   netBoundaryMassOutflowKg: number;
+  /** Final minus initial mass plus integrated outward boundary mass; zero is conservative. */
+  massBalanceErrorKg: number;
   maximumWaveSpeedMps: number;
 };
 
@@ -130,9 +132,37 @@ export function solveTransientTetraEuler(
   }
   if (!mesh.tetrahedra.length || mesh.tetrahedra.length !== initialStates.length ||
       topology.cellFaceIndices.length !== mesh.tetrahedra.length ||
+      topology.cellFaceOrientations.length !== mesh.tetrahedra.length ||
       mesh.tetrahedra.some(cell => !Number.isFinite(cell.volumeM3) || cell.volumeM3 <= 0)) {
     throw new Error('A valid SI tetrahedral mesh, topology, and one initial state per cell are required.');
   }
+  // Reject stale or malformed topology before flux assembly. Each face must
+  // appear exactly once for its owner and once for its neighbor, if present.
+  const faceMembership = topology.faces.map(() => 0);
+  topology.cellFaceIndices.forEach((indices, cell) => {
+    const signs = topology.cellFaceOrientations[cell];
+    if (signs.length !== indices.length) throw new Error('Cell face-orientation signs do not match its face-index list.');
+    indices.forEach((faceIndex, localIndex) => {
+      const face = topology.faces[faceIndex];
+      if (!face || (signs[localIndex] !== 1 && signs[localIndex] !== -1)) {
+        throw new Error('Finite-volume topology contains an invalid face index or orientation sign.');
+      }
+      const expectedSign = face.ownerCell === cell ? 1 : face.neighborCell === cell ? -1 : 0;
+      if (expectedSign === 0 || signs[localIndex] !== expectedSign) {
+        throw new Error('Finite-volume cell-face ownership or reciprocal orientation is inconsistent.');
+      }
+      faceMembership[faceIndex]++;
+    });
+  });
+  topology.faces.forEach((face, index) => {
+    if (!Number.isInteger(face.ownerCell) || face.ownerCell < 0 || face.ownerCell >= mesh.tetrahedra.length ||
+        (face.neighborCell !== null && (!Number.isInteger(face.neighborCell) || face.neighborCell < 0 || face.neighborCell >= mesh.tetrahedra.length || face.neighborCell === face.ownerCell)) ||
+        !Number.isFinite(face.areaM2) || face.areaM2 <= 0 ||
+        !face.outwardNormal.every(Number.isFinite) || Math.abs(Math.hypot(...face.outwardNormal) - 1) > 1e-8 ||
+        faceMembership[index] !== (face.neighborCell === null ? 1 : 2)) {
+      throw new Error('Finite-volume face geometry or cell adjacency is invalid.');
+    }
+  });
   let states = initialStates.map(state => {
     primitiveToConserved3D(state, gamma);
     return cloneState(state);
@@ -155,7 +185,7 @@ export function solveTransientTetraEuler(
         return sum + face.areaM2 * (normalVelocity + sound);
       }, 0) / volumes[cell]
     );
-    const maximumRate = Math.max(...spectralRates);
+    const maximumRate = spectralRates.reduce((maximum, rate) => Math.max(maximum, rate), 0);
     if (!Number.isFinite(maximumRate) || maximumRate <= 0) throw new Error('Invalid tetrahedral CFL spectral rate.');
     const dt = Math.min(cfl / maximumRate, input.finalTimeS - time);
     const stage = advance(states, volumes, current.residual, dt, gamma);
@@ -187,6 +217,7 @@ export function solveTransientTetraEuler(
     maximumMach, initialMassKg, finalMassKg,
     massChangeKg: finalMassKg - initialMassKg,
     netBoundaryMassOutflowKg: netBoundaryMassOutflow,
+    massBalanceErrorKg: finalMassKg - initialMassKg + netBoundaryMassOutflow,
     maximumWaveSpeedMps,
   };
 }
