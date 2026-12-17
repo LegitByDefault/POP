@@ -122,6 +122,7 @@ export function validateTetraCouetteWallShear3D(): {
         wallBoundaryNames: ['wall', 'movingWall'],
         wallVelocityMps: [0, 0, 0],
         wallVelocityByBoundaryNameMps: { movingWall: [wallSpeedMps, 0, 0] },
+        zeroGradientBoundaryNames: ['inlet', 'outlet', 'side'],
         thermalBoundary: { mode: 'adiabatic' },
       },
     });
