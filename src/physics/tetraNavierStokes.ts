@@ -460,3 +460,85 @@ export function validateTetraWallGradientStencils3D(): {
   ];
   return { passed: checks.every(check => check.passed), checks };
 }
+
+
+export type LimitedScalarGradient3D = {
+  gradient: [number, number, number];
+  limiterCoefficient: number;
+};
+
+/**
+ * Barth–Jespersen-style scalar gradient limiter. It scales a reconstructed
+ * cell gradient so predictions at the supplied neighbor/ghost sample points
+ * remain within the local sample-value extrema. This is a cell-stencil
+ * limiter, not a proof of boundedness at every point on a highly skewed face.
+ */
+export function limitLeastSquaresGradient3D(
+  originM: [number, number, number],
+  originValue: number,
+  gradient: [number, number, number],
+  samples: ScalarGradientSample3D[],
+): LimitedScalarGradient3D {
+  if (!originM.every(Number.isFinite) || !Number.isFinite(originValue) ||
+      !gradient.every(Number.isFinite) ||
+      samples.some(sample => !sample.positionM.every(Number.isFinite) || !Number.isFinite(sample.value))) {
+    throw new RangeError('Gradient limiting requires finite origin, gradient, and sample values.');
+  }
+  let minimum = originValue;
+  let maximum = originValue;
+  for (const sample of samples) {
+    minimum = Math.min(minimum, sample.value);
+    maximum = Math.max(maximum, sample.value);
+  }
+  let coefficient = 1;
+  for (const sample of samples) {
+    const delta = sample.positionM.reduce(
+      (sum, value, axis) => sum + gradient[axis] * (value - originM[axis]), 0,
+    );
+    if (delta > 0) coefficient = Math.min(coefficient, (maximum - originValue) / delta);
+    else if (delta < 0) coefficient = Math.min(coefficient, (minimum - originValue) / delta);
+  }
+  coefficient = Math.max(0, Math.min(1, coefficient));
+  return {
+    gradient: gradient.map(value => value * coefficient) as [number, number, number],
+    limiterCoefficient: coefficient,
+  };
+}
+
+/** Regression checks for local boundedness and preservation of admissible affine gradients. */
+export function validateTetraGradientLimiter3D(): {
+  passed: boolean;
+  checks: { name: string; passed: boolean; value: number; limit: number }[];
+} {
+  const origin: [number, number, number] = [0, 0, 0];
+  const boundedSamples: ScalarGradientSample3D[] = [
+    { positionM: [1, 0, 0], value: 1 },
+    { positionM: [0, 1, 0], value: 1 },
+    { positionM: [0, 0, 1], value: 1 },
+  ];
+  const limited = limitLeastSquaresGradient3D(origin, 0, [3, 0, 0], boundedSamples);
+  const predictions = boundedSamples.map(sample =>
+    limited.gradient.reduce((sum, value, axis) => sum + value * sample.positionM[axis], 0),
+  );
+  const boundedError = Math.max(...predictions.map(value => Math.max(0, value - 1, -value)));
+  const affineSamples: ScalarGradientSample3D[] = [
+    { positionM: [1, 0, 0], value: 2 },
+    { positionM: [0, 1, 0], value: -3 },
+    { positionM: [0, 0, 1], value: 0.5 },
+    { positionM: [1, 1, 1], value: -0.5 },
+  ];
+  const affine = limitLeastSquaresGradient3D(origin, 0, [2, -3, 0.5], affineSamples);
+  const affineError = Math.hypot(...affine.gradient.map((value, axis) => value - [2, -3, 0.5][axis]));
+  const invalidRejected = (() => {
+    try {
+      limitLeastSquaresGradient3D(origin, 0, [Number.NaN, 0, 0], []);
+      return false;
+    } catch { return true; }
+  })();
+  const checks = [
+    { name: 'Limiter scales an overshooting reconstruction into local sample bounds', passed: limited.limiterCoefficient > 0 && limited.limiterCoefficient < 1 && boundedError < 1e-12, value: boundedError, limit: 1e-12 },
+    { name: 'Limiter leaves an admissible affine 3D gradient unchanged', passed: affine.limiterCoefficient === 1 && affineError < 1e-12, value: affineError, limit: 1e-12 },
+    { name: 'Non-finite gradients are rejected', passed: invalidRejected, value: invalidRejected ? 0 : 1, limit: 0 },
+  ];
+  return { passed: checks.every(check => check.passed), checks };
+}
