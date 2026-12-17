@@ -1,0 +1,263 @@
+import type { MetricGmshFluidMesh, GmshFiniteVolumeTopology } from './gmshFluidMesh';
+import {
+  primitiveToConserved3D,
+  rusanovEulerFlux3D,
+  type EulerConserved3D,
+  type EulerPrimitive3D,
+} from './tetraEuler';
+
+export type TetraBoundaryMode = 'transmissive' | 'slip-wall';
+export type TransientTetraEulerOptions = {
+  finalTimeS: number;
+  cfl?: number;
+  gamma?: number;
+  boundaryModes?: Record<string, TetraBoundaryMode>;
+  boundaryStates?: Record<string, EulerPrimitive3D>;
+  maximumSteps?: number;
+};
+export type TransientTetraEulerResult = {
+  cellStates: EulerPrimitive3D[];
+  timeS: number;
+  steps: number;
+  minimumDensityKgM3: number;
+  minimumPressurePa: number;
+  maximumMach: number;
+  initialMassKg: number;
+  finalMassKg: number;
+  massChangeKg: number;
+  netBoundaryMassOutflowKg: number;
+  maximumWaveSpeedMps: number;
+};
+
+const DEFAULT_GAMMA = 1.4;
+const cloneState = (state: EulerPrimitive3D): EulerPrimitive3D => ({
+  densityKgM3: state.densityKgM3,
+  velocityMps: [...state.velocityMps] as [number, number, number],
+  pressurePa: state.pressurePa,
+});
+
+function conservedToPrimitive(u: EulerConserved3D, gamma: number): EulerPrimitive3D {
+  const [rho, mx, my, mz, energy] = u;
+  if (![rho, mx, my, mz, energy].every(Number.isFinite) || rho <= 0) {
+    throw new Error('Transient 3D Euler update produced a non-finite or non-positive density.');
+  }
+  const velocity: [number, number, number] = [mx / rho, my / rho, mz / rho];
+  const kinetic = 0.5 * rho * velocity.reduce((sum, value) => sum + value * value, 0);
+  const pressure = (gamma - 1) * (energy - kinetic);
+  if (!Number.isFinite(pressure) || pressure <= 0) {
+    throw new Error('Transient 3D Euler update produced non-positive pressure; reduce the time step or improve the mesh.');
+  }
+  return { densityKgM3: rho, velocityMps: velocity, pressurePa: pressure };
+}
+
+function reflectNormalVelocity(state: EulerPrimitive3D, normal: [number, number, number]): EulerPrimitive3D {
+  const normalSpeed = state.velocityMps.reduce((sum, value, axis) => sum + value * normal[axis], 0);
+  return {
+    densityKgM3: state.densityKgM3,
+    pressurePa: state.pressurePa,
+    velocityMps: state.velocityMps.map((value, axis) => value - 2 * normalSpeed * normal[axis]) as [number, number, number],
+  };
+}
+
+function residuals(
+  mesh: MetricGmshFluidMesh,
+  topology: GmshFiniteVolumeTopology,
+  states: EulerPrimitive3D[],
+  options: Required<Pick<TransientTetraEulerOptions, 'gamma'>> & Pick<TransientTetraEulerOptions, 'boundaryModes' | 'boundaryStates'>,
+): { residual: EulerConserved3D[]; boundaryMassOutflow: number; maxWave: number } {
+  const residual = states.map(() => [0, 0, 0, 0, 0] as EulerConserved3D);
+  let boundaryMassOutflow = 0;
+  let maxWave = 0;
+  for (const face of topology.faces) {
+    const left = states[face.ownerCell];
+    let right: EulerPrimitive3D;
+    if (face.neighborCell !== null) {
+      right = states[face.neighborCell];
+    } else {
+      const name = face.boundaryName ?? 'wall';
+      const mode = options.boundaryModes?.[name] ?? (name === 'wall' || name === 'piston' ? 'slip-wall' : 'transmissive');
+      if (mode === 'slip-wall') right = reflectNormalVelocity(left, face.outwardNormal);
+      else right = options.boundaryStates?.[name] ? options.boundaryStates[name]! : left;
+    }
+    const evaluated = rusanovEulerFlux3D(left, right, face.outwardNormal, options.gamma);
+    maxWave = Math.max(maxWave, evaluated.maximumWaveSpeedMps);
+    const integrated = evaluated.flux.map(value => value * face.areaM2) as EulerConserved3D;
+    for (let component = 0; component < 5; component++) {
+      residual[face.ownerCell][component] += integrated[component];
+      if (face.neighborCell !== null) residual[face.neighborCell][component] -= integrated[component];
+    }
+    if (face.neighborCell === null) boundaryMassOutflow += integrated[0];
+  }
+  if (mesh.tetrahedra.length !== states.length) throw new Error('Mesh and flow-state cell counts differ.');
+  return { residual, boundaryMassOutflow, maxWave };
+}
+
+function advance(
+  states: EulerPrimitive3D[],
+  volumes: number[],
+  residual: EulerConserved3D[],
+  dt: number,
+  gamma: number,
+): EulerPrimitive3D[] {
+  return states.map((state, cell) => {
+    const u = primitiveToConserved3D(state, gamma);
+    const updated = u.map((value, component) => value - dt * residual[cell][component] / volumes[cell]) as EulerConserved3D;
+    return conservedToPrimitive(updated, gamma);
+  });
+}
+
+/**
+ * First-order spatial Rusanov flux with SSP-RK2 time integration on a fixed
+ * tetrahedral control-volume mesh. Walls and piston-tagged faces default to
+ * inviscid slip walls; inlet/outlet default to transmissive boundaries.
+ * This is inviscid Euler: no viscous wall shear, heat transfer, moving mesh,
+ * or piston motion is represented.
+ */
+export function solveTransientTetraEuler(
+  mesh: MetricGmshFluidMesh,
+  topology: GmshFiniteVolumeTopology,
+  initialStates: EulerPrimitive3D[],
+  input: TransientTetraEulerOptions,
+): TransientTetraEulerResult {
+  const gamma = input.gamma ?? DEFAULT_GAMMA;
+  const cfl = input.cfl ?? 0.2;
+  const maximumSteps = input.maximumSteps ?? 200000;
+  if (!Number.isFinite(input.finalTimeS) || input.finalTimeS <= 0 ||
+      !Number.isFinite(gamma) || gamma <= 1 || gamma > 2 ||
+      !Number.isFinite(cfl) || cfl <= 0 || cfl > 0.25 ||
+      !Number.isInteger(maximumSteps) || maximumSteps < 1 || maximumSteps > 200000) {
+    throw new RangeError('Use positive final time, 1 < gamma <= 2, 0 < CFL <= 0.25, and a step limit from 1 to 200000.');
+  }
+  if (!mesh.tetrahedra.length || mesh.tetrahedra.length !== initialStates.length ||
+      topology.cellFaceIndices.length !== mesh.tetrahedra.length ||
+      mesh.tetrahedra.some(cell => !Number.isFinite(cell.volumeM3) || cell.volumeM3 <= 0)) {
+    throw new Error('A valid SI tetrahedral mesh, topology, and one initial state per cell are required.');
+  }
+  let states = initialStates.map(state => {
+    primitiveToConserved3D(state, gamma);
+    return cloneState(state);
+  });
+  const volumes = mesh.tetrahedra.map(cell => cell.volumeM3);
+  const initialMassKg = states.reduce((sum, state, i) => sum + state.densityKgM3 * volumes[i], 0);
+  let time = 0;
+  let steps = 0;
+  let netBoundaryMassOutflow = 0;
+  let maximumWaveSpeedMps = 0;
+
+  while (time < input.finalTimeS) {
+    const current = residuals(mesh, topology, states, { gamma, boundaryModes: input.boundaryModes, boundaryStates: input.boundaryStates });
+    maximumWaveSpeedMps = Math.max(maximumWaveSpeedMps, current.maxWave);
+    const spectralRates = topology.cellFaceIndices.map((faceIndices, cell) =>
+      faceIndices.reduce((sum, faceIndex) => {
+        const face = topology.faces[faceIndex];
+        const normalVelocity = Math.abs(states[cell].velocityMps.reduce((v, component, axis) => v + component * face.outwardNormal[axis], 0));
+        const sound = Math.sqrt(gamma * states[cell].pressurePa / states[cell].densityKgM3);
+        return sum + face.areaM2 * (normalVelocity + sound);
+      }, 0) / volumes[cell]
+    );
+    const maximumRate = Math.max(...spectralRates);
+    if (!Number.isFinite(maximumRate) || maximumRate <= 0) throw new Error('Invalid tetrahedral CFL spectral rate.');
+    const dt = Math.min(cfl / maximumRate, input.finalTimeS - time);
+    const stage = advance(states, volumes, current.residual, dt, gamma);
+    const second = residuals(mesh, topology, stage, { gamma, boundaryModes: input.boundaryModes, boundaryStates: input.boundaryStates });
+    maximumWaveSpeedMps = Math.max(maximumWaveSpeedMps, second.maxWave);
+    const corrected = states.map((state, cell) => {
+      const original = primitiveToConserved3D(state, gamma);
+      const stageConserved = primitiveToConserved3D(stage[cell], gamma);
+      const next = original.map((value, component) =>
+        0.5 * (value + stageConserved[component] - dt * second.residual[cell][component] / volumes[cell])
+      ) as EulerConserved3D;
+      return conservedToPrimitive(next, gamma);
+    });
+    netBoundaryMassOutflow += 0.5 * dt * (current.boundaryMassOutflow + second.boundaryMassOutflow);
+    states = corrected;
+    time += dt;
+    steps++;
+    if (steps > maximumSteps) throw new Error('Transient 3D Euler solver exceeded its configured step limit.');
+  }
+
+  const finalMassKg = states.reduce((sum, state, i) => sum + state.densityKgM3 * volumes[i], 0);
+  const maximumMach = Math.max(...states.map(state =>
+    Math.hypot(...state.velocityMps) / Math.sqrt(gamma * state.pressurePa / state.densityKgM3)
+  ));
+  return {
+    cellStates: states, timeS: time, steps,
+    minimumDensityKgM3: Math.min(...states.map(state => state.densityKgM3)),
+    minimumPressurePa: Math.min(...states.map(state => state.pressurePa)),
+    maximumMach, initialMassKg, finalMassKg,
+    massChangeKg: finalMassKg - initialMassKg,
+    netBoundaryMassOutflowKg: netBoundaryMassOutflow,
+    maximumWaveSpeedMps,
+  };
+}
+
+/** Small equilibrium and uniform-state regression tests for the transient integrator. */
+export function validateTransientTetraEuler(): { passed: boolean; checks: { name: string; passed: boolean; value: number; limit: number }[] } {
+  const nodes = [
+    { id: 1, x: 0, y: 0, z: 0 }, { id: 2, x: 1, y: 0, z: 0 },
+    { id: 3, x: 0, y: 1, z: 0 }, { id: 4, x: 0, y: 0, z: 1 },
+  ];
+  const mesh: MetricGmshFluidMesh = {
+    format: 'Gmsh 2.2 ASCII', nodes,
+    tetrahedra: [{ nodeIds: [1, 2, 3, 4], volumeM3: 1 / 6 }],
+    boundaryFaces: [
+      { nodeIds: [1, 3, 2], physicalTag: 1, physicalName: 'inlet' },
+      { nodeIds: [1, 2, 4], physicalTag: 2, physicalName: 'outlet' },
+      { nodeIds: [2, 3, 4], physicalTag: 3, physicalName: 'wall' },
+      { nodeIds: [3, 1, 4], physicalTag: 3, physicalName: 'wall' },
+    ],
+    physicalNames: new Map([['inlet', 1], ['outlet', 2], ['wall', 3]]),
+    boundaryFaceCounts: { inlet: 1, outlet: 1, wall: 2 },
+    totalVolumeM3: 1 / 6, minimumCellVolumeM3: 1 / 6, maximumCellVolumeM3: 1 / 6,
+    connectedComponents: 1, minimumCellQuality: 1, metersPerNativeUnit: 1,
+  };
+  const { buildGmshFiniteVolumeTopology } = { buildGmshFiniteVolumeTopology: undefined as never };
+  void buildGmshFiniteVolumeTopology;
+  // The single-cell tetrahedron's four outward faces are constructed directly
+  // to keep this solver check independent of parser fixtures.
+  const faceSpecs = [[1, 3, 2], [1, 2, 4], [2, 3, 4], [3, 1, 4]] as const;
+  const faces = faceSpecs.map((ids, index) => {
+    const p = ids.map(id => nodes.find(node => node.id === id)!);
+    const u = [p[1].x-p[0].x, p[1].y-p[0].y, p[1].z-p[0].z];
+    const v = [p[2].x-p[0].x, p[2].y-p[0].y, p[2].z-p[0].z];
+    const cross: [number, number, number] = [
+      u[1]*v[2]-u[2]*v[1], u[2]*v[0]-u[0]*v[2], u[0]*v[1]-u[1]*v[0],
+    ];
+    const norm = Math.hypot(...cross);
+    const center: [number, number, number] = [
+      (p[0].x+p[1].x+p[2].x)/3, (p[0].y+p[1].y+p[2].y)/3, (p[0].z+p[1].z+p[2].z)/3,
+    ];
+    const cellCenter = [0.25, 0.25, 0.25];
+    const outward = (center[0]-cellCenter[0])*cross[0] + (center[1]-cellCenter[1])*cross[1] + (center[2]-cellCenter[2])*cross[2];
+    const normal = cross.map(value => value * (outward >= 0 ? 1 : -1) / norm) as [number, number, number];
+    return { nodeIds: [...ids] as [number, number, number], ownerCell: 0, neighborCell: null, boundaryName: index === 0 ? 'inlet' : index === 1 ? 'outlet' : 'wall', centerM: center, outwardNormal: normal, areaM2: norm / 2 };
+  });
+  const topology: GmshFiniteVolumeTopology = {
+    faces, cellFaceIndices: [[0, 1, 2, 3]], cellFaceOrientations: [[1, 1, 1, 1]],
+    interiorFaceCount: 0, boundaryFaceCount: 4,
+    boundaryAreasM2: { inlet: faces[0].areaM2, outlet: faces[1].areaM2, wall: faces[2].areaM2 + faces[3].areaM2 },
+  };
+  const initial: EulerPrimitive3D = { densityKgM3: 1.2, velocityMps: [0, 0, 0], pressurePa: 101325 };
+  const closed = solveTransientTetraEuler(mesh, topology, [initial], { finalTimeS: 1e-4 });
+  const uniform = solveTransientTetraEuler(mesh, topology, [{
+    densityKgM3: 1.2, velocityMps: [3, -2, 1], pressurePa: 101325,
+  }], { finalTimeS: 1e-4, boundaryModes: { inlet: 'transmissive', outlet: 'transmissive', wall: 'transmissive' } });
+  const equilibriumDrift = Math.max(
+    Math.abs(closed.cellStates[0].densityKgM3 - initial.densityKgM3),
+    Math.abs(closed.cellStates[0].pressurePa - initial.pressurePa),
+    ...closed.cellStates[0].velocityMps.map(Math.abs),
+  );
+  const uniformDrift = Math.max(
+    Math.abs(uniform.cellStates[0].densityKgM3 - 1.2),
+    Math.abs(uniform.cellStates[0].pressurePa - 101325),
+    ...uniform.cellStates[0].velocityMps.map((value, axis) => Math.abs(value - [3, -2, 1][axis])),
+  );
+  const checks = [
+    { name: 'Time integration reaches the requested physical time', passed: Math.abs(closed.timeS - 1e-4) < 1e-15 && closed.steps > 0, value: closed.timeS, limit: 1e-4 },
+    { name: 'Quiescent slip-wall gas remains in equilibrium', passed: equilibriumDrift < 1e-8, value: equilibriumDrift, limit: 1e-8 },
+    { name: 'Uniform transmissive flow is preserved', passed: uniformDrift < 1e-8, value: uniformDrift, limit: 1e-8 },
+    { name: 'Closed-wall mass is conserved', passed: Math.abs(closed.massChangeKg) < 1e-12, value: Math.abs(closed.massChangeKg), limit: 1e-12 },
+    { name: 'Density and pressure remain positive', passed: closed.minimumDensityKgM3 > 0 && closed.minimumPressurePa > 0 && uniform.minimumDensityKgM3 > 0 && uniform.minimumPressurePa > 0, value: Math.min(closed.minimumDensityKgM3, uniform.minimumPressurePa), limit: 0 },
+  ];
+  return { passed: checks.every(check => check.passed), checks };
+}
