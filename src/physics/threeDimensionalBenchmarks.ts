@@ -16,7 +16,6 @@ export type RectangularDuctReferenceResult = {
   pressureDropPa: number;
   meanVelocityMPerS: number;
   hydraulicDiameterM: number;
-  frictionFactorDarcy: number;
   rectangularCorrection: number;
   seriesTerms: number;
 };
@@ -53,16 +52,10 @@ export function calculateRectangularDuctPressureDrop(
   const pressureDrop = 12 * input.dynamicViscosityPaS * input.lengthM *
     input.volumetricFlowM3PerS / (width * height ** 3 * correction);
   const hydraulicDiameter = 2 * width * height / (width + height);
-  const reynolds = meanVelocity * hydraulicDiameter / (input.dynamicViscosityPaS / 1);
-  const frictionFactor = reynolds > 0
-    ? (pressureDrop / input.lengthM) * hydraulicDiameter /
-      (0.5 * meanVelocity ** 2)
-    : Number.POSITIVE_INFINITY;
   return {
     pressureDropPa: pressureDrop,
     meanVelocityMPerS: meanVelocity,
     hydraulicDiameterM: hydraulicDiameter,
-    frictionFactorDarcy: frictionFactor,
     rectangularCorrection: correction,
     seriesTerms: terms,
   };
