@@ -27,6 +27,7 @@ export default function FluidVolumeSolverPanel({ ambientPressureKPa }: { ambient
   const [temperatureK, setTemperatureK] = useState(293.15);
   const [inletPressureKPa, setInletPressureKPa] = useState(Math.max(ambientPressureKPa * 1.5, ambientPressureKPa + 1));
   const [durationMs, setDurationMs] = useState(0.01);
+  const [enableLaminarTransport, setEnableLaminarTransport] = useState(false);
   const [error, setError] = useState('');
   const [result, setResult] = useState<TransientTetraEulerResult | null>(null);
   const [airMassKg, setAirMassKg] = useState<number | null>(null);
@@ -196,13 +197,15 @@ export default function FluidVolumeSolverPanel({ ambientPressureKPa }: { ambient
       <input id="fluid-inlet-pressure" type="number" min="1" step="0.1" value={inletPressureKPa} onChange={event => setInletPressureKPa(Math.max(1, Number(event.target.value) || 1))} />
       <label className="control-label" htmlFor="fluid-duration">TRANSIENT DURATION · ms</label>
       <input id="fluid-duration" type="number" min="0.0001" max="10" step="0.001" value={durationMs} onChange={event => setDurationMs(Math.max(0.0001, Number(event.target.value) || 0.0001))} />
+      <label className="checkbox-row"><input type="checkbox" checked={enableLaminarTransport} onChange={event => setEnableLaminarTransport(event.target.checked)} /> Enable experimental laminar viscosity and heat conduction</label>
       <button onClick={runCalculation}>Run experimental 3D fluid-volume calculation</button>
-      <p className="subtle">Initial air is stationary throughout the meshed volume. The inlet uses a prescribed pressure state; outlet is transmissive; walls and a tagged piston are stationary inviscid slip walls. This fixed-mesh, inviscid Euler experiment omits viscous wall friction, heat transfer, turbulence, moving-piston coupling, and solver-driven particle advection. It is not yet a validated engineering pressure prediction.</p>
+      <p className="subtle">Initial air is stationary throughout the meshed volume. The inlet uses a prescribed pressure state; outlet is transmissive. Walls use no-slip viscous ghost states only when laminar transport is enabled; otherwise they remain inviscid slip walls. Laminar mode uses constant air properties (μ = 1.8×10⁻⁵ Pa·s, k = 0.026 W/(m·K)), reconstructed and limited cell gradients, conservative viscous face fluxes, and an explicit diffusion time-step ceiling. It remains experimental: turbulence, variable properties, complete open-boundary viscous conditions, moving-piston coupling, and solver-driven particle advection are not implemented. Not a validated engineering pressure prediction.</p>
     </>}
     {result && <>
       <div className="metric"><span>Simulation time / steps</span><b>{format(result.timeS * 1000, 5)} ms / {format(result.steps, 0)}</b></div>
       <div className="metric"><span>Final minimum static pressure</span><b>{format(result.minimumPressurePa / 1000, 5)} kPa</b></div>
       <div className="metric"><span>Final maximum Mach</span><b>{format(result.maximumMach, 5)}</b></div>
+      {result.viscousTimeStepLimitS !== undefined && <div className="metric"><span>Minimum viscous diffusion time-step ceiling</span><b>{format(result.viscousTimeStepLimitS * 1e6, 5)} μs</b></div>}
       <div className="metric"><span>Initial / final air mass</span><b>{format(result.initialMassKg, 8)} / {format(result.finalMassKg, 8)} kg</b></div>
       <div className="metric"><span>Integrated boundary mass balance error</span><b>{format(result.massBalanceErrorKg, 10)} kg</b></div>
       <div className="metric"><span>Global net boundary outflow</span><b>{format(result.netBoundaryMassOutflowKg, 10)} kg</b></div>
