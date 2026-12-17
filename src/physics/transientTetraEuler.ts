@@ -1,4 +1,4 @@
-import type { MetricGmshFluidMesh, GmshFiniteVolumeTopology } from './gmshFluidMesh';
+import { buildGmshFiniteVolumeTopology, type MetricGmshFluidMesh, type GmshFiniteVolumeTopology } from './gmshFluidMesh';
 import {
   primitiveToConserved3D,
   rusanovEulerFlux3D,
@@ -281,6 +281,44 @@ export function validateTransientTetraEuler(): { passed: boolean; checks: { name
     Math.abs(uniform.cellStates[0].pressurePa - 101325),
     ...uniform.cellStates[0].velocityMps.map((value, axis) => Math.abs(value - [3, -2, 1][axis])),
   );
+  const twoCellMesh: MetricGmshFluidMesh = {
+    format: 'Gmsh 2.2 ASCII',
+    nodes: [
+      { id: 1, x: 0, y: 0, z: 0 }, { id: 2, x: 1, y: 0, z: 0 },
+      { id: 3, x: 0, y: 1, z: 0 }, { id: 4, x: 0, y: 0, z: 1 },
+      { id: 5, x: 0, y: 0, z: -1 },
+    ],
+    tetrahedra: [
+      { nodeIds: [1, 2, 3, 4], volumeM3: 1 / 6 },
+      { nodeIds: [1, 3, 2, 5], volumeM3: 1 / 6 },
+    ],
+    boundaryFaces: [
+      { nodeIds: [1, 2, 4], physicalTag: 1, physicalName: 'inlet' },
+      { nodeIds: [2, 3, 4], physicalTag: 2, physicalName: 'outlet' },
+      { nodeIds: [3, 1, 4], physicalTag: 3, physicalName: 'wall' },
+      { nodeIds: [1, 3, 5], physicalTag: 3, physicalName: 'wall' },
+      { nodeIds: [3, 2, 5], physicalTag: 3, physicalName: 'wall' },
+      { nodeIds: [2, 1, 5], physicalTag: 3, physicalName: 'wall' },
+    ],
+    physicalNames: new Map([['inlet', 1], ['outlet', 2], ['wall', 3]]),
+    boundaryFaceCounts: { inlet: 1, outlet: 1, wall: 4 },
+    totalVolumeM3: 1 / 3, minimumCellVolumeM3: 1 / 6, maximumCellVolumeM3: 1 / 6,
+    connectedComponents: 1, minimumCellQuality: 1, metersPerNativeUnit: 1,
+  };
+  const twoCellTopology = buildGmshFiniteVolumeTopology(twoCellMesh);
+  const twoCellInitial: EulerPrimitive3D[] = [
+    { densityKgM3: 1.2, velocityMps: [0, 0, 0], pressurePa: 120000 },
+    { densityKgM3: 1.0, velocityMps: [0, 0, 0], pressurePa: 100000 },
+  ];
+  const coupled = solveTransientTetraEuler(twoCellMesh, twoCellTopology, twoCellInitial, {
+    finalTimeS: 1e-5,
+    boundaryModes: { inlet: 'slip-wall', outlet: 'slip-wall', wall: 'slip-wall' },
+  });
+  const coupledPressureChange = Math.max(
+    Math.abs(coupled.cellStates[0].pressurePa - twoCellInitial[0].pressurePa),
+    Math.abs(coupled.cellStates[1].pressurePa - twoCellInitial[1].pressurePa),
+  );
+  const coupledVelocity = Math.max(...coupled.cellStates.map(state => Math.hypot(...state.velocityMps)));
   const checks = [
     { name: 'Time integration reaches the requested physical time', passed: Math.abs(closed.timeS - 1e-4) < 1e-15 && closed.steps > 0, value: closed.timeS, limit: 1e-4 },
     { name: 'Quiescent slip-wall gas remains in equilibrium', passed: equilibriumDrift < 1e-8, value: equilibriumDrift, limit: 1e-8 },
@@ -289,6 +327,9 @@ export function validateTransientTetraEuler(): { passed: boolean; checks: { name
     { name: 'Integrated boundary mass balance closes', passed: Math.abs(closed.massBalanceErrorKg) < 1e-12, value: Math.abs(closed.massBalanceErrorKg), limit: 1e-12 },
     { name: 'Inconsistent reciprocal face signs are rejected', passed: (() => { try { solveTransientTetraEuler(mesh, { ...topology, cellFaceOrientations: [[1, -1, 1, 1]] }, [initial], { finalTimeS: 1e-5 }); return false; } catch { return true; } })(), value: 0, limit: 0 },
     { name: 'Density and pressure remain positive', passed: closed.minimumDensityKgM3 > 0 && closed.minimumPressurePa > 0 && uniform.minimumDensityKgM3 > 0 && uniform.minimumPressurePa > 0, value: Math.min(closed.minimumDensityKgM3, uniform.minimumPressurePa), limit: 0 },
+    { name: 'Pressure disturbance propagates across a shared tetrahedral face', passed: coupledPressureChange > 1e-6 && coupledVelocity > 1e-8, value: coupledPressureChange, limit: 1e-6 },
+    { name: 'Two-cell closed domain conserves total mass', passed: Math.abs(coupled.massChangeKg) < 1e-12, value: Math.abs(coupled.massChangeKg), limit: 1e-12 },
+    { name: 'Two-cell transient state remains physical', passed: coupled.minimumDensityKgM3 > 0 && coupled.minimumPressurePa > 0, value: Math.min(coupled.minimumDensityKgM3, coupled.minimumPressurePa), limit: 0 },
   ];
   return { passed: checks.every(check => check.passed), checks };
 }
