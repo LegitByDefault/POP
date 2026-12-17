@@ -101,7 +101,7 @@ export default function FluidVolumeSolverPanel({ ambientPressureKPa }: { ambient
       setDuctSolver3DValidation(benchmark);
       setError(benchmark.passed ? '' : 'The pressure-driven 3D tetrahedral duct benchmark did not meet every acceptance check.');
     } catch (cause) {
-      setDuctSolver3DValidation({ passed: false, meshRuns: [], checks: [{ name: cause instanceof Error ? cause.message : '3D duct benchmark failed.', passed: false, value: 0, limit: 0 }] });
+      setDuctSolver3DValidation({ passed: false, meshRuns: [], timeStepRuns: [], checks: [{ name: cause instanceof Error ? cause.message : '3D duct benchmark failed.', passed: false, value: 0, limit: 0 }] });
       setError('Pressure-driven 3D tetrahedral duct benchmark could not complete.');
     }
   };
@@ -248,6 +248,8 @@ export default function FluidVolumeSolverPanel({ ambientPressureKPa }: { ambient
         <span>{run.cellsPerAxis*2}×{run.cellsPerAxis}×{run.cellsPerAxis} blocks · {format(run.tetrahedra,0)} tets · {format(run.steps,0)} steps</span>
         <b>Δp {format(run.computedPressureDropPa,5)} / ref {format(run.referencePressureDropPa,5)} Pa · shear {format(run.wallShearPa,5)} / {format(run.referenceMeanWallShearPa,5)} Pa · final/mean Q {format(run.finalToMeanFlowRatio,3)} · Δp err {format(run.pressureDropRelativeError*100,2)}%</b>
       </div>)}
+      <p className="subtle"><strong>Fixed-mesh time-step refinement · coarsest tetrahedral mesh</strong></p>
+      {ductSolver3DValidation.timeStepRuns.map(run => <div className="metric" key={'duct-3d-time-'+run.cfl}><span>CFL {format(run.cfl,4)} · {format(run.steps,0)} steps</span><b>Δp {format(run.pressureDropPa,5)} Pa · shear {format(run.wallShearPa,5)} Pa · Q {format(run.volumetricFlowM3PerS,8)} m³/s · difference {format(run.combinedRelativeDifference*100,4)}%</b></div>)}
       {ductSolver3DValidation.checks.map((check,index)=><div className="metric" key={'duct-3d-check-'+index}><span>{check.name}</span><b>{check.passed?'PASS':'FAIL'} · {format(check.value,6)} / {format(check.limit,6)}</b></div>)}
       <p className="subtle">Pressure-driven finite-volume run on generated SI tetrahedral duct meshes. Pressure drop is regressed from the computed cell pressure field; the analytical resistance comparison uses final instantaneous outlet numerical flux (the final-to-time-mean flow ratio is shown); wall shear is computed by the solver. This remains an experimental laminar benchmark, not a validated general-purpose CFD result.</p>
     </>}
