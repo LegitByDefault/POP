@@ -14,6 +14,7 @@ import { validateNewtonianViscousFlux3D, validateTetraGradientReconstruction3D, 
 import { validatePlanarCouetteBenchmark, validatePlanarPoiseuilleBenchmark, type CouetteBenchmarkResult, type PoiseuilleBenchmarkResult } from './physics/laminarBenchmarks';
 import { validateRectangularDuctPressureDropReference } from './physics/threeDimensionalBenchmarks';
 import { validateTetraCouetteWallShear3D } from './physics/wallShearBenchmarks3D';
+import { validateTetraRectangularDuctPressureDrop3D } from './physics/rectangularDuctSolverBenchmark3D';
 
 type LengthUnit = 'm' | 'cm' | 'mm';
 const scaleForUnit: Record<LengthUnit, number> = { m: 1, cm: 0.01, mm: 0.001 };
@@ -41,6 +42,7 @@ export default function FluidVolumeSolverPanel({ ambientPressureKPa }: { ambient
   const [poiseuilleValidation, setPoiseuilleValidation] = useState<PoiseuilleBenchmarkResult | null>(null);
   const [ductReferenceValidation, setDuctReferenceValidation] = useState<ReturnType<typeof validateRectangularDuctPressureDropReference> | null>(null);
   const [wallShear3DValidation, setWallShear3DValidation] = useState<ReturnType<typeof validateTetraCouetteWallShear3D> | null>(null);
+  const [ductSolver3DValidation, setDuctSolver3DValidation] = useState<ReturnType<typeof validateTetraRectangularDuctPressureDrop3D> | null>(null);
 
   const runSolverValidation = () => {
     try {
@@ -93,6 +95,17 @@ export default function FluidVolumeSolverPanel({ ambientPressureKPa }: { ambient
       setError('Analytical 3D rectangular-duct reference checks could not complete.');
     }
   };
+  const runDuctSolver3DValidation = () => {
+    try {
+      const benchmark = validateTetraRectangularDuctPressureDrop3D();
+      setDuctSolver3DValidation(benchmark);
+      setError(benchmark.passed ? '' : 'The pressure-driven 3D tetrahedral duct benchmark did not meet every acceptance check.');
+    } catch (cause) {
+      setDuctSolver3DValidation({ passed: false, meshRuns: [], checks: [{ name: cause instanceof Error ? cause.message : '3D duct benchmark failed.', passed: false, value: 0, limit: 0 }] });
+      setError('Pressure-driven 3D tetrahedral duct benchmark could not complete.');
+    }
+  };
+
 
   const runWallShear3DValidation = () => {
     try {
@@ -228,6 +241,17 @@ export default function FluidVolumeSolverPanel({ ambientPressureKPa }: { ambient
       {poiseuilleValidation.timeStepErrors.map(run => <div className="metric" key={'poiseuille-time-' + run.diffusionNumber}><span>Diffusion number {run.diffusionNumber} · {format(run.steps, 0)} steps</span><b>{format(run.l2DifferenceFromReference, 8)}</b></div>)}
     </>}
     <button onClick={runDuctReferenceValidation}>Run analytical 3D rectangular-duct reference checks</button>
+    <button onClick={runDuctSolver3DValidation}>Run pressure-driven 3D tetrahedral duct benchmark</button>
+    {ductSolver3DValidation && <>
+      <div className="metric"><span>Pressure-driven 3D tetrahedral duct benchmark</span><b>{ductSolver3DValidation.passed ? 'PASS' : 'FAIL'} · {ductSolver3DValidation.checks.filter(check => check.passed).length}/{ductSolver3DValidation.checks.length} checks</b></div>
+      {ductSolver3DValidation.meshRuns.map(run => <div className="metric" key={'duct-3d-mesh-' + run.cellsPerAxis}>
+        <span>{run.cellsPerAxis}×{run.cellsPerAxis}×{run.cellsPerAxis} blocks · {format(run.tetrahedra,0)} tets · {format(run.steps,0)} steps</span>
+        <b>Δp {format(run.computedPressureDropPa,5)} / ref {format(run.referencePressureDropPa,5)} Pa · shear {format(run.wallShearPa,5)} / {format(run.referenceMeanWallShearPa,5)} Pa · Δp err {format(run.pressureDropRelativeError*100,2)}%</b>
+      </div>)}
+      {ductSolver3DValidation.checks.map((check,index)=><div className="metric" key={'duct-3d-check-'+index}><span>{check.name}</span><b>{check.passed?'PASS':'FAIL'} · {format(check.value,6)} / {format(check.limit,6)}</b></div>)}
+      <p className="subtle">Pressure-driven finite-volume run on generated SI tetrahedral duct meshes. Pressure drop is regressed from the computed cell pressure field; flow is measured from outlet mass flux; wall shear is computed by the solver. This remains an experimental laminar benchmark, not a validated general-purpose CFD result.</p>
+    </>}
+
     <button onClick={runWallShear3DValidation}>Run 3D tetrahedral Couette wall-shear validation</button>
     {wallShear3DValidation && <>
       <div className="metric"><span>3D tetrahedral Couette wall shear</span><b>{wallShear3DValidation.passed ? 'PASS' : 'FAIL'} · {wallShear3DValidation.checks.filter(check => check.passed).length}/{wallShear3DValidation.checks.length} checks</b></div>
