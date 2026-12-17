@@ -126,20 +126,27 @@ export function validateTetraCouetteWallShear3D(): {
       },
     });
     const measured = result.boundaryWallShearPa?.wall;
-    if (!measured) throw new Error('Manufactured Couette benchmark did not report wall shear.');
+    const movingMeasured = result.boundaryWallShearPa?.movingWall;
+    if (!measured || !movingMeasured) throw new Error('Manufactured Couette benchmark did not report both stationary- and moving-wall shear.');
+    const relativeError = Math.max(
+      Math.abs(measured.areaWeightedMeanPa - expectedShearPa) / expectedShearPa,
+      Math.abs(movingMeasured.areaWeightedMeanPa - expectedShearPa) / expectedShearPa,
+    );
     return {
       cellsPerAxis,
       tetrahedra: mesh.tetrahedra.length,
-      measuredShearPa: measured.areaWeightedMeanPa,
-      relativeError: Math.abs(measured.areaWeightedMeanPa - expectedShearPa) / expectedShearPa,
-      faceCount: measured.faceCount,
+      measuredShearPa: 0.5 * (measured.areaWeightedMeanPa + movingMeasured.areaWeightedMeanPa),
+      lowerWallShearPa: measured.areaWeightedMeanPa,
+      upperWallShearPa: movingMeasured.areaWeightedMeanPa,
+      relativeError,
+      faceCount: measured.faceCount + movingMeasured.faceCount,
     };
   });
   const finest = meshRuns[meshRuns.length - 1];
   const maximumRelativeError = Math.max(...meshRuns.map(run => run.relativeError));
   const refinementDifference = Math.abs(meshRuns[2].measuredShearPa - meshRuns[0].measuredShearPa) / expectedShearPa;
   const checks = [
-    { name: 'All three tetrahedral meshes report finite positive no-slip wall shear', passed: meshRuns.every(run => Number.isFinite(run.measuredShearPa) && run.measuredShearPa > 0 && run.faceCount > 0), value: meshRuns.reduce((sum, run) => sum + run.faceCount, 0), limit: 1 },
+    { name: 'Both stationary and moving no-slip plates report finite positive wall shear on all meshes', passed: meshRuns.every(run => Number.isFinite(run.measuredShearPa) && run.measuredShearPa > 0 && run.lowerWallShearPa > 0 && run.upperWallShearPa > 0 && run.faceCount > 0), value: meshRuns.reduce((sum, run) => sum + run.faceCount, 0), limit: 1 },
     { name: '3D solver wall shear matches exact planar-Couette traction on every mesh', passed: maximumRelativeError < 0.03, value: maximumRelativeError, limit: 0.03 },
     { name: 'Wall-shear result is stable from coarse to fine tetrahedral mesh', passed: refinementDifference < 1e-6, value: refinementDifference, limit: 1e-6 },
   ];
@@ -149,8 +156,8 @@ export function validateTetraCouetteWallShear3D(): {
     measuredMeanShearPa: finest.measuredShearPa,
     relativeError: finest.relativeError,
     faceCount: finest.faceCount,
-    meshRuns: meshRuns.map(({ cellsPerAxis, tetrahedra, measuredShearPa, relativeError }) =>
-      ({ cellsPerAxis, tetrahedra, measuredShearPa, relativeError })),
+    meshRuns: meshRuns.map(({ cellsPerAxis, tetrahedra, measuredShearPa, lowerWallShearPa, upperWallShearPa, relativeError }) =>
+      ({ cellsPerAxis, tetrahedra, measuredShearPa, lowerWallShearPa, upperWallShearPa, relativeError })),
     checks,
   };
 }
