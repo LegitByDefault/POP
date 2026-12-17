@@ -85,6 +85,14 @@ function fitPressureDropPa(mesh: MetricGmshFluidMesh, states: EulerPrimitive3D[]
   return -numerator / denominator * 0.05;
 }
 
+export type DuctBenchmarkProgress = {
+  phase: string;
+  timeS: number;
+  finalTimeS: number;
+  steps: number;
+  maximumSteps: number;
+};
+
 /**
  * Pressure-driven, laminar rectangular-duct calculation on actual tetrahedra.
  * Inlet/outlet pressure states drive the transient solver; pressure drop is
@@ -93,7 +101,9 @@ function fitPressureDropPa(mesh: MetricGmshFluidMesh, states: EulerPrimitive3D[]
  * fully-developed rectangular-duct reference. This is a coarse experimental
  * benchmark, not a production CFD certification.
  */
-export function validateTetraRectangularDuctPressureDrop3D(): {
+export function validateTetraRectangularDuctPressureDrop3D(
+  onProgress?: (progress: DuctBenchmarkProgress) => void,
+): {
   passed: boolean;
   meshRuns: {
     cellsPerAxis: number; tetrahedra: number; timeS: number; steps: number;
@@ -124,6 +134,7 @@ export function validateTetraRectangularDuctPressureDrop3D(): {
     const outletDensity = outletPressurePa / (gasConstant * temperatureK);
     const result = solveTransientTetraEuler(mesh, topology, initial, {
       finalTimeS: simulationDurationS, cfl: 0.18, viscousCfl: 0.18, gamma, maximumSteps: 200000,
+      onProgress: progress => onProgress?.({ ...progress, phase: `Mesh ${cellsPerAxis * 2}×${cellsPerAxis}×${cellsPerAxis} blocks` }),
       boundaryModes: { inlet: 'transmissive', outlet: 'transmissive', wall: 'slip-wall' },
       boundaryPressuresPa: { inlet: inletPressurePa, outlet: outletPressurePa },
       viscousTransport: { dynamicViscosityPaS: viscosityPaS, thermalConductivityWPerMK: 0 },
@@ -178,6 +189,7 @@ export function validateTetraRectangularDuctPressureDrop3D(): {
   const timeStepRuns = timeStepCfls.map(cfl => {
     const result = solveTransientTetraEuler(timeStepMesh, timeStepTopology, timeStepInitial, {
       finalTimeS: simulationDurationS, cfl, viscousCfl: cfl, gamma, maximumSteps: 200000,
+      onProgress: progress => onProgress?.({ ...progress, phase: `Time-step refinement · CFL ${cfl}` }),
       boundaryModes: { inlet: 'transmissive', outlet: 'transmissive', wall: 'slip-wall' },
       boundaryPressuresPa: { inlet: inletPressurePa, outlet: outletPressurePa },
       viscousTransport: { dynamicViscosityPaS: viscosityPaS, thermalConductivityWPerMK: 0 },
