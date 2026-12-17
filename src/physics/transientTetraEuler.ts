@@ -291,12 +291,14 @@ export function solveTransientTetraEuler(
   const maximumMach = Math.max(...states.map(state =>
     Math.hypot(...state.velocityMps) / Math.sqrt(gamma * state.pressurePa / state.densityKgM3)
   ));
-  const boundaryPressurePa: TransientTetraEulerResult['boundaryPressurePa'] = {};
+  const boundaryPressureAccumulators = new Map<string, {
+    areaM2: number; areaWeightedPressurePa: number; minimumPa: number; maximumPa: number; faceCount: number;
+  }>();
   topology.faces.forEach(face => {
     if (face.neighborCell !== null) return;
     const name = face.boundaryName ?? 'wall';
     const pressure = states[face.ownerCell].pressurePa;
-    const summary = boundaryPressurePa[name] ?? {
+    const summary = boundaryPressureAccumulators.get(name) ?? {
       areaM2: 0, areaWeightedPressurePa: 0, minimumPa: Number.POSITIVE_INFINITY,
       maximumPa: Number.NEGATIVE_INFINITY, faceCount: 0,
     };
@@ -305,13 +307,17 @@ export function solveTransientTetraEuler(
     summary.minimumPa = Math.min(summary.minimumPa, pressure);
     summary.maximumPa = Math.max(summary.maximumPa, pressure);
     summary.faceCount++;
-    boundaryPressurePa[name] = summary as typeof boundaryPressurePa[string] & { areaWeightedPressurePa: number };
+    boundaryPressureAccumulators.set(name, summary);
   });
-  for (const summary of Object.values(boundaryPressurePa) as Array<{
-    areaM2: number; areaWeightedPressurePa: number; minimumPa: number; maximumPa: number; faceCount: number;
-  }>) {
-    (summary as { areaWeightedMeanPa?: number }).areaWeightedMeanPa = summary.areaWeightedPressurePa / summary.areaM2;
-    delete (summary as { areaWeightedPressurePa?: number }).areaWeightedPressurePa;
+  const boundaryPressurePa: TransientTetraEulerResult['boundaryPressurePa'] = {};
+  for (const [name, summary] of boundaryPressureAccumulators) {
+    boundaryPressurePa[name] = {
+      areaM2: summary.areaM2,
+      areaWeightedMeanPa: summary.areaWeightedPressurePa / summary.areaM2,
+      minimumPa: summary.minimumPa,
+      maximumPa: summary.maximumPa,
+      faceCount: summary.faceCount,
+    };
   }
   return {
     cellStates: states, timeS: time, steps,
