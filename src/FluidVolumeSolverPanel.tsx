@@ -10,7 +10,7 @@ import {
 } from './physics/gmshFluidMesh';
 import { initializeTetraAir, validateTetraAirInitialization } from './physics/initialAir';
 import { solveTransientTetraEuler, validateTransientTetraEuler, type TransientTetraEulerResult } from './physics/transientTetraEuler';
-import { validateNewtonianViscousFlux3D, validateTetraGradientReconstruction3D, validateTetraCellGradientStencils3D, validateTetraWallGradientStencils3D, validateTetraGradientLimiter3D, validateTetraViscousFaceAssembly3D } from './physics/tetraNavierStokes';
+import { validateNewtonianViscousFlux3D, validateTetraGradientReconstruction3D, validateTetraCellGradientStencils3D, validateTetraWallGradientStencils3D, validateTetraGradientLimiter3D, validateTetraViscousFaceAssembly3D, validateViscousTimeStepLimit3D } from './physics/tetraNavierStokes';
 
 type LengthUnit = 'm' | 'cm' | 'mm';
 const scaleForUnit: Record<LengthUnit, number> = { m: 1, cm: 0.01, mm: 0.001 };
@@ -53,8 +53,9 @@ export default function FluidVolumeSolverPanel({ ambientPressureKPa }: { ambient
       const wallStencils = validateTetraWallGradientStencils3D();
       const limiter = validateTetraGradientLimiter3D();
       const faceAssembly = validateTetraViscousFaceAssembly3D();
-      const checks = [...flux.checks, ...gradients.checks, ...meshStencils.checks, ...wallStencils.checks, ...limiter.checks, ...faceAssembly.checks];
-      const passed = flux.passed && gradients.passed && meshStencils.passed && wallStencils.passed && limiter.passed && faceAssembly.passed;
+      const timeStep = validateViscousTimeStepLimit3D();
+      const checks = [...flux.checks, ...gradients.checks, ...meshStencils.checks, ...wallStencils.checks, ...limiter.checks, ...faceAssembly.checks, ...timeStep.checks];
+      const passed = flux.passed && gradients.passed && meshStencils.passed && wallStencils.passed && limiter.passed && faceAssembly.passed && timeStep.passed;
       setViscousValidation({ passed, checks });
       setError(passed ? '' : 'One or more viscous-kernel regression checks failed.');
     } catch (cause) {
