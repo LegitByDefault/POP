@@ -469,11 +469,19 @@ export function validateTetraWallGradientStencils3D(): {
     Math.abs(sample.state.pressurePa / (sample.state.densityKgM3 * 287.05) - (700 - expectedTemperature))
   ));
   const filtered = buildTetraWallGradientStencils3D(mesh, topology, [owner], { wallBoundaryNames: ['piston'] })[0];
+  const zeroGradient = buildTetraWallGradientStencils3D(mesh, topology, [owner], { zeroGradientBoundaryNames: ['inlet'] })[0];
+  const zeroGradientGhost = zeroGradient.samples[zeroGradient.samples.length - 1];
+  const zeroGradientError = Math.max(
+    ...zeroGradientGhost.state.velocityMps.map((value, axis) => Math.abs(value - owner.velocityMps[axis])),
+    Math.abs(zeroGradientGhost.state.pressurePa - owner.pressurePa),
+    Math.abs(zeroGradientGhost.state.densityKgM3 - owner.densityKgM3),
+  );
   const checks = [
     { name: 'No-slip wall ghost velocities mirror about a stationary wall', passed: velocityError < 1e-12, value: velocityError, limit: 1e-12 },
     { name: 'Adiabatic wall ghosts preserve owner-cell temperature', passed: adiabaticTemperatureError < 1e-10, value: adiabaticTemperatureError, limit: 1e-10 },
     { name: 'Isothermal wall ghosts mirror temperature about the specified wall temperature', passed: isothermalTemperatureError < 1e-10, value: isothermalTemperatureError, limit: 1e-10 },
-    { name: 'Only explicitly selected solid boundary groups add ghost samples', passed: filtered.samples.length === 0, value: filtered.samples.length, limit: 0 },
+    { name: 'Only explicitly selected solid boundary groups add no-slip ghost samples', passed: filtered.samples.length === 0, value: filtered.samples.length, limit: 0 },
+    { name: 'Explicit transmissive boundaries add reflected zero-normal-gradient samples', passed: zeroGradient.samples.length === 4 && zeroGradientError < 1e-12 && Math.hypot(...zeroGradientGhost.positionM.map((value, axis) => value - [0.25, 0.25, 0.25][axis])) > 0, value: zeroGradientError, limit: 1e-12 },
   ];
   return { passed: checks.every(check => check.passed), checks };
 }
