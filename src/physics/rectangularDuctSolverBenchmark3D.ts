@@ -110,6 +110,9 @@ export function validateTetraRectangularDuctPressureDrop3D(): {
   const inletPressurePa = 101375, outletPressurePa = 101275;
   const imposedPressureDropPa = inletPressurePa - outletPressurePa;
   const gamma = 1.4, gasConstant = 287.05;
+  // Extend the physical transient well beyond the prior 0.5 ms run so the
+  // pressure-driven start-up has more time to approach its developed regime.
+  const simulationDurationS = 0.002;
   const meshRuns = [2,3,4].map(cellsPerAxis => {
     const mesh = makeDuctMesh(cellsPerAxis);
     const topology = buildGmshFiniteVolumeTopology(mesh);
@@ -121,7 +124,7 @@ export function validateTetraRectangularDuctPressureDrop3D(): {
     const inletDensity = inletPressurePa / (gasConstant * temperatureK);
     const outletDensity = outletPressurePa / (gasConstant * temperatureK);
     const result = solveTransientTetraEuler(mesh, topology, initial, {
-      finalTimeS: 0.0005, cfl: 0.18, viscousCfl: 0.18, gamma, maximumSteps: 50000,
+      finalTimeS: simulationDurationS, cfl: 0.18, viscousCfl: 0.18, gamma, maximumSteps: 200000,
       boundaryModes: { inlet: 'transmissive', outlet: 'transmissive', wall: 'slip-wall' },
       boundaryStates: {
         inlet: { densityKgM3: inletDensity, pressurePa: inletPressurePa, velocityMps: [0,0,0] },
@@ -178,7 +181,7 @@ export function validateTetraRectangularDuctPressureDrop3D(): {
   }));
   const timeStepRuns = timeStepCfls.map(cfl => {
     const result = solveTransientTetraEuler(timeStepMesh, timeStepTopology, timeStepInitial, {
-      finalTimeS: 0.0005, cfl, viscousCfl: cfl, gamma, maximumSteps: 50000,
+      finalTimeS: simulationDurationS, cfl, viscousCfl: cfl, gamma, maximumSteps: 200000,
       boundaryModes: { inlet: 'transmissive', outlet: 'transmissive', wall: 'slip-wall' },
       boundaryStates: {
         inlet: { densityKgM3: inletPressurePa / (gasConstant * temperatureK), pressurePa: inletPressurePa, velocityMps: [0,0,0] },
