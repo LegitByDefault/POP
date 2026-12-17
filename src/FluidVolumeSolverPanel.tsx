@@ -27,7 +27,6 @@ export default function FluidVolumeSolverPanel({ ambientPressureKPa }: { ambient
   const [inletPressureKPa, setInletPressureKPa] = useState(Math.max(ambientPressureKPa * 1.5, ambientPressureKPa + 1));
   const [durationMs, setDurationMs] = useState(0.01);
   const [error, setError] = useState('');
-  const [validationError, setValidationError] = useState<string[]>([]);
   const [result, setResult] = useState<TransientTetraEulerResult | null>(null);
   const [airMassKg, setAirMassKg] = useState<number | null>(null);
   const [initializationChecks, setInitializationChecks] = useState<boolean | null>(null);
@@ -35,7 +34,6 @@ export default function FluidVolumeSolverPanel({ ambientPressureKPa }: { ambient
   const chooseMesh = async (file?: File) => {
     if (!file) return;
     setError('');
-    setValidationError([]);
     setResult(null);
     setMetricMesh(null);
     setTopology(null);
