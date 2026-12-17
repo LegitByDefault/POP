@@ -211,9 +211,7 @@ export function validateTransientTetraEuler(): { passed: boolean; checks: { name
     totalVolumeM3: 1 / 6, minimumCellVolumeM3: 1 / 6, maximumCellVolumeM3: 1 / 6,
     connectedComponents: 1, minimumCellQuality: 1, metersPerNativeUnit: 1,
   };
-  const { buildGmshFiniteVolumeTopology } = { buildGmshFiniteVolumeTopology: undefined as never };
-  void buildGmshFiniteVolumeTopology;
-  // The single-cell tetrahedron's four outward faces are constructed directly
+    // The single-cell tetrahedron's four outward faces are constructed directly
   // to keep this solver check independent of parser fixtures.
   const faceSpecs = [[1, 3, 2], [1, 2, 4], [2, 3, 4], [3, 1, 4]] as const;
   const faces = faceSpecs.map((ids, index) => {
