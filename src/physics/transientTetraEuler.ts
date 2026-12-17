@@ -286,6 +286,8 @@ export function validateTransientTetraEuler(): { passed: boolean; checks: { name
     { name: 'Quiescent slip-wall gas remains in equilibrium', passed: equilibriumDrift < 1e-8, value: equilibriumDrift, limit: 1e-8 },
     { name: 'Uniform transmissive flow is preserved', passed: uniformDrift < 1e-8, value: uniformDrift, limit: 1e-8 },
     { name: 'Closed-wall mass is conserved', passed: Math.abs(closed.massChangeKg) < 1e-12, value: Math.abs(closed.massChangeKg), limit: 1e-12 },
+    { name: 'Integrated boundary mass balance closes', passed: Math.abs(closed.massBalanceErrorKg) < 1e-12, value: Math.abs(closed.massBalanceErrorKg), limit: 1e-12 },
+    { name: 'Inconsistent reciprocal face signs are rejected', passed: (() => { try { solveTransientTetraEuler(mesh, { ...topology, cellFaceOrientations: [[1, -1, 1, 1]] }, [initial], { finalTimeS: 1e-5 }); return false; } catch { return true; } })(), value: 0, limit: 0 },
     { name: 'Density and pressure remain positive', passed: closed.minimumDensityKgM3 > 0 && closed.minimumPressurePa > 0 && uniform.minimumDensityKgM3 > 0 && uniform.minimumPressurePa > 0, value: Math.min(closed.minimumDensityKgM3, uniform.minimumPressurePa), limit: 0 },
   ];
   return { passed: checks.every(check => check.passed), checks };
