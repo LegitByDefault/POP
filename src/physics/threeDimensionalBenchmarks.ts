@@ -61,6 +61,20 @@ export function calculateRectangularDuctPressureDrop(
   };
 }
 
+/** Exact fully developed axial velocity at coordinates 0≤y≤height, 0≤z≤width. */
+export function evaluateRectangularDuctVelocityMps(yM: number, zM: number, input: RectangularDuctReferenceInput, pressureDropPa: number): number {
+  const width = Math.max(input.widthM, input.heightM);
+  const height = Math.min(input.widthM, input.heightM);
+  if (![yM, zM, pressureDropPa].every(Number.isFinite) || yM < 0 || yM > height || zM < 0 || zM > width || pressureDropPa <= 0) throw new RangeError('Rectangular-duct profile coordinates and pressure drop must be finite and inside the duct.');
+  const gradient = pressureDropPa / input.lengthM;
+  let sum = 0;
+  for (let index = 0; index < 120; index++) {
+    const mode = 2 * index + 1;
+    const transverse = 1 - Math.cosh(mode * Math.PI * (zM - width / 2) / height) / Math.cosh(mode * Math.PI * width / (2 * height));
+    sum += transverse * Math.sin(mode * Math.PI * yM / height) / mode ** 3;
+  }
+  return 4 * gradient * height ** 2 / (input.dynamicViscosityPaS * Math.PI ** 3) * sum;
+}
 /** Algebraic reference checks for rectangular-duct Poiseuille resistance. */
 export function validateRectangularDuctPressureDropReference(): {
   passed: boolean;
@@ -93,8 +107,23 @@ export function validateRectangularDuctPressureDropReference(): {
   const flowRatio = doubledFlow.pressureDropPa / base.pressureDropPa;
   const viscosityRatio = doubledViscosity.pressureDropPa / base.pressureDropPa;
   const lengthRatio = doubledLength.pressureDropPa / base.pressureDropPa;
+  let integratedFlow = 0;
+  const integrationCells = 80;
+  const profileInput = { lengthM: 0.2, widthM: 0.02, heightM: 0.01, dynamicViscosityPaS: 1.8e-5, volumetricFlowM3PerS: 1e-5 };
+  for (let iy = 0; iy < integrationCells; iy++) {
+    for (let iz = 0; iz < integrationCells; iz++) {
+      integratedFlow += evaluateRectangularDuctVelocityMps((iy + 0.5) * 0.01 / integrationCells, (iz + 0.5) * 0.02 / integrationCells, profileInput, base.pressureDropPa) * 0.01 * 0.02 / integrationCells ** 2;
+    }
+  }
+  const flowProfileRelativeError = Math.abs(integratedFlow - 1e-5) / 1e-5;
+  const wallVelocity = Math.max(
+    Math.abs(evaluateRectangularDuctVelocityMps(0, 0.01, profileInput, base.pressureDropPa)),
+    Math.abs(evaluateRectangularDuctVelocityMps(0.005, 0, profileInput, base.pressureDropPa)),
+  );
   const checks = [
     { name: 'Reference pressure drop is finite and positive', passed: Number.isFinite(base.pressureDropPa) && base.pressureDropPa > 0, value: base.pressureDropPa, limit: 0 },
+    { name: 'Analytical 3D velocity profile integrates to the requested flow rate', passed: flowProfileRelativeError < 0.001, value: flowProfileRelativeError, limit: 0.001 },
+    { name: 'Analytical velocity satisfies no-slip on duct walls', passed: wallVelocity < 1e-10, value: wallVelocity, limit: 1e-10 },
     { name: 'Pressure drop is linear in volumetric flow in the laminar regime', passed: Math.abs(flowRatio - 2) < 1e-10, value: Math.abs(flowRatio - 2), limit: 1e-10 },
     { name: 'Pressure drop is linear in dynamic viscosity', passed: Math.abs(viscosityRatio - 2) < 1e-10, value: Math.abs(viscosityRatio - 2), limit: 1e-10 },
     { name: 'Pressure drop is linear in duct length', passed: Math.abs(lengthRatio - 2) < 1e-10, value: Math.abs(lengthRatio - 2), limit: 1e-10 },
