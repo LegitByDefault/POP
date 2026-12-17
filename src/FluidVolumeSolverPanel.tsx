@@ -11,6 +11,7 @@ import {
 import { initializeTetraAir, validateTetraAirInitialization } from './physics/initialAir';
 import { solveTransientTetraEuler, validateTransientTetraEuler, type TransientTetraEulerResult } from './physics/transientTetraEuler';
 import { validateNewtonianViscousFlux3D, validateTetraGradientReconstruction3D, validateTetraCellGradientStencils3D, validateTetraWallGradientStencils3D, validateTetraGradientLimiter3D, validateTetraViscousFaceAssembly3D, validateViscousTimeStepLimit3D } from './physics/tetraNavierStokes';
+import { validatePlanarCouetteBenchmark, type CouetteBenchmarkResult } from './physics/laminarBenchmarks';
 
 type LengthUnit = 'm' | 'cm' | 'mm';
 const scaleForUnit: Record<LengthUnit, number> = { m: 1, cm: 0.01, mm: 0.001 };
@@ -34,6 +35,7 @@ export default function FluidVolumeSolverPanel({ ambientPressureKPa }: { ambient
   const [initializationChecks, setInitializationChecks] = useState<boolean | null>(null);
   const [solverValidation, setSolverValidation] = useState<ReturnType<typeof validateTransientTetraEuler> | null>(null);
   const [viscousValidation, setViscousValidation] = useState<{ passed: boolean; checks: { name: string; passed: boolean; value: number; limit: number }[] } | null>(null);
+  const [couetteValidation, setCouetteValidation] = useState<CouetteBenchmarkResult | null>(null);
 
   const runSolverValidation = () => {
     try {
@@ -62,6 +64,17 @@ export default function FluidVolumeSolverPanel({ ambientPressureKPa }: { ambient
     } catch (cause) {
       setViscousValidation({ passed: false, checks: [{ name: cause instanceof Error ? cause.message : 'Viscous validation failed.', passed: false, value: 0, limit: 0 }] });
       setError('Viscous-kernel self-validation could not complete.');
+    }
+  };
+
+  const runCouetteValidation = () => {
+    try {
+      const benchmark = validatePlanarCouetteBenchmark();
+      setCouetteValidation(benchmark);
+      setError(benchmark.passed ? '' : 'The planar Couette analytical benchmark or refinement checks failed.');
+    } catch (cause) {
+      setCouetteValidation({ passed: false, meshRuns: [], timeStepErrors: [], checks: [{ name: cause instanceof Error ? cause.message : 'Couette benchmark failed.', passed: false, value: 0, limit: 0 }] });
+      setError('Planar Couette benchmark could not complete.');
     }
   };
 
@@ -157,6 +170,15 @@ export default function FluidVolumeSolverPanel({ ambientPressureKPa }: { ambient
     {solverValidation && <>
       <div className="metric"><span>3D solver regression suite</span><b>{solverValidation.passed ? 'PASS' : 'FAIL'} · {solverValidation.checks.filter(check => check.passed).length}/{solverValidation.checks.length} checks</b></div>
       {solverValidation.checks.map((check, index) => <div className="metric" key={'solver-check-' + index}><span>{check.name}</span><b>{check.passed ? 'PASS' : 'FAIL'}</b></div>)}
+    </>}
+    <button onClick={runCouetteValidation}>Run analytical Couette and refinement benchmark</button>
+    {couetteValidation && <>
+      <div className="metric"><span>Planar Couette benchmark</span><b>{couetteValidation.passed ? 'PASS' : 'FAIL'} · {couetteValidation.checks.filter(check => check.passed).length}/{couetteValidation.checks.length} checks</b></div>
+      {couetteValidation.checks.map((check, index) => <div className="metric" key={'couette-check-' + index}><span>{check.name}</span><b>{check.passed ? 'PASS' : 'FAIL'}</b></div>)}
+      <p className="subtle"><strong>Mesh refinement · normalized L2 velocity error</strong></p>
+      {couetteValidation.meshRuns.map(run => <div className="metric" key={'couette-mesh-' + run.cells}><span>{run.cells} cells · {format(run.steps, 0)} steps</span><b>{format(run.normalizedL2Error, 8)}</b></div>)}
+      <p className="subtle"><strong>Time-step refinement · L2 difference from fine-step reference</strong></p>
+      {couetteValidation.timeStepErrors.map(run => <div className="metric" key={'couette-time-' + run.diffusionNumber}><span>Diffusion number {run.diffusionNumber} · {format(run.steps, 0)} steps</span><b>{format(run.l2DifferenceFromReference, 8)}</b></div>)}
     </>}
     <button onClick={runViscousValidation}>Run viscous and mesh-stencil self-validation</button>
     {viscousValidation && <>
