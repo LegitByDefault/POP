@@ -91,47 +91,60 @@ export function validateTetraCouetteWallShear3D(): {
   measuredMeanShearPa: number;
   relativeError: number;
   faceCount: number;
+  meshRuns: { cellsPerAxis: number; tetrahedra: number; measuredShearPa: number; relativeError: number }[];
   checks: { name: string; passed: boolean; value: number; limit: number }[];
 } {
-  const nx = 2, ny = 2, nz = 2;
-  const mesh = makeCouetteMesh(nx, ny, nz);
-  const topology = buildGmshFiniteVolumeTopology(mesh);
   const wallSpeedMps = 1;
   const viscosityPaS = 0.01;
   const heightM = 0.1;
   const densityKgM3 = 1.2;
   const pressurePa = 101325;
-  const initial: EulerPrimitive3D[] = mesh.tetrahedra.map(cell => {
-    const y = cell.nodeIds.reduce((sum, id) => sum + mesh.nodes[id - 1].y, 0) / 4;
+  const expectedShearPa = viscosityPaS * wallSpeedMps / heightM;
+  const meshRuns = [2, 3, 4].map(cellsPerAxis => {
+    const mesh = makeCouetteMesh(cellsPerAxis, cellsPerAxis, cellsPerAxis);
+    const topology = buildGmshFiniteVolumeTopology(mesh);
+    const initial: EulerPrimitive3D[] = mesh.tetrahedra.map(cell => {
+      const y = cell.nodeIds.reduce((sum, id) => sum + mesh.nodes[id - 1].y, 0) / 4;
+      return {
+        densityKgM3,
+        pressurePa,
+        velocityMps: [wallSpeedMps * y / heightM, 0, 0],
+      };
+    });
+    const result = solveTransientTetraEuler(mesh, topology, initial, {
+      finalTimeS: 1e-12,
+      cfl: 0.1,
+      maximumSteps: 10,
+      boundaryModes: { inlet: 'transmissive', outlet: 'transmissive', side: 'transmissive', wall: 'slip-wall' },
+      viscousTransport: { dynamicViscosityPaS: viscosityPaS, thermalConductivityWPerMK: 0 },
+      viscousWallOptions: { wallBoundaryNames: ['wall'], wallVelocityMps: [0, 0, 0], thermalBoundary: { mode: 'adiabatic' } },
+    });
+    const measured = result.boundaryWallShearPa?.wall;
+    if (!measured) throw new Error('Manufactured Couette benchmark did not report wall shear.');
     return {
-      densityKgM3,
-      pressurePa,
-      velocityMps: [wallSpeedMps * y / heightM, 0, 0],
+      cellsPerAxis,
+      tetrahedra: mesh.tetrahedra.length,
+      measuredShearPa: measured.areaWeightedMeanPa,
+      relativeError: Math.abs(measured.areaWeightedMeanPa - expectedShearPa) / expectedShearPa,
+      faceCount: measured.faceCount,
     };
   });
-  const result = solveTransientTetraEuler(mesh, topology, initial, {
-    finalTimeS: 1e-12,
-    cfl: 0.1,
-    maximumSteps: 10,
-    boundaryModes: { inlet: 'transmissive', outlet: 'transmissive', side: 'transmissive', wall: 'slip-wall' },
-    viscousTransport: { dynamicViscosityPaS: viscosityPaS, thermalConductivityWPerMK: 0 },
-    viscousWallOptions: { wallBoundaryNames: ['wall'], wallVelocityMps: [0, 0, 0], thermalBoundary: { mode: 'adiabatic' } },
-  });
-  const measured = result.boundaryWallShearPa?.wall;
-  if (!measured) throw new Error('Manufactured Couette benchmark did not report wall shear.');
-  const expectedShearPa = viscosityPaS * wallSpeedMps / heightM;
-  const relativeError = Math.abs(measured.areaWeightedMeanPa - expectedShearPa) / expectedShearPa;
+  const finest = meshRuns[meshRuns.length - 1];
+  const maximumRelativeError = Math.max(...meshRuns.map(run => run.relativeError));
+  const refinementDifference = Math.abs(meshRuns[2].measuredShearPa - meshRuns[0].measuredShearPa) / expectedShearPa;
   const checks = [
-    { name: 'Both no-slip plates contribute wall faces', passed: measured.faceCount > 0 && measured.areaM2 > 0, value: measured.faceCount, limit: 1 },
-    { name: '3D solver wall shear matches the exact planar-Couette traction', passed: relativeError < 0.03, value: relativeError, limit: 0.03 },
-    { name: 'Wall-shear diagnostic is finite and positive', passed: Number.isFinite(measured.areaWeightedMeanPa) && measured.areaWeightedMeanPa > 0, value: measured.areaWeightedMeanPa, limit: 0 },
+    { name: 'All three tetrahedral meshes report finite positive no-slip wall shear', passed: meshRuns.every(run => Number.isFinite(run.measuredShearPa) && run.measuredShearPa > 0 && run.faceCount > 0), value: meshRuns.reduce((sum, run) => sum + run.faceCount, 0), limit: 1 },
+    { name: '3D solver wall shear matches exact planar-Couette traction on every mesh', passed: maximumRelativeError < 0.03, value: maximumRelativeError, limit: 0.03 },
+    { name: 'Wall-shear result is stable from coarse to fine tetrahedral mesh', passed: refinementDifference < 1e-6, value: refinementDifference, limit: 1e-6 },
   ];
   return {
     passed: checks.every(check => check.passed),
     expectedShearPa,
-    measuredMeanShearPa: measured.areaWeightedMeanPa,
-    relativeError,
-    faceCount: measured.faceCount,
+    measuredMeanShearPa: finest.measuredShearPa,
+    relativeError: finest.relativeError,
+    faceCount: finest.faceCount,
+    meshRuns: meshRuns.map(({ cellsPerAxis, tetrahedra, measuredShearPa, relativeError }) =>
+      ({ cellsPerAxis, tetrahedra, measuredShearPa, relativeError })),
     checks,
   };
 }
