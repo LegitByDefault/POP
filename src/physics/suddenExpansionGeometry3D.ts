@@ -174,7 +174,8 @@ export type SuddenExpansionSolverBenchmarkResult = {
   massBalanceRelativeError: number;
   wallShearPa: number;
   outletMassFlowKgPerS: number;
-  /** Volume-weighted internal cell-band samples; diagnostic, not exact plane averages. */
+  flowStationarityRelativeChange: number;
+  /** Positive-mass-flux-weighted internal cell-band samples; diagnostic, not exact plane averages. */
   pressureStations: { label: string; xStartM: number; xEndM: number; meanStaticPressurePa: number; meanTotalPressurePa: number; meanVelocityMps: number; cellCount: number }[];
   checks: { name: string; passed: boolean; value: number; limit: number }[];
 };
@@ -206,9 +207,12 @@ export function runSuddenExpansionSolverBenchmark3D(
   }));
   // Extend the inexpensive diagnostic in stages; this is still a transient, not a steady-state claim.
   const finalTimeS = 0.002;
+  const stateSamples: { timeS: number; cellStates: EulerPrimitive3D[] }[] = [];
   const result: TransientTetraEulerResult = solveTransientTetraEuler(
     mesh, topology, initialStates, {
       finalTimeS, cfl: 0.16, viscousCfl: 0.16, gamma, maximumSteps: 200000,
+      sampleTimesS: [0.5 * finalTimeS, 0.75 * finalTimeS, finalTimeS],
+      onStateSample: sample => stateSamples.push(sample),
       onProgress: progress => onProgress?.({ ...progress, phase: '3D sudden-expansion transient' }),
       boundaryModes: { inlet: 'transmissive', outlet: 'transmissive', wall: 'slip-wall' },
       boundaryPressuresPa: { inlet: inletPressurePa, outlet: outletPressurePa },
@@ -235,39 +239,60 @@ export function runSuddenExpansionSolverBenchmark3D(
   };
   const inletTotalPressurePa = boundaryTotalPressure('inlet');
   const outletTotalPressurePa = boundaryTotalPressure('outlet');
-  // Sample interior cell bands away from the open-boundary ghost treatment.
-  // These are volume-weighted band averages, not exact cross-sectional plane integrals.
-  const pressureStations = [
+  // Sample interior bands using positive streamwise mass flux as the weighting.
+  // These are diagnostic cell-band averages, not exact plane integrals.
+  const stationBands = [
     { label: 'Upstream', xStartM: 0.01, xEndM: 0.02 },
     { label: 'Expansion recovery', xStartM: 0.02, xEndM: 0.03 },
     { label: 'Downstream', xStartM: 0.04, xEndM: 0.05 },
-  ].map(station => {
+  ];
+  const summarizeStations = (states: EulerPrimitive3D[]) => stationBands.map(station => {
     let volume = 0;
+    let massFluxWeight = 0;
     let staticPressureIntegral = 0;
     let totalPressureIntegral = 0;
     let speedIntegral = 0;
+    let signedMassFlowIntegral = 0;
     let cellCount = 0;
     mesh.tetrahedra.forEach((cell, cellIndex) => {
       const points = cell.nodeIds.map(id => mesh.nodes[id - 1]);
       const centroidX = points.reduce((sum, point) => sum + point.x, 0) / 4;
       if (centroidX < station.xStartM || centroidX >= station.xEndM) return;
-      const state = result.cellStates[cellIndex];
+      const state = states[cellIndex];
       const speedSquared = state.velocityMps.reduce((sum, value) => sum + value * value, 0);
       const speed = Math.sqrt(speedSquared);
+      const positiveMassFluxWeight = state.densityKgM3 * Math.max(0, state.velocityMps[0]) * cell.volumeM3;
       volume += cell.volumeM3;
-      staticPressureIntegral += state.pressurePa * cell.volumeM3;
-      totalPressureIntegral += (state.pressurePa + 0.5 * state.densityKgM3 * speedSquared) * cell.volumeM3;
-      speedIntegral += speed * cell.volumeM3;
+      massFluxWeight += positiveMassFluxWeight;
+      signedMassFlowIntegral += state.densityKgM3 * state.velocityMps[0] * cell.volumeM3;
+      staticPressureIntegral += state.pressurePa * positiveMassFluxWeight;
+      totalPressureIntegral += (state.pressurePa + 0.5 * state.densityKgM3 * speedSquared) * positiveMassFluxWeight;
+      speedIntegral += speed * positiveMassFluxWeight;
       cellCount++;
     });
+    const weight = massFluxWeight > 0 ? massFluxWeight : volume;
     return {
       ...station,
-      meanStaticPressurePa: volume > 0 ? staticPressureIntegral / volume : Number.NaN,
-      meanTotalPressurePa: volume > 0 ? totalPressureIntegral / volume : Number.NaN,
-      meanVelocityMps: volume > 0 ? speedIntegral / volume : Number.NaN,
+      meanStaticPressurePa: weight > 0 ? staticPressureIntegral / (massFluxWeight > 0 ? massFluxWeight : volume) : Number.NaN,
+      meanTotalPressurePa: weight > 0 ? totalPressureIntegral / (massFluxWeight > 0 ? massFluxWeight : volume) : Number.NaN,
+      meanVelocityMps: weight > 0 ? speedIntegral / (massFluxWeight > 0 ? massFluxWeight : volume) : Number.NaN,
+      massFlowKgPerS: volume > 0 ? signedMassFlowIntegral / (station.xEndM - station.xStartM) : Number.NaN,
       cellCount,
     };
   });
+  const pressureStations = summarizeStations(result.cellStates);
+  const sampledStationFlows = stateSamples.map(sample => ({
+    timeS: sample.timeS,
+    stations: summarizeStations(sample.cellStates),
+  }));
+  const priorFlowSample = sampledStationFlows[sampledStationFlows.length - 2];
+  const finalFlowSample = sampledStationFlows[sampledStationFlows.length - 1];
+  const flowStationarityRelativeChange = priorFlowSample && finalFlowSample
+    ? Math.max(...finalFlowSample.stations.map((station, index) =>
+        Math.abs(station.massFlowKgPerS - priorFlowSample.stations[index].massFlowKgPerS) /
+        Math.max(Math.abs(station.massFlowKgPerS), Math.abs(priorFlowSample.stations[index].massFlowKgPerS), 1e-12)
+      ))
+    : Number.POSITIVE_INFINITY;
   const measuredTotalPressureLossPa = inletTotalPressurePa - outletTotalPressurePa;
   const outletMassFlowKgPerS = Math.abs(result.boundaryMassFlow.outlet?.averageMassFlowKgPerS ?? 0);
   const inletAreaM2 = topology.boundaryAreasM2.inlet;
@@ -294,6 +319,12 @@ export function runSuddenExpansionSolverBenchmark3D(
       passed: referenceCoefficientRelativeError <= 0.5,
       value: referenceCoefficientRelativeError,
       limit: 0.5,
+    },
+    {
+      name: 'Flow rate changes by no more than 2% over the final transient sample interval',
+      passed: Number.isFinite(flowStationarityRelativeChange) && flowStationarityRelativeChange <= 0.02,
+      value: flowStationarityRelativeChange,
+      limit: 0.02,
     },
     {
       name: 'Transient tetrahedral expansion solve reaches its requested physical time',
@@ -340,6 +371,7 @@ export function runSuddenExpansionSolverBenchmark3D(
     massBalanceRelativeError,
     wallShearPa,
     outletMassFlowKgPerS,
+    flowStationarityRelativeChange,
     pressureStations,
     checks,
   };
