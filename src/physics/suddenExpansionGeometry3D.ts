@@ -217,13 +217,16 @@ export function runSuddenExpansionSolverBenchmark3D(
     pressurePa: initialPressurePa,
     velocityMps: [0, 0, 0],
   }));
-  // Extend the inexpensive diagnostic in stages; this is still a transient, not a steady-state claim.
-  const finalTimeS = 0.002;
+  // The 100 Pa drive is intentionally much larger than the expansion loss at the
+  // startup velocity. Integrate long enough for the initially stationary fluid
+  // to accelerate toward the driven operating point; stationarity is still tested
+  // over the final 0.5 ms and is not assumed from elapsed time alone.
+  const finalTimeS = 0.02;
   const stateSamples: { timeS: number; cellStates: EulerPrimitive3D[] }[] = [];
   const result: TransientTetraEulerResult = solveTransientTetraEuler(
     mesh, topology, initialStates, {
       finalTimeS, cfl: 0.16, viscousCfl: 0.16, gamma, maximumSteps: 200000,
-      sampleTimesS: [0.5 * finalTimeS, 0.75 * finalTimeS, finalTimeS],
+      sampleTimesS: [finalTimeS - 0.001, finalTimeS - 0.0005, finalTimeS],
       onStateSample: sample => stateSamples.push(sample),
       onProgress: progress => onProgress?.({ ...progress, phase: '3D sudden-expansion transient' }),
       boundaryModes: { inlet: 'transmissive', outlet: 'transmissive', wall: 'slip-wall' },
@@ -338,9 +341,9 @@ export function runSuddenExpansionSolverBenchmark3D(
   const velocityFieldStationarityRelativeChange = finalVelocitySquaredMassIntegral > 0
     ? Math.sqrt(velocityChangeSquaredMassIntegral / finalVelocitySquaredMassIntegral)
     : Number.POSITIVE_INFINITY;
-  // The outlet uses a pressure-reflected ghost state with unchanged density
-  // and velocity, so its Rusanov mass flux is exactly rho * (u dot n) * area.
-  // Evaluate that boundary mass flux directly from the final cell states.
+  // The pressure boundary flux extrapolates interior density and velocity,
+  // so its instantaneous mass flux is rho * (u dot n) * area. Evaluate that
+  // boundary mass flux directly from the final cell states.
   const instantaneousOutletMassFlowKgPerS = Math.abs(topology.faces.reduce((sum, face) => {
     if (face.neighborCell !== null || face.boundaryName !== 'outlet') return sum;
     const state = result.cellStates[face.ownerCell];
