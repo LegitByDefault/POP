@@ -11,6 +11,8 @@ import {
 import {
   primitiveToConserved3D,
   rusanovEulerFlux3D,
+  slau2EulerFlux3D,
+  validateSlau2EulerFlux3D,
   type EulerConserved3D,
   type EulerPrimitive3D,
 } from './tetraEuler';
@@ -160,7 +162,9 @@ function residuals(
         right = options.boundaryStates?.[name] ? options.boundaryStates[name]! : left;
       }
     }
-    const evaluated = isSlipWall
+    const evaluated = face.neighborCell !== null
+      ? slau2EulerFlux3D(left, right!, face.outwardNormal, options.gamma)
+      : isSlipWall
       ? {
           flux: slipWallEulerFlux3D(left, face.outwardNormal),
           maximumWaveSpeedMps: Math.abs(left.velocityMps.reduce(
@@ -266,6 +270,11 @@ export function solveTransientTetraEuler(
   initialStates: EulerPrimitive3D[],
   input: TransientTetraEulerOptions,
 ): TransientTetraEulerResult {
+  const fluxValidation = validateSlau2EulerFlux3D();
+  if (!fluxValidation.passed) {
+    const failed = fluxValidation.checks.filter(check => !check.passed).map(check => check.name).join('; ');
+    throw new Error(`SLAU2 Euler flux self-check failed: ${failed}`);
+  }
   const gamma = input.gamma ?? DEFAULT_GAMMA;
   const cfl = input.cfl ?? 0.2;
   const maximumSteps = input.maximumSteps ?? 200000;
