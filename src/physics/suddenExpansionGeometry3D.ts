@@ -173,6 +173,9 @@ export type SuddenExpansionSolverBenchmarkResult = {
   maximumMach: number;
   massBalanceRelativeError: number;
   wallShearPa: number;
+  outletMassFlowKgPerS: number;
+  /** Volume-weighted internal cell-band samples; diagnostic, not exact plane averages. */
+  pressureStations: { label: string; xStartM: number; xEndM: number; meanStaticPressurePa: number; meanTotalPressurePa: number; meanVelocityMps: number; cellCount: number }[];
   checks: { name: string; passed: boolean; value: number; limit: number }[];
 };
 
@@ -231,6 +234,39 @@ export function runSuddenExpansionSolverBenchmark3D(
   };
   const inletTotalPressurePa = boundaryTotalPressure('inlet');
   const outletTotalPressurePa = boundaryTotalPressure('outlet');
+  // Sample interior cell bands away from the open-boundary ghost treatment.
+  // These are volume-weighted band averages, not exact cross-sectional plane integrals.
+  const pressureStations = [
+    { label: 'Upstream', xStartM: 0.01, xEndM: 0.02 },
+    { label: 'Expansion recovery', xStartM: 0.02, xEndM: 0.03 },
+    { label: 'Downstream', xStartM: 0.04, xEndM: 0.05 },
+  ].map(station => {
+    let volume = 0;
+    let staticPressureIntegral = 0;
+    let totalPressureIntegral = 0;
+    let speedIntegral = 0;
+    let cellCount = 0;
+    mesh.tetrahedra.forEach((cell, cellIndex) => {
+      const points = cell.nodeIds.map(id => mesh.nodes[id - 1]);
+      const centroidX = points.reduce((sum, point) => sum + point.x, 0) / 4;
+      if (centroidX < station.xStartM || centroidX >= station.xEndM) return;
+      const state = result.cellStates[cellIndex];
+      const speedSquared = state.velocityMps.reduce((sum, value) => sum + value * value, 0);
+      const speed = Math.sqrt(speedSquared);
+      volume += cell.volumeM3;
+      staticPressureIntegral += state.pressurePa * cell.volumeM3;
+      totalPressureIntegral += (state.pressurePa + 0.5 * state.densityKgM3 * speedSquared) * cell.volumeM3;
+      speedIntegral += speed * cell.volumeM3;
+      cellCount++;
+    });
+    return {
+      ...station,
+      meanStaticPressurePa: volume > 0 ? staticPressureIntegral / volume : Number.NaN,
+      meanTotalPressurePa: volume > 0 ? totalPressureIntegral / volume : Number.NaN,
+      meanVelocityMps: volume > 0 ? speedIntegral / volume : Number.NaN,
+      cellCount,
+    };
+  });
   const measuredTotalPressureLossPa = inletTotalPressurePa - outletTotalPressurePa;
   const outletMassFlowKgPerS = Math.abs(result.boundaryMassFlow.outlet?.averageMassFlowKgPerS ?? 0);
   const inletAreaM2 = topology.boundaryAreasM2.inlet;
@@ -302,6 +338,8 @@ export function runSuddenExpansionSolverBenchmark3D(
     maximumMach: result.maximumMach,
     massBalanceRelativeError,
     wallShearPa,
+    outletMassFlowKgPerS,
+    pressureStations,
     checks,
   };
 }
