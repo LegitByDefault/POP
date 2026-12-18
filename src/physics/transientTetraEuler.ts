@@ -31,6 +31,10 @@ export type TransientTetraEulerOptions = {
   viscousCfl?: number;
   /** Optional progress callback; invoked periodically during long integrations. */
   onProgress?: (progress: { timeS: number; finalTimeS: number; steps: number; maximumSteps: number }) => void;
+  /** Exact physical times at which immutable cell-state snapshots are emitted. */
+  sampleTimesS?: number[];
+  /** Receives cell-centred states at each requested sample time. */
+  onStateSample?: (sample: { timeS: number; cellStates: EulerPrimitive3D[] }) => void;
 };
 export type TransientTetraEulerResult = {
   cellStates: EulerPrimitive3D[];
@@ -331,6 +335,14 @@ export function solveTransientTetraEuler(
   });
   const volumes = mesh.tetrahedra.map(cell => cell.volumeM3);
   const initialMassKg = states.reduce((sum, state, i) => sum + state.densityKgM3 * volumes[i], 0);
+  const sampleTimes = input.sampleTimesS ?? [];
+  if (sampleTimes.some((sample, index) =>
+    !Number.isFinite(sample) || sample <= 0 || sample > input.finalTimeS ||
+    (index > 0 && sample <= sampleTimes[index - 1])
+  ) || (sampleTimes.length > 0 && !input.onStateSample)) {
+    throw new RangeError('State sample times must be strictly increasing, positive, within final time, and paired with an onStateSample callback.');
+  }
+  let nextSampleIndex = 0;
   let time = 0;
   let steps = 0;
   let netBoundaryMassOutflow = 0;
@@ -364,6 +376,9 @@ export function solveTransientTetraEuler(
     const maximumRate = spectralRates.reduce((maximum, rate) => Math.max(maximum, rate), 0);
     if (!Number.isFinite(maximumRate) || maximumRate <= 0) throw new Error('Invalid tetrahedral CFL spectral rate.');
     let dt = Math.min(cfl / maximumRate, input.finalTimeS - time);
+    if (nextSampleIndex < sampleTimes.length) {
+      dt = Math.min(dt, sampleTimes[nextSampleIndex] - time);
+    }
     if (input.viscousTransport) {
       const viscousLimit = computeViscousTimeStepLimit3D(
         mesh, topology, states, input.viscousTransport, { cfl: input.viscousCfl ?? 0.2 },
@@ -393,6 +408,14 @@ export function solveTransientTetraEuler(
     states = corrected;
     time += dt;
     steps++;
+    while (nextSampleIndex < sampleTimes.length &&
+      time >= sampleTimes[nextSampleIndex] - 1e-14 * Math.max(1, input.finalTimeS)) {
+      const sampleTimeS = sampleTimes[nextSampleIndex++];
+      input.onStateSample?.({
+        timeS: sampleTimeS,
+        cellStates: states.map(cloneState),
+      });
+    }
     if (steps > maximumSteps) throw new Error('Transient 3D Euler solver exceeded its configured step limit.');
     if (input.onProgress && (steps % 100 === 0 || time >= input.finalTimeS)) {
       input.onProgress({ timeS: time, finalTimeS: input.finalTimeS, steps, maximumSteps });
