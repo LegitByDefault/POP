@@ -477,7 +477,7 @@ export function solveTransientTetraEuler(
   const boundaryMassFlow: TransientTetraEulerResult['boundaryMassFlow'] = {};
   const boundaryWallShearPa: NonNullable<TransientTetraEulerResult['boundaryWallShearPa']> = {};
   if (input.viscousTransport) {
-    const finalViscous = residuals(mesh, topology, states, residualOptions).viscousIntegratedFaceFluxes ?? [];
+    const finalViscous = finalResidual.viscousIntegratedFaceFluxes ?? [];
     const wallNames = new Set(input.viscousWallOptions?.wallBoundaryNames ?? ['wall', 'piston']);
     const shearSums = new Map<string, { areaM2: number; areaWeightedShearPa: number; maximumPa: number; faceCount: number }>();
     topology.faces.forEach((face, index) => {
