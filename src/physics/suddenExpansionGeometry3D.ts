@@ -204,7 +204,8 @@ export function runSuddenExpansionSolverBenchmark3D(
     pressurePa: initialPressurePa,
     velocityMps: [0, 0, 0],
   }));
-  const finalTimeS = 0.0002;
+  // Extend the inexpensive diagnostic in stages; this is still a transient, not a steady-state claim.
+  const finalTimeS = 0.002;
   const result: TransientTetraEulerResult = solveTransientTetraEuler(
     mesh, topology, initialStates, {
       finalTimeS, cfl: 0.16, viscousCfl: 0.16, gamma, maximumSteps: 200000,
