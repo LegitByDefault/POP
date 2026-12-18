@@ -176,7 +176,7 @@ export type SuddenExpansionSolverBenchmarkResult = {
   outletMassFlowKgPerS: number;
   flowStationarityRelativeChange: number;
   /** Positive-mass-flux-weighted internal cell-band samples; diagnostic, not exact plane averages. */
-  pressureStations: { label: string; xStartM: number; xEndM: number; meanStaticPressurePa: number; meanTotalPressurePa: number; meanVelocityMps: number; cellCount: number }[];
+  pressureStations: { label: string; xStartM: number; xEndM: number; meanStaticPressurePa: number; meanTotalPressurePa: number; meanVelocityMps: number; massFlowKgPerS: number; cellCount: number }[];
   checks: { name: string; passed: boolean; value: number; limit: number }[];
 };
 
@@ -252,6 +252,9 @@ export function runSuddenExpansionSolverBenchmark3D(
     let staticPressureIntegral = 0;
     let totalPressureIntegral = 0;
     let speedIntegral = 0;
+    let volumeStaticPressureIntegral = 0;
+    let volumeTotalPressureIntegral = 0;
+    let volumeSpeedIntegral = 0;
     let signedMassFlowIntegral = 0;
     let cellCount = 0;
     mesh.tetrahedra.forEach((cell, cellIndex) => {
@@ -268,14 +271,17 @@ export function runSuddenExpansionSolverBenchmark3D(
       staticPressureIntegral += state.pressurePa * positiveMassFluxWeight;
       totalPressureIntegral += (state.pressurePa + 0.5 * state.densityKgM3 * speedSquared) * positiveMassFluxWeight;
       speedIntegral += speed * positiveMassFluxWeight;
+      volumeStaticPressureIntegral += state.pressurePa * cell.volumeM3;
+      volumeTotalPressureIntegral += (state.pressurePa + 0.5 * state.densityKgM3 * speedSquared) * cell.volumeM3;
+      volumeSpeedIntegral += speed * cell.volumeM3;
       cellCount++;
     });
     const weight = massFluxWeight > 0 ? massFluxWeight : volume;
     return {
       ...station,
-      meanStaticPressurePa: weight > 0 ? staticPressureIntegral / (massFluxWeight > 0 ? massFluxWeight : volume) : Number.NaN,
-      meanTotalPressurePa: weight > 0 ? totalPressureIntegral / (massFluxWeight > 0 ? massFluxWeight : volume) : Number.NaN,
-      meanVelocityMps: weight > 0 ? speedIntegral / (massFluxWeight > 0 ? massFluxWeight : volume) : Number.NaN,
+      meanStaticPressurePa: weight > 0 ? (massFluxWeight > 0 ? staticPressureIntegral : volumeStaticPressureIntegral) / weight : Number.NaN,
+      meanTotalPressurePa: weight > 0 ? (massFluxWeight > 0 ? totalPressureIntegral : volumeTotalPressureIntegral) / weight : Number.NaN,
+      meanVelocityMps: weight > 0 ? (massFluxWeight > 0 ? speedIntegral : volumeSpeedIntegral) / weight : Number.NaN,
       massFlowKgPerS: volume > 0 ? signedMassFlowIntegral / (station.xEndM - station.xStartM) : Number.NaN,
       cellCount,
     };
