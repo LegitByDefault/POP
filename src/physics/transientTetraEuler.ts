@@ -59,6 +59,10 @@ export type TransientTetraEulerResult = {
   /** Present only when constant-property laminar transport is enabled. */
   viscousTimeStepLimitS?: number;
   maximumViscousMomentumFluxMagnitude?: number;
+  /** Final outward Euler and viscous momentum-flux budgets, grouped by exterior boundary (N). */
+  boundaryMomentumFluxN: { euler: Record<string, [number, number, number]>; viscous: Record<string, [number, number, number]> };
+  /** Net fluid momentum accumulation rate, -sum(cell conservative momentum residuals), in N. */
+  netMomentumAccumulationRateN: [number, number, number];
 };
 
 const DEFAULT_GAMMA = 1.4;
@@ -96,10 +100,12 @@ function residuals(
   topology: GmshFiniteVolumeTopology,
   states: EulerPrimitive3D[],
   options: Required<Pick<TransientTetraEulerOptions, 'gamma'>> & Pick<TransientTetraEulerOptions, 'boundaryModes' | 'boundaryStates' | 'boundaryPressuresPa' | 'viscousTransport' | 'viscousWallOptions'>,
-): { residual: EulerConserved3D[]; boundaryMassOutflow: number; boundaryMassOutflowByName: Map<string, number>; maxWave: number; maxViscousMomentumFlux: number; viscousIntegratedFaceFluxes?: EulerConserved3D[] } {
+ ): { residual: EulerConserved3D[]; boundaryMassOutflow: number; boundaryMassOutflowByName: Map<string, number>; maxWave: number; maxViscousMomentumFlux: number; viscousIntegratedFaceFluxes?: EulerConserved3D[]; boundaryEulerMomentumFluxByName: Map<string, [number, number, number]>; boundaryViscousMomentumFluxByName: Map<string, [number, number, number]> } {
   const residual = states.map(() => [0, 0, 0, 0, 0] as EulerConserved3D);
   let boundaryMassOutflow = 0;
   const boundaryMassOutflowByName = new Map<string, number>();
+  const boundaryEulerMomentumFluxByName = new Map<string, [number, number, number]>();
+  const boundaryViscousMomentumFluxByName = new Map<string, [number, number, number]>();
   let maxWave = 0;
   for (const face of topology.faces) {
     const left = states[face.ownerCell];
@@ -125,6 +131,12 @@ function residuals(
     const evaluated = rusanovEulerFlux3D(left, right, face.outwardNormal, options.gamma);
     maxWave = Math.max(maxWave, evaluated.maximumWaveSpeedMps);
     const integrated = evaluated.flux.map(value => value * face.areaM2) as EulerConserved3D;
+    if (face.neighborCell === null) {
+      const name = face.boundaryName ?? 'wall';
+      const sum = boundaryEulerMomentumFluxByName.get(name) ?? [0, 0, 0];
+      for (let axis = 0; axis < 3; axis++) sum[axis] += integrated[axis + 1];
+      boundaryEulerMomentumFluxByName.set(name, sum);
+    }
     for (let component = 0; component < 5; component++) {
       residual[face.ownerCell][component] += integrated[component];
       if (face.neighborCell !== null) residual[face.neighborCell][component] -= integrated[component];
@@ -167,9 +179,18 @@ function residuals(
     });
     maxViscousMomentumFlux = viscous.maximumViscousMomentumFluxMagnitude;
     viscousIntegratedFaceFluxes = viscous.integratedFaceFluxes;
+    topology.faces.forEach((face, index) => {
+      if (face.neighborCell !== null) return;
+      const flux = viscous.integratedFaceFluxes[index];
+      if (!flux) return;
+      const name = face.boundaryName ?? 'wall';
+      const sum = boundaryViscousMomentumFluxByName.get(name) ?? [0, 0, 0];
+      for (let axis = 0; axis < 3; axis++) sum[axis] += flux[axis + 1];
+      boundaryViscousMomentumFluxByName.set(name, sum);
+    });
   }
   if (mesh.tetrahedra.length !== states.length) throw new Error('Mesh and flow-state cell counts differ.');
-  return { residual, boundaryMassOutflow, boundaryMassOutflowByName, maxWave, maxViscousMomentumFlux, viscousIntegratedFaceFluxes };
+  return { residual, boundaryMassOutflow, boundaryMassOutflowByName, maxWave, maxViscousMomentumFlux, viscousIntegratedFaceFluxes, boundaryEulerMomentumFluxByName, boundaryViscousMomentumFluxByName };
 }
 
 function advance(
@@ -422,6 +443,14 @@ export function solveTransientTetraEuler(
     }
   }
 
+  const finalResidual = residuals(mesh, topology, states, residualOptions);
+  const netMomentumAccumulationRateN = [0, 1, 2].map(axis =>
+    -states.reduce((sum, _state, cell) => sum + finalResidual.residual[cell][axis + 1], 0)
+  ) as [number, number, number];
+  const boundaryMomentumFluxN = {
+    euler: Object.fromEntries([...finalResidual.boundaryEulerMomentumFluxByName].map(([name, value]) => [name, value])) as Record<string, [number, number, number]>,
+    viscous: Object.fromEntries([...finalResidual.boundaryViscousMomentumFluxByName].map(([name, value]) => [name, value])) as Record<string, [number, number, number]>,
+  };
   const finalMassKg = states.reduce((sum, state, i) => sum + state.densityKgM3 * volumes[i], 0);
   const maximumMach = Math.max(...states.map(state =>
     Math.hypot(...state.velocityMps) / Math.sqrt(gamma * state.pressurePa / state.densityKgM3)
@@ -505,6 +534,8 @@ export function solveTransientTetraEuler(
     boundaryPressurePa,
     boundaryMassFlow,
     ...(input.viscousTransport ? { boundaryWallShearPa, viscousTimeStepLimitS: minimumViscousTimeStepS, maximumViscousMomentumFluxMagnitude } : {}),
+    boundaryMomentumFluxN,
+    netMomentumAccumulationRateN,
   };
 }
 
