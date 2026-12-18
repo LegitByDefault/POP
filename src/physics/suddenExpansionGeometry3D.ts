@@ -23,7 +23,8 @@ export function makeSuddenExpansionMesh3D(): MetricGmshFluidMesh {
   const downstreamWidthM = 0.02;
   const heightM = 0.01;
   const x = [0, 0.01, stepXM, 0.03, 0.04, 0.05, lengthM];
-  const y = [0, 0.005, 0.01, 0.015, downstreamWidthM];
+  const shoulderOffsetM = (downstreamWidthM - upstreamWidthM) / 2;
+  const y = [0, shoulderOffsetM, shoulderOffsetM + upstreamWidthM / 2, shoulderOffsetM + upstreamWidthM, downstreamWidthM];
   const z = [0, 0.005, heightM];
   const nodes: Point3[] = [];
   const nodeIds = new Map<string, number>();
