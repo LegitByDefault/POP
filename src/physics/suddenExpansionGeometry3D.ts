@@ -180,6 +180,10 @@ export type SuddenExpansionSolverBenchmarkResult = {
   instantaneousOutletMassFlowKgPerS: number;
   flowConsistencyRelativeError: number;
   flowStationarityRelativeChange: number;
+  /** Mass-weighted RMS cell-velocity change between the final two full-field samples. */
+  velocityFieldStationarityRelativeChange: number;
+  /** Maximum absolute cell static-pressure change between the final two full-field samples. */
+  pressureFieldStationarityChangePa: number;
   /** Positive-mass-flux-weighted internal cell-band samples; diagnostic, not exact plane averages. */
   pressureStations: { label: string; xStartM: number; xEndM: number; meanStaticPressurePa: number; meanTotalPressurePa: number; meanVelocityMps: number; massFlowKgPerS: number; cellCount: number }[];
   checks: { name: string; passed: boolean; value: number; limit: number }[];
@@ -305,6 +309,33 @@ export function runSuddenExpansionSolverBenchmark3D(
         Math.max(Math.abs(station.massFlowKgPerS), Math.abs(priorFlowSample.stations[index].massFlowKgPerS), 1e-12)
       ))
     : Number.POSITIVE_INFINITY;
+  const priorStateSample = stateSamples[stateSamples.length - 2];
+  const finalStateSample = stateSamples[stateSamples.length - 1];
+  let velocityChangeSquaredMassIntegral = 0;
+  let finalVelocitySquaredMassIntegral = 0;
+  let pressureFieldStationarityChangePa = 0;
+  if (priorStateSample && finalStateSample &&
+      priorStateSample.cellStates.length === finalStateSample.cellStates.length) {
+    mesh.tetrahedra.forEach((cell, index) => {
+      const before = priorStateSample.cellStates[index];
+      const after = finalStateSample.cellStates[index];
+      const mass = after.densityKgM3 * cell.volumeM3;
+      const velocityDeltaSquared = after.velocityMps.reduce((sum, value, axis) =>
+        sum + (value - before.velocityMps[axis]) ** 2, 0);
+      const finalVelocitySquared = after.velocityMps.reduce((sum, value) => sum + value * value, 0);
+      velocityChangeSquaredMassIntegral += mass * velocityDeltaSquared;
+      finalVelocitySquaredMassIntegral += mass * finalVelocitySquared;
+      pressureFieldStationarityChangePa = Math.max(
+        pressureFieldStationarityChangePa,
+        Math.abs(after.pressurePa - before.pressurePa),
+      );
+    });
+  } else {
+    pressureFieldStationarityChangePa = Number.POSITIVE_INFINITY;
+  }
+  const velocityFieldStationarityRelativeChange = finalVelocitySquaredMassIntegral > 0
+    ? Math.sqrt(velocityChangeSquaredMassIntegral / finalVelocitySquaredMassIntegral)
+    : Number.POSITIVE_INFINITY;
   // The outlet uses a pressure-reflected ghost state with unchanged density
   // and velocity, so its Rusanov mass flux is exactly rho * (u dot n) * area.
   // Evaluate that boundary mass flux directly from the final cell states.
@@ -382,6 +413,13 @@ export function runSuddenExpansionSolverBenchmark3D(
       limit: 0.02,
     },
     {
+      name: 'Mass-weighted RMS velocity field changes by no more than 2% over the final sample interval',
+      passed: Number.isFinite(velocityFieldStationarityRelativeChange) &&
+        velocityFieldStationarityRelativeChange <= 0.02,
+      value: velocityFieldStationarityRelativeChange,
+      limit: 0.02,
+    },
+    {
       name: 'Transient tetrahedral expansion solve reaches its requested physical time',
       passed: Math.abs(result.timeS - finalTimeS) <= 1e-12,
       value: result.timeS,
@@ -431,6 +469,8 @@ export function runSuddenExpansionSolverBenchmark3D(
     instantaneousOutletMassFlowKgPerS,
     flowConsistencyRelativeError,
     flowStationarityRelativeChange,
+    velocityFieldStationarityRelativeChange,
+    pressureFieldStationarityChangePa,
     pressureStations,
     checks,
   };
