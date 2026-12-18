@@ -86,13 +86,22 @@ function conservedToPrimitive(u: EulerConserved3D, gamma: number): EulerPrimitiv
   return { densityKgM3: rho, velocityMps: velocity, pressurePa: pressure };
 }
 
-function reflectNormalVelocity(state: EulerPrimitive3D, normal: [number, number, number]): EulerPrimitive3D {
-  const normalSpeed = state.velocityMps.reduce((sum, value, axis) => sum + value * normal[axis], 0);
-  return {
-    densityKgM3: state.densityKgM3,
-    pressurePa: state.pressurePa,
-    velocityMps: state.velocityMps.map((value, axis) => value - 2 * normalSpeed * normal[axis]) as [number, number, number],
-  };
+/**
+ * Exact inviscid impermeable-wall flux. A reflected-state Rusanov flux adds
+ * an acoustic penalty proportional to rho*c*u_normal at low Mach numbers;
+ * that is not a physical wall traction and can overwhelm the dynamic pressure.
+ */
+function slipWallEulerFlux3D(
+  state: EulerPrimitive3D,
+  normal: [number, number, number],
+): EulerConserved3D {
+  return [
+    0,
+    state.pressurePa * normal[0],
+    state.pressurePa * normal[1],
+    state.pressurePa * normal[2],
+    0,
+  ];
 }
 
 function residuals(
@@ -109,14 +118,16 @@ function residuals(
   let maxWave = 0;
   for (const face of topology.faces) {
     const left = states[face.ownerCell];
-    let right: EulerPrimitive3D;
+    let right: EulerPrimitive3D | undefined;
+    let isSlipWall = false;
     if (face.neighborCell !== null) {
       right = states[face.neighborCell];
     } else {
       const name = face.boundaryName ?? 'wall';
       const mode = options.boundaryModes?.[name] ?? (name === 'wall' || name === 'piston' ? 'slip-wall' : 'transmissive');
-      if (mode === 'slip-wall') right = reflectNormalVelocity(left, face.outwardNormal);
-      else if (options.boundaryPressuresPa?.[name] !== undefined) {
+      if (mode === 'slip-wall') {
+        isSlipWall = true;
+      } else if (options.boundaryPressuresPa?.[name] !== undefined) {
         // A finite-volume boundary flux uses the average of the interior and
         // ghost pressure. Reflect about the prescribed face pressure so the
         // numerical face pressure is the requested Dirichlet value.
@@ -125,10 +136,18 @@ function residuals(
           throw new Error(`Pressure boundary "${name}" cannot be imposed with a positive reflected ghost pressure.`);
         }
         right = { ...left, pressurePa: ghostPressurePa };
+      } else {
+        right = options.boundaryStates?.[name] ? options.boundaryStates[name]! : left;
       }
-      else right = options.boundaryStates?.[name] ? options.boundaryStates[name]! : left;
     }
-    const evaluated = rusanovEulerFlux3D(left, right, face.outwardNormal, options.gamma);
+    const evaluated = isSlipWall
+      ? {
+          flux: slipWallEulerFlux3D(left, face.outwardNormal),
+          maximumWaveSpeedMps: Math.abs(left.velocityMps.reduce(
+            (sum, value, axis) => sum + value * face.outwardNormal[axis], 0,
+          )) + Math.sqrt(options.gamma * left.pressurePa / left.densityKgM3),
+        }
+      : rusanovEulerFlux3D(left, right!, face.outwardNormal, options.gamma);
     maxWave = Math.max(maxWave, evaluated.maximumWaveSpeedMps);
     const integrated = evaluated.flux.map(value => value * face.areaM2) as EulerConserved3D;
     if (face.neighborCell === null) {
@@ -649,6 +668,20 @@ export function validateTransientTetraEuler(): { passed: boolean; checks: { name
   const viscousPressureChange = Math.max(...viscousCoupled.cellStates.map((state, cell) =>
     Math.abs(state.pressurePa - twoCellInitial[cell].pressurePa)
   ));
+  const wallFluxState: EulerPrimitive3D = {
+    densityKgM3: 1.2, velocityMps: [3, -2, 1], pressurePa: 101325,
+  };
+  const wallFluxNormal: [number, number, number] = [1, 0, 0];
+  const wallFlux = slipWallEulerFlux3D(wallFluxState, wallFluxNormal);
+  const fasterWallFlux = slipWallEulerFlux3D({
+    ...wallFluxState, velocityMps: [30, -20, 10],
+  }, wallFluxNormal);
+  const exactSlipWallFluxError = Math.max(
+    Math.abs(wallFlux[0]), Math.abs(wallFlux[4]),
+    Math.abs(wallFlux[1] - wallFluxState.pressurePa),
+    Math.abs(wallFlux[2]), Math.abs(wallFlux[3]),
+    ...wallFlux.map((value, index) => Math.abs(value - fasterWallFlux[index])),
+  );
   const pressureBoundaryTargetPa = 120000;
   const pressureBoundaryInterior: EulerPrimitive3D = {
     densityKgM3: 1.2, velocityMps: [0, 0, 0], pressurePa: 100000,
@@ -668,6 +701,7 @@ export function validateTransientTetraEuler(): { passed: boolean; checks: { name
   }));
   const checks = [
     { name: 'Pressure-only ghost reflection imposes the requested face pressure', passed: pressureBoundaryFaceErrorPa < 1e-8, value: pressureBoundaryFaceErrorPa, limit: 1e-8 },
+    { name: 'Slip-wall flux is impermeable and applies pressure-only traction without a velocity-dependent acoustic penalty', passed: exactSlipWallFluxError < 1e-10, value: exactSlipWallFluxError, limit: 1e-10 },
     { name: 'Time integration reaches the requested physical time', passed: Math.abs(closed.timeS - 1e-4) < 1e-15 && closed.steps > 0, value: closed.timeS, limit: 1e-4 },
     { name: 'Quiescent slip-wall gas remains in equilibrium', passed: equilibriumDrift < 1e-8, value: equilibriumDrift, limit: 1e-8 },
     { name: 'Uniform transmissive flow is preserved', passed: uniformDrift < 1e-8, value: uniformDrift, limit: 1e-8 },
