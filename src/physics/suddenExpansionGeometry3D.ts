@@ -131,7 +131,7 @@ export function validateSuddenExpansionGeometry3D(): {
     { name: 'Inlet aperture has the specified upstream area', value: inletAreaM2, expected: expectedInletAreaM2, relativeError: relativeError(inletAreaM2, expectedInletAreaM2), passed: relativeError(inletAreaM2, expectedInletAreaM2) < 1e-10 },
     { name: 'Outlet aperture has twice the inlet area', value: outletAreaM2, expected: expectedOutletAreaM2, relativeError: relativeError(outletAreaM2, expectedOutletAreaM2), passed: relativeError(outletAreaM2, expectedOutletAreaM2) < 1e-10 },
     { name: 'Tetrahedral volume matches the two-section geometric volume', value: mesh.totalVolumeM3, expected: expectedVolumeM3, relativeError: relativeError(mesh.totalVolumeM3, expectedVolumeM3), passed: relativeError(mesh.totalVolumeM3, expectedVolumeM3) < 1e-10 },
-    { name: 'Step shoulders are included in the named no-slip wall boundary', value: topology.boundaryAreasM2.wall, expected: 0.0025, relativeError: relativeError(topology.boundaryAreasM2.wall, 0.0025), passed: topology.boundaryAreasM2.wall > 0.002 },
+    { name: 'Step shoulders are included in the named no-slip wall boundary', value: topology.boundaryAreasM2.wall, expected: 0.0033, relativeError: relativeError(topology.boundaryAreasM2.wall, 0.0033), passed: relativeError(topology.boundaryAreasM2.wall, 0.0033) < 1e-10 },
     { name: 'Generated fluid domain is a connected, conforming tetrahedral volume', value: mesh.tetrahedra.length, expected: mesh.tetrahedra.length, relativeError: 0, passed: topology.interiorFaceCount > 0 && mesh.tetrahedra.length > 0 && mesh.boundaryFaceCounts.inlet > 0 && mesh.boundaryFaceCounts.outlet > 0 },
   ];
   return {
