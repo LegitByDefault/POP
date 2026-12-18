@@ -1,6 +1,7 @@
 import { buildGmshFiniteVolumeTopology, type MetricGmshFluidMesh, type GmshBoundaryFace } from './gmshFluidMesh';
 import { solveTransientTetraEuler, type TransientTetraEulerResult } from './transientTetraEuler';
 import { calculateSuddenExpansionReference } from './geometryLossReferences3D';
+import { calculateRectangularDuctPressureDrop } from './threeDimensionalBenchmarks';
 import type { EulerPrimitive3D } from './tetraEuler';
 
 type Point3 = { id: number; x: number; y: number; z: number };
@@ -164,6 +165,8 @@ export type SuddenExpansionSolverBenchmarkResult = {
   inletTotalPressurePa: number;
   outletTotalPressurePa: number;
   measuredTotalPressureLossPa: number;
+  rawInternalTotalPressureDropPa: number;
+  straightDuctFrictionLossPa: number;
   inletMeanVelocityMps: number;
   outletMeanVelocityMps: number;
   volumetricFlowM3PerS: number;
@@ -183,9 +186,10 @@ export type SuddenExpansionSolverBenchmarkResult = {
 /**
  * First transient flow exercise of the generated expansion mesh.
  *
- * The reported coefficient is deliberately labelled as an uncorrected
- * diagnostic: the short domain still contains straight-wall friction and
- * start-up effects, so it must not yet be treated as a Borda–Carnot validation.
+ * The reported coefficient uses internal total-pressure stations with an
+ * analytical straight-duct friction subtraction. It remains diagnostic: the
+ * transient, short development lengths and slab-averaged stations are not a
+ * fully developed experimental Borda–Carnot validation.
  */
 export function runSuddenExpansionSolverBenchmark3D(
   onProgress?: (progress: SuddenExpansionProgress) => void,
@@ -299,12 +303,27 @@ export function runSuddenExpansionSolverBenchmark3D(
         Math.max(Math.abs(station.massFlowKgPerS), Math.abs(priorFlowSample.stations[index].massFlowKgPerS), 1e-12)
       ))
     : Number.POSITIVE_INFINITY;
-  const measuredTotalPressureLossPa = inletTotalPressurePa - outletTotalPressurePa;
   const outletMassFlowKgPerS = Math.abs(result.boundaryMassFlow.outlet?.averageMassFlowKgPerS ?? 0);
   const inletAreaM2 = topology.boundaryAreasM2.inlet;
   const outletAreaM2 = topology.boundaryAreasM2.outlet;
   const inletMeanVelocityMps = outletMassFlowKgPerS / (initialDensityKgM3 * inletAreaM2);
   const outletMeanVelocityMps = outletMassFlowKgPerS / (initialDensityKgM3 * outletAreaM2);
+  const volumetricFlowM3PerS = outletMassFlowKgPerS / initialDensityKgM3;
+  const upstreamStation = pressureStations[0];
+  const downstreamStation = pressureStations[2];
+  const rawInternalTotalPressureDropPa = upstreamStation.meanTotalPressurePa - downstreamStation.meanTotalPressurePa;
+  // Station centers are x=0.015 m and x=0.045 m. The intervening straight
+  // lengths are 0.005 m upstream (10×10 mm) and 0.025 m downstream (20×10 mm).
+  const upstreamStraightFrictionPa = calculateRectangularDuctPressureDrop({
+    lengthM: 0.005, widthM: 0.01, heightM: 0.01,
+    dynamicViscosityPaS: viscosityPaS, volumetricFlowM3PerS,
+  }).pressureDropPa;
+  const downstreamStraightFrictionPa = calculateRectangularDuctPressureDrop({
+    lengthM: 0.025, widthM: 0.02, heightM: 0.01,
+    dynamicViscosityPaS: viscosityPaS, volumetricFlowM3PerS,
+  }).pressureDropPa;
+  const straightDuctFrictionLossPa = upstreamStraightFrictionPa + downstreamStraightFrictionPa;
+  const measuredTotalPressureLossPa = rawInternalTotalPressureDropPa - straightDuctFrictionLossPa;
   const reference = calculateSuddenExpansionReference({
     upstreamAreaM2: inletAreaM2,
     downstreamAreaM2: outletAreaM2,
@@ -321,8 +340,8 @@ export function runSuddenExpansionSolverBenchmark3D(
   ) / Math.max(reference.lossCoefficientReferencedToUpstreamVelocity, 1e-30);
   const checks = [
     {
-      name: 'Measured expansion loss coefficient agrees with Borda–Carnot reference within 50%',
-      passed: referenceCoefficientRelativeError <= 0.5,
+      name: 'Friction-corrected internal expansion loss coefficient agrees with Borda–Carnot reference within 50%',
+      passed: measuredTotalPressureLossPa > 0 && referenceCoefficientRelativeError <= 0.5,
       value: referenceCoefficientRelativeError,
       limit: 0.5,
     },
@@ -369,8 +388,10 @@ export function runSuddenExpansionSolverBenchmark3D(
     measuredTotalPressureLossPa,
     inletMeanVelocityMps,
     outletMeanVelocityMps,
-    volumetricFlowM3PerS: outletMassFlowKgPerS / initialDensityKgM3,
+    volumetricFlowM3PerS,
     measuredLossCoefficient,
+    rawInternalTotalPressureDropPa,
+    straightDuctFrictionLossPa,
     bordaCarnotReferenceCoefficient: reference.lossCoefficientReferencedToUpstreamVelocity,
     referenceTotalPressureLossPa: reference.irreversibleTotalPressureLossPa,
     maximumMach: result.maximumMach,
