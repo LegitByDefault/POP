@@ -305,8 +305,17 @@ export function runSuddenExpansionSolverBenchmark3D(
         Math.max(Math.abs(station.massFlowKgPerS), Math.abs(priorFlowSample.stations[index].massFlowKgPerS), 1e-12)
       ))
     : Number.POSITIVE_INFINITY;
-  const finalBoundaryFlux = residuals(mesh, topology, result.cellStates, residualOptions);
-  const instantaneousOutletMassFlowKgPerS = Math.abs(finalBoundaryFlux.boundaryMassOutflowByName.get('outlet') ?? 0);
+  // The outlet uses a pressure-reflected ghost state with unchanged density
+  // and velocity, so its Rusanov mass flux is exactly rho * (u dot n) * area.
+  // Evaluate that boundary mass flux directly from the final cell states.
+  const instantaneousOutletMassFlowKgPerS = Math.abs(topology.faces.reduce((sum, face) => {
+    if (face.neighborCell !== null || face.boundaryName !== 'outlet') return sum;
+    const state = result.cellStates[face.ownerCell];
+    const normalVelocity = state.velocityMps.reduce(
+      (velocity, component, axis) => velocity + component * face.outwardNormal[axis], 0,
+    );
+    return sum + state.densityKgM3 * normalVelocity * face.areaM2;
+  }, 0));
   const outletMassFlowKgPerS = Math.abs(result.boundaryMassFlow.outlet?.averageMassFlowKgPerS ?? 0);
   const inletAreaM2 = topology.boundaryAreasM2.inlet;
   const outletAreaM2 = topology.boundaryAreasM2.outlet;
