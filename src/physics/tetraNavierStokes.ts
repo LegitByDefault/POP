@@ -329,6 +329,8 @@ export type WallThermalBoundary3D =
   | { mode: 'isothermal'; temperatureK: number };
 
 export type TetraWallGradientOptions3D = {
+  /** Optional SI cell centroids used to enforce the exact wall-normal no-slip gradient at each wall face. */
+  cellCentersM?: [number, number, number][];
   wallBoundaryNames?: string[];
   wallVelocityMps?: [number, number, number];
   /** Optional per-boundary wall velocities, overriding wallVelocityMps. */
@@ -640,7 +642,48 @@ export function assembleTetraViscousFaceFluxes3D(
     };
     const faceWallVelocity = options.wallVelocityByBoundaryNameMps?.[face.boundaryName ?? ''] ?? wallVelocity;
     const fluxState = isWall ? { ...state, velocityMps: [...faceWallVelocity] as [number, number, number] } : state;
-    const evaluated = evaluateNewtonianViscousFlux3D(fluxState, gradients, transport, face.outwardNormal);
+    let faceGradients = gradients;
+    if (isWall && options.cellCentersM?.[owner]) {
+      const center = options.cellCentersM[owner];
+      const signedDistance = center.reduce(
+        (sum, value, axis) => sum + (value - face.centerM[axis]) * face.outwardNormal[axis], 0,
+      );
+      const distance = Math.abs(signedDistance);
+      if (!Number.isFinite(distance) || distance <= 1e-14) {
+        throw new Error('Wall viscous flux requires a positive owner-centroid-to-face distance.');
+      }
+      // Enforce the exact normal derivative implied by the no-slip face value.
+      // The tangential part remains the limited least-squares reconstruction.
+      const velocityGradientPerS = gradients.velocityGradientPerS.map((row, component) => {
+        const reconstructedNormal = row.reduce((sum, value, axis) => sum + value * face.outwardNormal[axis], 0);
+        const targetNormal = (faceWallVelocity[component] - cellStates[owner].velocityMps[component]) / distance;
+        return row.map((value, axis) =>
+          value + (targetNormal - reconstructedNormal) * face.outwardNormal[axis]
+        ) as [number, number, number];
+      }) as PrimitiveGradients3D['velocityGradientPerS'];
+      let temperatureGradientKPerM = gradients.temperatureGradientKPerM;
+      if ((options.thermalBoundary ?? { mode: 'adiabatic' as const }).mode === 'adiabatic') {
+        const reconstructedNormal = temperatureGradientKPerM.reduce(
+          (sum, value, axis) => sum + value * face.outwardNormal[axis], 0,
+        );
+        temperatureGradientKPerM = temperatureGradientKPerM.map((value, axis) =>
+          value - reconstructedNormal * face.outwardNormal[axis]
+        ) as [number, number, number];
+      } else {
+        const owner = cellStates[owner];
+        const ownerTemperature = owner.pressurePa / (owner.densityKgM3 * 287.05);
+        const targetNormal = ((options.thermalBoundary as { mode: 'isothermal'; temperatureK: number }).temperatureK -
+          ownerTemperature) / distance;
+        const reconstructedNormal = temperatureGradientKPerM.reduce(
+          (sum, value, axis) => sum + value * face.outwardNormal[axis], 0,
+        );
+        temperatureGradientKPerM = temperatureGradientKPerM.map((value, axis) =>
+          value + (targetNormal - reconstructedNormal) * face.outwardNormal[axis]
+        ) as [number, number, number];
+      }
+      faceGradients = { velocityGradientPerS, temperatureGradientKPerM };
+    }
+    const evaluated = evaluateNewtonianViscousFlux3D(fluxState, faceGradients, transport, face.outwardNormal);
     const integrated = evaluated.flux.map(value => value * face.areaM2) as EulerConserved3D;
     integratedFaceFluxes.push(integrated);
     for (let component = 1; component <= 3; component++) {
