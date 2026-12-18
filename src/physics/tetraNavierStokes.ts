@@ -670,8 +670,8 @@ export function assembleTetraViscousFaceFluxes3D(
           value - reconstructedNormal * face.outwardNormal[axis]
         ) as [number, number, number];
       } else {
-        const owner = cellStates[owner];
-        const ownerTemperature = owner.pressurePa / (owner.densityKgM3 * 287.05);
+        const ownerState = cellStates[owner];
+        const ownerTemperature = ownerState.pressurePa / (ownerState.densityKgM3 * 287.05);
         const targetNormal = ((options.thermalBoundary as { mode: 'isothermal'; temperatureK: number }).temperatureK -
           ownerTemperature) / distance;
         const reconstructedNormal = temperatureGradientKPerM.reduce(
