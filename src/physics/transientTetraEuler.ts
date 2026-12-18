@@ -410,6 +410,14 @@ export function solveTransientTetraEuler(
     return cloneState(state);
   });
   const volumes = mesh.tetrahedra.map(cell => cell.volumeM3);
+  const cellCentersM = mesh.tetrahedra.map(cell => {
+    const points = cell.nodeIds.map(id => nodeById.get(id)!);
+    return [
+      points.reduce((sum, point) => sum + point.x, 0) / 4,
+      points.reduce((sum, point) => sum + point.y, 0) / 4,
+      points.reduce((sum, point) => sum + point.z, 0) / 4,
+    ] as [number, number, number];
+  });
   const initialMassKg = states.reduce((sum, state, i) => sum + state.densityKgM3 * volumes[i], 0);
   const sampleTimes = input.sampleTimesS ?? [];
   if (sampleTimes.some((sample, index) =>
@@ -435,7 +443,11 @@ export function solveTransientTetraEuler(
   let maximumWaveSpeedMps = 0;
   let maximumViscousMomentumFluxMagnitude = 0;
   let minimumViscousTimeStepS = Number.POSITIVE_INFINITY;
-  const residualOptions = { gamma, boundaryModes: input.boundaryModes, boundaryStates: input.boundaryStates, boundaryPressuresPa: input.boundaryPressuresPa, viscousTransport: input.viscousTransport, viscousWallOptions: input.viscousWallOptions };
+  const residualOptions = {
+    gamma, boundaryModes: input.boundaryModes, boundaryStates: input.boundaryStates,
+    boundaryPressuresPa: input.boundaryPressuresPa, viscousTransport: input.viscousTransport,
+    viscousWallOptions: { ...input.viscousWallOptions, cellCentersM },
+  };
 
   while (time < input.finalTimeS) {
     const current = residuals(mesh, topology, states, residualOptions);
