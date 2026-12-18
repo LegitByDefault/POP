@@ -184,6 +184,8 @@ export type SuddenExpansionSolverBenchmarkResult = {
   velocityFieldStationarityRelativeChange: number;
   /** Maximum absolute cell static-pressure change between the final two full-field samples. */
   pressureFieldStationarityChangePa: number;
+  boundaryMomentumFluxN: TransientTetraEulerResult['boundaryMomentumFluxN'];
+  netMomentumAccumulationRateN: [number, number, number];
   /** Positive-mass-flux-weighted internal cell-band samples; diagnostic, not exact plane averages. */
   pressureStations: { label: string; xStartM: number; xEndM: number; meanStaticPressurePa: number; meanTotalPressurePa: number; meanVelocityMps: number; massFlowKgPerS: number; cellCount: number }[];
   checks: { name: string; passed: boolean; value: number; limit: number }[];
@@ -471,6 +473,8 @@ export function runSuddenExpansionSolverBenchmark3D(
     flowStationarityRelativeChange,
     velocityFieldStationarityRelativeChange,
     pressureFieldStationarityChangePa,
+    boundaryMomentumFluxN: result.boundaryMomentumFluxN,
+    netMomentumAccumulationRateN: result.netMomentumAccumulationRateN,
     pressureStations,
     checks,
   };
