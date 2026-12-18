@@ -67,6 +67,139 @@ export function rusanovEulerFlux3D(
   };
 }
 
+
+/**
+ * SLAU2 all-speed Euler flux (Shima & Kitamura family).
+ * Convective mass transport and pressure stabilization are split so the
+ * acoustic speed does not act as a blanket momentum-diffusion coefficient
+ * in low-Mach flow. Flux is per unit area, oriented along the face normal.
+ */
+export function slau2EulerFlux3D(
+  left: EulerPrimitive3D,
+  right: EulerPrimitive3D,
+  normal: [number, number, number],
+  gamma = GAS_GAMMA,
+): { flux: EulerConserved3D; maximumWaveSpeedMps: number } {
+  if (!finiteState(left) || !finiteState(right) || !Number.isFinite(gamma) || gamma <= 1 ||
+      normal.length !== 3 || normal.some(value => !Number.isFinite(value))) {
+    throw new RangeError('SLAU2 flux received an invalid state, normal, or heat-capacity ratio.');
+  }
+  if (Math.abs(Math.hypot(...normal) - 1) > 1e-8) {
+    throw new RangeError('Face normal must be a unit vector.');
+  }
+  const normalVelocity = (state: EulerPrimitive3D) =>
+    state.velocityMps.reduce((sum, value, axis) => sum + value * normal[axis], 0);
+  const unL = normalVelocity(left);
+  const unR = normalVelocity(right);
+  const cL = Math.sqrt(gamma * left.pressurePa / left.densityKgM3);
+  const cR = Math.sqrt(gamma * right.pressurePa / right.densityKgM3);
+  const cBar = 0.5 * (cL + cR);
+  const rhoBar = 0.5 * (left.densityKgM3 + right.densityKgM3);
+  const machL = unL / cBar;
+  const machR = unR / cBar;
+  const velocitySquaredL = left.velocityMps.reduce((sum, value) => sum + value * value, 0);
+  const velocitySquaredR = right.velocityMps.reduce((sum, value) => sum + value * value, 0);
+  const machBar = Math.min(1, Math.sqrt(0.5 * (velocitySquaredL + velocitySquaredR)) / cBar);
+  const chi = (1 - machBar) ** 2;
+  const g = -Math.max(Math.min(machL, 0), -1) * Math.min(Math.max(machR, 0), 1);
+  const meanAbsoluteNormalVelocity =
+    (left.densityKgM3 * Math.abs(unL) + right.densityKgM3 * Math.abs(unR)) /
+    (left.densityKgM3 + right.densityKgM3);
+  const meanAbsoluteNormalVelocityPlus =
+    (1 - g) * meanAbsoluteNormalVelocity + g * Math.abs(unL);
+  const meanAbsoluteNormalVelocityMinus =
+    (1 - g) * meanAbsoluteNormalVelocity + g * Math.abs(unR);
+  const massFlux = 0.5 * (
+    left.densityKgM3 * (unL + meanAbsoluteNormalVelocityPlus) +
+    right.densityKgM3 * (unR - meanAbsoluteNormalVelocityMinus) -
+    chi * (right.pressurePa - left.pressurePa) / cBar
+  );
+  const pressureSplitPlus = (mach: number) => Math.abs(mach) >= 1
+    ? 0.5 * (1 + Math.sign(mach))
+    : 0.25 * (mach + 1) ** 2 * (2 - mach);
+  const pressureSplitMinus = (mach: number) => Math.abs(mach) >= 1
+    ? 0.5 * (1 - Math.sign(mach))
+    : 0.25 * (mach - 1) ** 2 * (2 + mach);
+  const pressurePlus = pressureSplitPlus(machL);
+  const pressureMinus = pressureSplitMinus(machR);
+  const meanSpeed = Math.sqrt(0.5 * (velocitySquaredL + velocitySquaredR));
+  const facePressure =
+    0.5 * (left.pressurePa + right.pressurePa) +
+    0.5 * (pressurePlus - pressureMinus) * (left.pressurePa - right.pressurePa) +
+    (pressurePlus + pressureMinus - 1) * meanSpeed * rhoBar * cBar;
+  const upwind = massFlux > 0 ? left : right;
+  const [u, v, w] = upwind.velocityMps;
+  const totalEnergy = upwind.pressurePa / (gamma - 1) +
+    0.5 * upwind.densityKgM3 * (u * u + v * v + w * w);
+  const totalEnthalpy = (totalEnergy + upwind.pressurePa) / upwind.densityKgM3;
+  const flux: EulerConserved3D = [
+    massFlux,
+    massFlux * u + facePressure * normal[0],
+    massFlux * v + facePressure * normal[1],
+    massFlux * w + facePressure * normal[2],
+    massFlux * totalEnthalpy,
+  ];
+  return {
+    flux,
+    maximumWaveSpeedMps: Math.max(Math.abs(unL) + cL, Math.abs(unR) + cR),
+  };
+}
+
+/** Algebraic consistency checks for the all-speed face flux. */
+export function validateSlau2EulerFlux3D(): {
+  passed: boolean;
+  checks: { name: string; passed: boolean; value: number; limit: number }[];
+} {
+  const left: EulerPrimitive3D = {
+    densityKgM3: 1.18, pressurePa: 101325, velocityMps: [1.2, -0.3, 0.15],
+  };
+  const right: EulerPrimitive3D = {
+    densityKgM3: 1.18, pressurePa: 101325, velocityMps: [1.2, -0.3, 0.15],
+  };
+  const normal: [number, number, number] = [0.6, 0.8, 0];
+  const equal = slau2EulerFlux3D(left, right, normal);
+  const expected = physicalNormalFlux(left, normal, GAS_GAMMA);
+  const equalStateError = Math.max(...equal.flux.map((value, i) => Math.abs(value - expected[i])));
+  const forward = slau2EulerFlux3D(left, {
+    densityKgM3: 1.05, pressurePa: 100900, velocityMps: [0.7, 0.1, -0.2],
+  }, normal);
+  const reverse = slau2EulerFlux3D({
+    densityKgM3: 1.05, pressurePa: 100900, velocityMps: [0.7, 0.1, -0.2],
+  }, left, normal.map(value => -value) as [number, number, number]);
+  const orientationError = Math.max(...forward.flux.map((value, i) =>
+    Math.abs(value + reverse.flux[i]) / Math.max(1, Math.abs(value), Math.abs(reverse.flux[i]))
+  ));
+  const pressureDriven = slau2EulerFlux3D(
+    { densityKgM3: 1.2, pressurePa: 101325, velocityMps: [0, 0, 0] },
+    { densityKgM3: 1.2, pressurePa: 101315, velocityMps: [0, 0, 0] },
+    [1, 0, 0],
+  );
+  const checks = [
+    {
+      name: 'Equal states reproduce the physical Euler flux',
+      passed: Number.isFinite(equalStateError) && equalStateError <= 1e-9,
+      value: equalStateError, limit: 1e-9,
+    },
+    {
+      name: 'Swapping face states and reversing the normal reverses the flux',
+      passed: Number.isFinite(orientationError) && orientationError <= 1e-12,
+      value: orientationError, limit: 1e-12,
+    },
+    {
+      name: 'A low-Mach pressure drop drives mass flux in the pressure-gradient direction',
+      passed: Number.isFinite(pressureDriven.flux[0]) && pressureDriven.flux[0] > 0,
+      value: pressureDriven.flux[0], limit: 0,
+    },
+    {
+      name: 'Flux and acoustic CFL speed remain finite and positive',
+      passed: pressureDriven.flux.every(Number.isFinite) &&
+        Number.isFinite(pressureDriven.maximumWaveSpeedMps) && pressureDriven.maximumWaveSpeedMps > 0,
+      value: pressureDriven.maximumWaveSpeedMps, limit: Number.MAX_VALUE,
+    },
+  ];
+  return { passed: checks.every(check => check.passed), checks };
+}
+
 /**
  * Evaluate semi-discrete, cell-integrated 3D Euler flux balances on an SI
  * tetrahedral mesh. Boundary faces use transmissive states unless a named
