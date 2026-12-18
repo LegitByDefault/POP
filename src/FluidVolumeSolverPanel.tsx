@@ -153,7 +153,7 @@ export default function FluidVolumeSolverPanel({ ambientPressureKPa }: { ambient
     if (expansionWorkerRef.current) return;
     setError('');
     setSuddenExpansionResult(null);
-    setSuddenExpansionProgress({ phase: 'Starting sudden-expansion solver', timeS: 0, finalTimeS: 0.0002, steps: 0, maximumSteps: 200000 });
+    setSuddenExpansionProgress({ phase: 'Starting sudden-expansion solver', timeS: 0, finalTimeS: 0.002, steps: 0, maximumSteps: 200000 });
     setSuddenExpansionRunning(true);
     const worker = new Worker(new URL('./workers/suddenExpansionBenchmark.worker.ts', import.meta.url), { type: 'module' });
     expansionWorkerRef.current = worker;
@@ -360,12 +360,13 @@ export default function FluidVolumeSolverPanel({ ambientPressureKPa }: { ambient
       <p className="subtle"><strong>INTERNAL PRESSURE STATIONS</strong> · positive-mass-flux-weighted cell-band averages, away from the open boundaries; diagnostic samples, not exact plane averages.</p>
       {suddenExpansionResult.pressureStations.map(station => <div className="metric" key={'sudden-expansion-station-' + station.label}><span>{station.label} · x {format(station.xStartM, 3)}–{format(station.xEndM, 3)} m · {station.cellCount} cells</span><b>p {format(station.meanStaticPressurePa, 3)} Pa · p₀ {format(station.meanTotalPressurePa, 3)} Pa · |V| {format(station.meanVelocityMps, 5)} m/s · ṁ {format(station.massFlowKgPerS, 8)} kg/s</b></div>)}
       <div className="metric"><span>Inlet / outlet total pressure</span><b>{format(suddenExpansionResult.inletTotalPressurePa, 5)} / {format(suddenExpansionResult.outletTotalPressurePa, 5)} Pa</b></div>
-      <div className="metric"><span>Measured total-pressure loss / wall shear</span><b>{format(suddenExpansionResult.measuredTotalPressureLossPa, 5)} Pa · {format(suddenExpansionResult.wallShearPa, 6)} Pa</b></div>
+      <div className="metric"><span>Raw internal p₀ drop / straight-duct friction correction</span><b>{format(suddenExpansionResult.rawInternalTotalPressureDropPa, 5)} / {format(suddenExpansionResult.straightDuctFrictionLossPa, 5)} Pa</b></div>
+      <div className="metric"><span>Friction-corrected internal expansion loss / wall shear</span><b>{format(suddenExpansionResult.measuredTotalPressureLossPa, 5)} Pa · {format(suddenExpansionResult.wallShearPa, 6)} Pa</b></div>
       <div className="metric"><span>Measured / Borda–Carnot loss coefficient</span><b>{format(suddenExpansionResult.measuredLossCoefficient, 5)} / {format(suddenExpansionResult.bordaCarnotReferenceCoefficient, 5)}</b></div>
       <div className="metric"><span>Reference loss at simulated inlet velocity</span><b>{format(suddenExpansionResult.referenceTotalPressureLossPa, 5)} Pa</b></div>
       <div className="metric"><span>Relative mass-balance error</span><b>{format(suddenExpansionResult.massBalanceRelativeError * 100, 5)}%</b></div>
       {suddenExpansionResult.checks.map((check, index) => <div className="metric" key={'sudden-expansion-solver-' + index}><span>{check.name}</span><b>{check.passed ? 'PASS' : 'FAIL'} · {format(check.value, 7)}</b></div>)}
-      <p className="subtle">Preliminary transient diagnostic only. The displayed loss coefficient is not yet a validated Borda–Carnot comparison: it includes startup and straight-wall friction, and the short downstream section may not reach a fully mixed state. Mesh/time refinement and friction-separated pressure sampling are still required before this geometry-loss milestone can pass.</p>
+      <p className="subtle">Preliminary transient diagnostic only. The displayed coefficient now uses the internal upstream/downstream total-pressure stations, subtracts analytical laminar friction for the straight duct lengths between their centers, and compares the remainder with Borda–Carnot. The station values remain mass-flux-weighted cell-band averages rather than exact plane integrals; startup, profile development and downstream mixing are not yet independently validated.</p>
     </>}
     <button onClick={runDuctReferenceValidation}>Run analytical 3D rectangular-duct reference checks</button>
     <button onClick={runDuctSolver3DValidation} disabled={ductBenchmarkRunning}>Run pressure-driven 3D tetrahedral duct benchmark</button>
