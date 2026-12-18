@@ -15,7 +15,7 @@ import { validatePlanarCouetteBenchmark, validatePlanarPoiseuilleBenchmark, type
 import { validateRectangularDuctPressureDropReference } from './physics/threeDimensionalBenchmarks';
 import { validateTetraCouetteWallShear3D } from './physics/wallShearBenchmarks3D';
 import { validateTetraRectangularDuctPressureDrop3D, type DuctBenchmarkProgress } from './physics/rectangularDuctSolverBenchmark3D';
-import { validateSuddenExpansionGeometry3D } from './physics/suddenExpansionGeometry3D';
+import { validateSuddenExpansionGeometry3D, type SuddenExpansionProgress, type SuddenExpansionSolverBenchmarkResult } from './physics/suddenExpansionGeometry3D';
 
 type LengthUnit = 'm' | 'cm' | 'mm';
 const scaleForUnit: Record<LengthUnit, number> = { m: 1, cm: 0.01, mm: 0.001 };
@@ -24,6 +24,7 @@ const format = (value: number, digits = 5) => value.toLocaleString(undefined, { 
 export default function FluidVolumeSolverPanel({ ambientPressureKPa }: { ambientPressureKPa: number }) {
   const fileRef = useRef<HTMLInputElement>(null);
   const ductWorkerRef = useRef<Worker | null>(null);
+  const expansionWorkerRef = useRef<Worker | null>(null);
   const [fileName, setFileName] = useState('');
   const [nativeMesh, setNativeMesh] = useState<GmshFluidMesh | null>(null);
   const [metricMesh, setMetricMesh] = useState<MetricGmshFluidMesh | null>(null);
@@ -48,6 +49,9 @@ export default function FluidVolumeSolverPanel({ ambientPressureKPa }: { ambient
   const [ductBenchmarkProgress, setDuctBenchmarkProgress] = useState<DuctBenchmarkProgress | null>(null);
   const [ductBenchmarkRunning, setDuctBenchmarkRunning] = useState(false);
   const [suddenExpansionGeometry, setSuddenExpansionGeometry] = useState<ReturnType<typeof validateSuddenExpansionGeometry3D> | null>(null);
+  const [suddenExpansionResult, setSuddenExpansionResult] = useState<SuddenExpansionSolverBenchmarkResult | null>(null);
+  const [suddenExpansionProgress, setSuddenExpansionProgress] = useState<SuddenExpansionProgress | null>(null);
+  const [suddenExpansionRunning, setSuddenExpansionRunning] = useState(false);
 
   const runSolverValidation = () => {
     try {
@@ -144,6 +148,50 @@ export default function FluidVolumeSolverPanel({ ambientPressureKPa }: { ambient
     setError('3D duct benchmark cancelled.');
   };
 
+
+  const runSuddenExpansionSolver = () => {
+    if (expansionWorkerRef.current) return;
+    setError('');
+    setSuddenExpansionResult(null);
+    setSuddenExpansionProgress({ phase: 'Starting sudden-expansion solver', timeS: 0, finalTimeS: 0.0002, steps: 0, maximumSteps: 200000 });
+    setSuddenExpansionRunning(true);
+    const worker = new Worker(new URL('./workers/suddenExpansionBenchmark.worker.ts', import.meta.url), { type: 'module' });
+    expansionWorkerRef.current = worker;
+    const finish = () => {
+      worker.terminate();
+      expansionWorkerRef.current = null;
+      setSuddenExpansionRunning(false);
+    };
+    worker.onmessage = (event: MessageEvent) => {
+      const message = event.data as { type: string; progress?: SuddenExpansionProgress; result?: SuddenExpansionSolverBenchmarkResult; message?: string };
+      if (message.type === 'progress' && message.progress) {
+        setSuddenExpansionProgress(message.progress);
+      } else if (message.type === 'result' && message.result) {
+        setSuddenExpansionResult(message.result);
+        setError(message.result.passed ? '' : 'The preliminary 3D sudden-expansion solver checks did not all pass.');
+        setSuddenExpansionProgress(null);
+        finish();
+      } else if (message.type === 'error') {
+        setError(message.message ?? '3D sudden-expansion solver benchmark could not complete.');
+        setSuddenExpansionProgress(null);
+        finish();
+      }
+    };
+    worker.onerror = event => {
+      setError(event.message || '3D sudden-expansion benchmark worker failed.');
+      setSuddenExpansionProgress(null);
+      finish();
+    };
+    worker.postMessage({ type: 'run' });
+  };
+
+  const cancelSuddenExpansionSolver = () => {
+    expansionWorkerRef.current?.terminate();
+    expansionWorkerRef.current = null;
+    setSuddenExpansionRunning(false);
+    setSuddenExpansionProgress(null);
+    setError('Sudden-expansion benchmark cancelled.');
+  };
 
   const runWallShear3DValidation = () => {
     try {
@@ -294,6 +342,26 @@ export default function FluidVolumeSolverPanel({ ambientPressureKPa }: { ambient
       <div className="metric"><span>Fluid volume</span><b>{format(suddenExpansionGeometry.totalVolumeM3, 9)} m³</b></div>
       {suddenExpansionGeometry.checks.map((check, index) => <div className="metric" key={'sudden-expansion-geometry-' + index}><span>{check.name}</span><b>{check.passed ? 'PASS' : 'FAIL'} · {format(check.value, 9)} / {format(check.expected, 9)}</b></div>)}
       <p className="subtle">This checks the conforming tetrahedral geometry, 2:1 aperture-area ratio, volume, and explicit step-shoulder wall tagging. It is a geometry/topology check only; it does not yet validate simulated expansion pressure loss.</p>
+    </>}
+    <button onClick={runSuddenExpansionSolver} disabled={suddenExpansionRunning}>Run 3D tetrahedral sudden-expansion flow benchmark</button>
+    {suddenExpansionRunning && suddenExpansionProgress && <>
+      <div className="metric"><span>Expansion benchmark phase</span><b>{suddenExpansionProgress.phase}</b></div>
+      <div className="metric"><span>Solver steps</span><b>{format(suddenExpansionProgress.steps, 0)} · max {format(suddenExpansionProgress.maximumSteps, 0)}</b></div>
+      <div className="metric"><span>Simulation time</span><b>{format(suddenExpansionProgress.timeS * 1000, 5)} / {format(suddenExpansionProgress.finalTimeS * 1000, 5)} ms</b></div>
+      <button onClick={cancelSuddenExpansionSolver}>Cancel expansion benchmark</button>
+    </>}
+    {suddenExpansionResult && <>
+      <div className="metric"><span>3D tetrahedral sudden-expansion flow</span><b>{suddenExpansionResult.passed ? 'PASS' : 'FAIL'} · {suddenExpansionResult.checks.filter(check => check.passed).length}/{suddenExpansionResult.checks.length} checks</b></div>
+      <div className="metric"><span>Mesh / steps / simulated time</span><b>{format(suddenExpansionResult.tetrahedra, 0)} tets · {format(suddenExpansionResult.steps, 0)} · {format(suddenExpansionResult.timeS * 1000, 5)} ms</b></div>
+      <div className="metric"><span>Inlet / outlet mean velocity</span><b>{format(suddenExpansionResult.inletMeanVelocityMps, 5)} / {format(suddenExpansionResult.outletMeanVelocityMps, 5)} m/s</b></div>
+      <div className="metric"><span>Volumetric flow / maximum Mach</span><b>{format(suddenExpansionResult.volumetricFlowM3PerS, 8)} m³/s · {format(suddenExpansionResult.maximumMach, 5)}</b></div>
+      <div className="metric"><span>Inlet / outlet total pressure</span><b>{format(suddenExpansionResult.inletTotalPressurePa, 5)} / {format(suddenExpansionResult.outletTotalPressurePa, 5)} Pa</b></div>
+      <div className="metric"><span>Measured total-pressure loss / wall shear</span><b>{format(suddenExpansionResult.measuredTotalPressureLossPa, 5)} Pa · {format(suddenExpansionResult.wallShearPa, 6)} Pa</b></div>
+      <div className="metric"><span>Measured / Borda–Carnot loss coefficient</span><b>{format(suddenExpansionResult.measuredLossCoefficient, 5)} / {format(suddenExpansionResult.bordaCarnotReferenceCoefficient, 5)}</b></div>
+      <div className="metric"><span>Reference loss at simulated inlet velocity</span><b>{format(suddenExpansionResult.referenceTotalPressureLossPa, 5)} Pa</b></div>
+      <div className="metric"><span>Relative mass-balance error</span><b>{format(suddenExpansionResult.massBalanceRelativeError * 100, 5)}%</b></div>
+      {suddenExpansionResult.checks.map((check, index) => <div className="metric" key={'sudden-expansion-solver-' + index}><span>{check.name}</span><b>{check.passed ? 'PASS' : 'FAIL'} · {format(check.value, 7)}</b></div>)}
+      <p className="subtle">Preliminary transient diagnostic only. The displayed loss coefficient is not yet a validated Borda–Carnot comparison: it includes startup and straight-wall friction, and the short downstream section may not reach a fully mixed state. Mesh/time refinement and friction-separated pressure sampling are still required before this geometry-loss milestone can pass.</p>
     </>}
     <button onClick={runDuctReferenceValidation}>Run analytical 3D rectangular-duct reference checks</button>
     <button onClick={runDuctSolver3DValidation} disabled={ductBenchmarkRunning}>Run pressure-driven 3D tetrahedral duct benchmark</button>
