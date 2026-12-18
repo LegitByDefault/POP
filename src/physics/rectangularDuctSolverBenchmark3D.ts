@@ -112,7 +112,7 @@ export function validateTetraRectangularDuctPressureDrop3D(
     pressureDropRelativeError: number; wallShearRelativeError: number;
     massBalanceRelativeError: number;
   }[];
-  timeStepRuns: { cfl: number; steps: number; pressureDropPa: number; wallShearPa: number; volumetricFlowM3PerS: number; combinedRelativeDifference: number }[];
+  timeStepRuns: { cfl: number; steps: number; pressureDropPa: number; wallShearPa: number; volumetricFlowM3PerS: number; combinedRelativeDifference: number; stateRelativeDifference: number; transientStateChange: number }[];
   checks: { name: string; passed: boolean; value: number; limit: number }[];
 } {
   const lengthM = 0.05, widthM = 0.02, heightM = 0.01;
@@ -188,6 +188,7 @@ export function validateTetraRectangularDuctPressureDrop3D(
     densityKgM3: (0.5 * (inletPressurePa + outletPressurePa)) / (gasConstant * temperatureK),
     pressurePa: 0.5 * (inletPressurePa + outletPressurePa), velocityMps: [0,0,0],
   }));
+  const timeStepStateRuns: EulerPrimitive3D[][] = [];
   const timeStepRuns = timeStepCfls.map(cfl => {
     const result = solveTransientTetraEuler(timeStepMesh, timeStepTopology, timeStepInitial, {
       finalTimeS: simulationDurationS, cfl, viscousCfl: cfl, gamma, maximumSteps: 200000,
@@ -209,14 +210,42 @@ export function validateTetraRectangularDuctPressureDrop3D(
       const right = { ...left, pressurePa: outletPressurePa };
       return sum + rusanovEulerFlux3D(left, right, face.outwardNormal, gamma).flux[0] * face.areaM2;
     }, 0);
+    const initialDensity = timeStepInitial[0].densityKgM3;
+    const initialPressure = timeStepInitial[0].pressurePa;
+    const soundSpeed = Math.sqrt(gamma * initialPressure / initialDensity);
+    const transientStateChange = Math.sqrt(result.cellStates.reduce((sum, state, cell) => {
+      const initial = timeStepInitial[cell];
+      const terms = [
+        (state.densityKgM3 - initial.densityKgM3) / initialDensity,
+        (state.pressurePa - initial.pressurePa) / initialPressure,
+        ...state.velocityMps.map(value => value / soundSpeed),
+      ];
+      return sum + terms.reduce((total, value) => total + value * value, 0);
+    }, 0) / (result.cellStates.length * 5));
+    timeStepStateRuns.push(result.cellStates);
     return {
       cfl, steps: result.steps, pressureDropPa, wallShearPa,
       volumetricFlowM3PerS: Math.abs(finalMassFlow) / outletDensity,
-      combinedRelativeDifference: 0,
+      combinedRelativeDifference: 0, stateRelativeDifference: 0, transientStateChange,
     };
   });
   const fineTimeStep = timeStepRuns[timeStepRuns.length - 1];
-  for (const run of timeStepRuns) {
+  const fineDensityScale = timeStepInitial[0].densityKgM3;
+  const finePressureScale = timeStepInitial[0].pressurePa;
+  const fineSoundSpeed = Math.sqrt(gamma * finePressureScale / fineDensityScale);
+  const fineStates = timeStepStateRuns[timeStepStateRuns.length - 1];
+  const stateDifference = (states: EulerPrimitive3D[]) => Math.sqrt(states.reduce((sum, state, cell) => {
+    const reference = fineStates[cell];
+    const terms = [
+      (state.densityKgM3 - reference.densityKgM3) / fineDensityScale,
+      (state.pressurePa - reference.pressurePa) / finePressureScale,
+      ...state.velocityMps.map((value, axis) => (value - reference.velocityMps[axis]) / fineSoundSpeed),
+    ];
+    return sum + terms.reduce((total, value) => total + value * value, 0);
+  }, 0) / (states.length * 5));
+  for (let index = 0; index < timeStepRuns.length; index++) {
+    const run = timeStepRuns[index];
+    run.stateRelativeDifference = stateDifference(timeStepStateRuns[index]);
     run.combinedRelativeDifference = Math.max(
       Math.abs(run.pressureDropPa - fineTimeStep.pressureDropPa) / Math.max(Math.abs(fineTimeStep.pressureDropPa), 1e-30),
       Math.abs(run.wallShearPa - fineTimeStep.wallShearPa) / Math.max(Math.abs(fineTimeStep.wallShearPa), 1e-30),
@@ -224,6 +253,8 @@ export function validateTetraRectangularDuctPressureDrop3D(
     );
   }
   const maximumTimeStepDifference = Math.max(...timeStepRuns.map(run => run.combinedRelativeDifference));
+  const maximumStateDifference = Math.max(...timeStepRuns.map(run => run.stateRelativeDifference));
+  const minimumTransientStateChange = Math.min(...timeStepRuns.map(run => run.transientStateChange));
   const timeStepCountsIncrease = timeStepRuns.slice(1).every((run, index) => run.steps > timeStepRuns[index].steps);
   const meshErrorsDecrease = meshRuns.slice(1).every((run, index) =>
     run.pressureDropRelativeError < meshRuns[index].pressureDropRelativeError
@@ -239,6 +270,8 @@ export function validateTetraRectangularDuctPressureDrop3D(
     { name: 'Pressure-drop error decreases at every mesh-refinement level', passed: meshErrorsDecrease, value: finest.pressureDropRelativeError, limit: meshRuns[0].pressureDropRelativeError },
     { name: 'Wall-shear error decreases at every mesh-refinement level', passed: meshShearErrorsDecrease, value: finest.wallShearRelativeError, limit: meshRuns[0].wallShearRelativeError },
     { name: 'Fixed-mesh time-step refinement remains within 0.5% of the finest-step result', passed: timeStepCountsIncrease && maximumTimeStepDifference <= 0.005, value: maximumTimeStepDifference, limit: 0.005 },
+    { name: 'Full tetrahedral state converges within 0.5% of the finest time step', passed: maximumStateDifference <= 0.005, value: maximumStateDifference, limit: 0.005 },
+    { name: 'Time-step study captures a non-trivial transient from the initial state', passed: minimumTransientStateChange > 1e-10, value: minimumTransientStateChange, limit: 1e-10 },
   ];
   return { passed: checks.every(check=>check.passed), meshRuns, timeStepRuns, checks };
 }
