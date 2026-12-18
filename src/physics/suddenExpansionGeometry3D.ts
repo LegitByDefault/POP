@@ -1,4 +1,7 @@
 import { buildGmshFiniteVolumeTopology, type MetricGmshFluidMesh, type GmshBoundaryFace } from './gmshFluidMesh';
+import { solveTransientTetraEuler, type TransientTetraEulerResult } from './transientTetraEuler';
+import { calculateSuddenExpansionReference } from './geometryLossReferences3D';
+import type { EulerPrimitive3D } from './tetraEuler';
 
 type Point3 = { id: number; x: number; y: number; z: number };
 const faceKey = (ids: number[]) => [...ids].sort((a, b) => a - b).join(':');
@@ -139,6 +142,156 @@ export function validateSuddenExpansionGeometry3D(): {
     tetrahedra: mesh.tetrahedra.length,
     nodes: mesh.nodes.length,
     totalVolumeM3: mesh.totalVolumeM3,
+    checks,
+  };
+}
+
+
+export type SuddenExpansionProgress = {
+  phase: string;
+  timeS: number;
+  finalTimeS: number;
+  steps: number;
+  maximumSteps: number;
+};
+
+export type SuddenExpansionSolverBenchmarkResult = {
+  passed: boolean;
+  tetrahedra: number;
+  steps: number;
+  timeS: number;
+  inletTotalPressurePa: number;
+  outletTotalPressurePa: number;
+  measuredTotalPressureLossPa: number;
+  inletMeanVelocityMps: number;
+  outletMeanVelocityMps: number;
+  volumetricFlowM3PerS: number;
+  measuredLossCoefficient: number;
+  bordaCarnotReferenceCoefficient: number;
+  referenceTotalPressureLossPa: number;
+  maximumMach: number;
+  massBalanceRelativeError: number;
+  wallShearPa: number;
+  checks: { name: string; passed: boolean; value: number; limit: number }[];
+};
+
+/**
+ * First transient flow exercise of the generated expansion mesh.
+ *
+ * The reported coefficient is deliberately labelled as an uncorrected
+ * diagnostic: the short domain still contains straight-wall friction and
+ * start-up effects, so it must not yet be treated as a Borda–Carnot validation.
+ */
+export function runSuddenExpansionSolverBenchmark3D(
+  onProgress?: (progress: SuddenExpansionProgress) => void,
+): SuddenExpansionSolverBenchmarkResult {
+  const mesh = makeSuddenExpansionMesh3D();
+  const topology = buildGmshFiniteVolumeTopology(mesh);
+  const temperatureK = 293.15;
+  const gasConstant = 287.05;
+  const gamma = 1.4;
+  const viscosityPaS = 1.8e-5;
+  const inletPressurePa = 101425;
+  const outletPressurePa = 101325;
+  const initialPressurePa = 0.5 * (inletPressurePa + outletPressurePa);
+  const initialDensityKgM3 = initialPressurePa / (gasConstant * temperatureK);
+  const initialStates = mesh.tetrahedra.map((): EulerPrimitive3D => ({
+    densityKgM3: initialDensityKgM3,
+    pressurePa: initialPressurePa,
+    velocityMps: [0, 0, 0],
+  }));
+  const finalTimeS = 0.0002;
+  const result: TransientTetraEulerResult = solveTransientTetraEuler(
+    mesh, topology, initialStates, {
+      finalTimeS, cfl: 0.16, viscousCfl: 0.16, gamma, maximumSteps: 200000,
+      onProgress: progress => onProgress?.({ ...progress, phase: '3D sudden-expansion transient' }),
+      boundaryModes: { inlet: 'transmissive', outlet: 'transmissive', wall: 'slip-wall' },
+      boundaryPressuresPa: { inlet: inletPressurePa, outlet: outletPressurePa },
+      viscousTransport: { dynamicViscosityPaS: viscosityPaS, thermalConductivityWPerMK: 0 },
+      viscousWallOptions: {
+        wallBoundaryNames: ['wall'],
+        zeroGradientBoundaryNames: ['inlet', 'outlet'],
+        thermalBoundary: { mode: 'adiabatic' },
+      },
+    },
+  );
+  const boundaryTotalPressure = (name: 'inlet' | 'outlet') => {
+    let area = 0;
+    let pressureIntegral = 0;
+    for (const face of topology.faces) {
+      if (face.neighborCell !== null || face.boundaryName !== name) continue;
+      const state = result.cellStates[face.ownerCell];
+      const speedSquared = state.velocityMps.reduce((sum, value) => sum + value * value, 0);
+      const totalPressure = state.pressurePa + 0.5 * state.densityKgM3 * speedSquared;
+      area += face.areaM2;
+      pressureIntegral += totalPressure * face.areaM2;
+    }
+    return area > 0 ? pressureIntegral / area : Number.NaN;
+  };
+  const inletTotalPressurePa = boundaryTotalPressure('inlet');
+  const outletTotalPressurePa = boundaryTotalPressure('outlet');
+  const measuredTotalPressureLossPa = inletTotalPressurePa - outletTotalPressurePa;
+  const outletMassFlowKgPerS = Math.abs(result.boundaryMassFlow.outlet?.averageMassFlowKgPerS ?? 0);
+  const inletAreaM2 = topology.boundaryAreasM2.inlet;
+  const outletAreaM2 = topology.boundaryAreasM2.outlet;
+  const inletMeanVelocityMps = outletMassFlowKgPerS / (initialDensityKgM3 * inletAreaM2);
+  const outletMeanVelocityMps = outletMassFlowKgPerS / (initialDensityKgM3 * outletAreaM2);
+  const reference = calculateSuddenExpansionReference({
+    upstreamAreaM2: inletAreaM2,
+    downstreamAreaM2: outletAreaM2,
+    upstreamMeanVelocityMps: inletMeanVelocityMps,
+    densityKgM3: initialDensityKgM3,
+  });
+  const measuredLossCoefficient = measuredTotalPressureLossPa /
+    Math.max(reference.upstreamDynamicPressurePa, 1e-30);
+  const massBalanceRelativeError = Math.abs(result.massBalanceErrorKg) /
+    Math.max(result.initialMassKg, 1e-30);
+  const wallShearPa = result.boundaryWallShearPa?.wall?.areaWeightedMeanPa ?? Number.NaN;
+  const checks = [
+    {
+      name: 'Transient tetrahedral expansion solve reaches its requested physical time',
+      passed: Math.abs(result.timeS - finalTimeS) <= 1e-12,
+      value: result.timeS,
+      limit: finalTimeS,
+    },
+    {
+      name: 'Expansion flow produces finite positive through-flow',
+      passed: Number.isFinite(inletMeanVelocityMps) && inletMeanVelocityMps > 0 &&
+        Number.isFinite(outletMeanVelocityMps) && outletMeanVelocityMps > 0,
+      value: outletMassFlowKgPerS,
+      limit: 0,
+    },
+    {
+      name: 'Transient global mass balance remains within 2%',
+      passed: massBalanceRelativeError < 0.02,
+      value: massBalanceRelativeError,
+      limit: 0.02,
+    },
+    {
+      name: 'Boundary total-pressure and loss-coefficient diagnostics are finite',
+      passed: Number.isFinite(inletTotalPressurePa) && Number.isFinite(outletTotalPressurePa) &&
+        Number.isFinite(measuredLossCoefficient) && Number.isFinite(wallShearPa),
+      value: measuredLossCoefficient,
+      limit: Number.POSITIVE_INFINITY,
+    },
+  ];
+  return {
+    passed: checks.every(check => check.passed),
+    tetrahedra: mesh.tetrahedra.length,
+    steps: result.steps,
+    timeS: result.timeS,
+    inletTotalPressurePa,
+    outletTotalPressurePa,
+    measuredTotalPressureLossPa,
+    inletMeanVelocityMps,
+    outletMeanVelocityMps,
+    volumetricFlowM3PerS: outletMassFlowKgPerS / initialDensityKgM3,
+    measuredLossCoefficient,
+    bordaCarnotReferenceCoefficient: reference.lossCoefficientReferencedToUpstreamVelocity,
+    referenceTotalPressureLossPa: reference.irreversibleTotalPressureLossPa,
+    maximumMach: result.maximumMach,
+    massBalanceRelativeError,
+    wallShearPa,
     checks,
   };
 }
