@@ -351,7 +351,7 @@ export default function FluidVolumeSolverPanel({ ambientPressureKPa }: { ambient
       <button onClick={cancelSuddenExpansionSolver}>Cancel expansion benchmark</button>
     </>}
     {suddenExpansionResult && <>
-      <div className="metric"><span>3D tetrahedral sudden-expansion flow</span><b>{suddenExpansionResult.passed ? 'PASS' : 'FAIL'} · {suddenExpansionResult.checks.filter(check => check.passed).length}/{suddenExpansionResult.checks.length} checks</b></div>
+      <div className="metric"><span>3D tetrahedral sudden-expansion diagnostic</span><b>{suddenExpansionResult.passed ? 'PASS' : 'FAIL'} · {suddenExpansionResult.checks.filter(check => check.passed).length}/{suddenExpansionResult.checks.length} checks</b></div>
       <div className="metric"><span>Mesh / steps / simulated time</span><b>{format(suddenExpansionResult.tetrahedra, 0)} tets · {format(suddenExpansionResult.steps, 0)} · {format(suddenExpansionResult.timeS * 1000, 5)} ms</b></div>
       <div className="metric"><span>Inlet / outlet mean velocity</span><b>{format(suddenExpansionResult.inletMeanVelocityMps, 5)} / {format(suddenExpansionResult.outletMeanVelocityMps, 5)} m/s</b></div>
       <div className="metric"><span>Volumetric flow / maximum Mach</span><b>{format(suddenExpansionResult.volumetricFlowM3PerS, 8)} m³/s · {format(suddenExpansionResult.maximumMach, 5)}</b></div>
