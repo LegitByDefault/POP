@@ -177,6 +177,8 @@ export type SuddenExpansionSolverBenchmarkResult = {
   massBalanceRelativeError: number;
   wallShearPa: number;
   outletMassFlowKgPerS: number;
+  instantaneousOutletMassFlowKgPerS: number;
+  flowConsistencyRelativeError: number;
   flowStationarityRelativeChange: number;
   /** Positive-mass-flux-weighted internal cell-band samples; diagnostic, not exact plane averages. */
   pressureStations: { label: string; xStartM: number; xEndM: number; meanStaticPressurePa: number; meanTotalPressurePa: number; meanVelocityMps: number; massFlowKgPerS: number; cellCount: number }[];
@@ -303,12 +305,25 @@ export function runSuddenExpansionSolverBenchmark3D(
         Math.max(Math.abs(station.massFlowKgPerS), Math.abs(priorFlowSample.stations[index].massFlowKgPerS), 1e-12)
       ))
     : Number.POSITIVE_INFINITY;
+  const finalBoundaryFlux = residuals(mesh, topology, result.cellStates, residualOptions);
+  const instantaneousOutletMassFlowKgPerS = Math.abs(finalBoundaryFlux.boundaryMassOutflowByName.get('outlet') ?? 0);
   const outletMassFlowKgPerS = Math.abs(result.boundaryMassFlow.outlet?.averageMassFlowKgPerS ?? 0);
   const inletAreaM2 = topology.boundaryAreasM2.inlet;
   const outletAreaM2 = topology.boundaryAreasM2.outlet;
-  const inletMeanVelocityMps = outletMassFlowKgPerS / (initialDensityKgM3 * inletAreaM2);
-  const outletMeanVelocityMps = outletMassFlowKgPerS / (initialDensityKgM3 * outletAreaM2);
-  const volumetricFlowM3PerS = outletMassFlowKgPerS / initialDensityKgM3;
+  // Use the final internal station flux, not a run-averaged boundary flux,
+  // for the reference velocity. The latter includes startup mass storage.
+  const internalStationMassFlowKgPerS = 0.5 * (
+    Math.abs(pressureStations[0].massFlowKgPerS) + Math.abs(pressureStations[2].massFlowKgPerS)
+  );
+  const inletMeanVelocityMps = internalStationMassFlowKgPerS / (initialDensityKgM3 * inletAreaM2);
+  const outletMeanVelocityMps = internalStationMassFlowKgPerS / (initialDensityKgM3 * outletAreaM2);
+  const volumetricFlowM3PerS = internalStationMassFlowKgPerS / initialDensityKgM3;
+  const flowConsistencyRelativeError = Math.max(
+    Math.abs(pressureStations[0].massFlowKgPerS - pressureStations[2].massFlowKgPerS) /
+      Math.max(Math.abs(pressureStations[0].massFlowKgPerS), Math.abs(pressureStations[2].massFlowKgPerS), 1e-12),
+    Math.abs(Math.abs(pressureStations[2].massFlowKgPerS) - instantaneousOutletMassFlowKgPerS) /
+      Math.max(Math.abs(pressureStations[2].massFlowKgPerS), instantaneousOutletMassFlowKgPerS, 1e-12),
+  );
   const upstreamStation = pressureStations[0];
   const downstreamStation = pressureStations[2];
   const rawInternalTotalPressureDropPa = upstreamStation.meanTotalPressurePa - downstreamStation.meanTotalPressurePa;
@@ -339,6 +354,12 @@ export function runSuddenExpansionSolverBenchmark3D(
     measuredLossCoefficient - reference.lossCoefficientReferencedToUpstreamVelocity,
   ) / Math.max(reference.lossCoefficientReferencedToUpstreamVelocity, 1e-30);
   const checks = [
+    {
+      name: 'Final internal station flow agrees with the instantaneous outlet boundary flux within 2%',
+      passed: Number.isFinite(flowConsistencyRelativeError) && flowConsistencyRelativeError <= 0.02,
+      value: flowConsistencyRelativeError,
+      limit: 0.02,
+    },
     {
       name: 'Friction-corrected internal expansion loss coefficient agrees with Borda–Carnot reference within 50%',
       passed: measuredTotalPressureLossPa > 0 && referenceCoefficientRelativeError <= 0.5,
@@ -398,6 +419,8 @@ export function runSuddenExpansionSolverBenchmark3D(
     massBalanceRelativeError,
     wallShearPa,
     outletMassFlowKgPerS,
+    instantaneousOutletMassFlowKgPerS,
+    flowConsistencyRelativeError,
     flowStationarityRelativeChange,
     pressureStations,
     checks,
