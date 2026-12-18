@@ -661,6 +661,11 @@ export function validateTransientTetraEuler(): { passed: boolean; checks: { name
     pressureBoundaryInterior, pressureBoundaryGhost, [1, 0, 0], DEFAULT_GAMMA,
   ).flux[1];
   const pressureBoundaryFaceErrorPa = Math.abs(pressureBoundaryFaceFlux - pressureBoundaryTargetPa);
+  const momentumBudgetClosureErrorN = Math.max(...[0, 1, 2].map(axis => {
+    const euler = Object.values(coupled.boundaryMomentumFluxN.euler).reduce((sum, value) => sum + value[axis], 0);
+    const viscous = Object.values(coupled.boundaryMomentumFluxN.viscous).reduce((sum, value) => sum + value[axis], 0);
+    return Math.abs(coupled.netMomentumAccumulationRateN[axis] + euler - viscous);
+  }));
   const checks = [
     { name: 'Pressure-only ghost reflection imposes the requested face pressure', passed: pressureBoundaryFaceErrorPa < 1e-8, value: pressureBoundaryFaceErrorPa, limit: 1e-8 },
     { name: 'Time integration reaches the requested physical time', passed: Math.abs(closed.timeS - 1e-4) < 1e-15 && closed.steps > 0, value: closed.timeS, limit: 1e-4 },
@@ -687,6 +692,8 @@ export function validateTransientTetraEuler(): { passed: boolean; checks: { name
     { name: 'Two-cell transient state remains physical', passed: coupled.minimumDensityKgM3 > 0 && coupled.minimumPressurePa > 0, value: Math.min(coupled.minimumDensityKgM3, coupled.minimumPressurePa), limit: 0 },
     { name: 'Opt-in laminar transport advances the transient pressure field', passed: viscousPressureChange > 0 && viscousCoupled.viscousTimeStepLimitS !== undefined && viscousCoupled.viscousTimeStepLimitS > 0, value: viscousPressureChange, limit: 0 },
     { name: 'Viscous transient step preserves closed-domain mass and positive states', passed: Math.abs(viscousCoupled.massBalanceErrorKg) < 1e-12 && viscousCoupled.minimumDensityKgM3 > 0 && viscousCoupled.minimumPressurePa > 0, value: Math.abs(viscousCoupled.massBalanceErrorKg), limit: 1e-12 },
+    { name: 'Boundary Euler/viscous momentum fluxes close against the net momentum accumulation rate', passed: momentumBudgetClosureErrorN < 1e-8, value: momentumBudgetClosureErrorN, limit: 1e-8 },
+    { name: 'Momentum force-budget components are finite and grouped by named boundaries', passed: [...coupled.netMomentumAccumulationRateN, ...Object.values(coupled.boundaryMomentumFluxN.euler).flat(), ...Object.values(viscousCoupled.boundaryMomentumFluxN.viscous).flat()].every(Number.isFinite) && Boolean(coupled.boundaryMomentumFluxN.euler.wall) && Boolean(viscousCoupled.boundaryMomentumFluxN.viscous.wall), value: momentumBudgetClosureErrorN, limit: 1e-8 },
   ];
   return { passed: checks.every(check => check.passed), checks };
 }
