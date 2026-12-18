@@ -15,6 +15,7 @@ import { validatePlanarCouetteBenchmark, validatePlanarPoiseuilleBenchmark, type
 import { validateRectangularDuctPressureDropReference } from './physics/threeDimensionalBenchmarks';
 import { validateTetraCouetteWallShear3D } from './physics/wallShearBenchmarks3D';
 import { validateTetraRectangularDuctPressureDrop3D, type DuctBenchmarkProgress } from './physics/rectangularDuctSolverBenchmark3D';
+import { validateSuddenExpansionGeometry3D } from './physics/suddenExpansionGeometry3D';
 
 type LengthUnit = 'm' | 'cm' | 'mm';
 const scaleForUnit: Record<LengthUnit, number> = { m: 1, cm: 0.01, mm: 0.001 };
@@ -46,6 +47,7 @@ export default function FluidVolumeSolverPanel({ ambientPressureKPa }: { ambient
   const [ductSolver3DValidation, setDuctSolver3DValidation] = useState<ReturnType<typeof validateTetraRectangularDuctPressureDrop3D> | null>(null);
   const [ductBenchmarkProgress, setDuctBenchmarkProgress] = useState<DuctBenchmarkProgress | null>(null);
   const [ductBenchmarkRunning, setDuctBenchmarkRunning] = useState(false);
+  const [suddenExpansionGeometry, setSuddenExpansionGeometry] = useState<ReturnType<typeof validateSuddenExpansionGeometry3D> | null>(null);
 
   const runSolverValidation = () => {
     try {
@@ -275,6 +277,23 @@ export default function FluidVolumeSolverPanel({ ambientPressureKPa }: { ambient
       {poiseuilleValidation.meshRuns.map(run => <div className="metric" key={'poiseuille-mesh-' + run.cells}><span>{run.cells} cells · {format(run.steps, 0)} steps</span><b>{format(run.normalizedL2Error, 8)}</b></div>)}
       <p className="subtle"><strong>Time-step refinement · L2 difference from fine-step reference</strong></p>
       {poiseuilleValidation.timeStepErrors.map(run => <div className="metric" key={'poiseuille-time-' + run.diffusionNumber}><span>Diffusion number {run.diffusionNumber} · {format(run.steps, 0)} steps</span><b>{format(run.l2DifferenceFromReference, 8)}</b></div>)}
+    </>}
+    <button onClick={() => {
+      try {
+        const checks = validateSuddenExpansionGeometry3D();
+        setSuddenExpansionGeometry(checks);
+        setError(checks.passed ? '' : 'The tetrahedral sudden-expansion geometry checks failed.');
+      } catch (cause) {
+        setSuddenExpansionGeometry({ passed: false, tetrahedra: 0, nodes: 0, totalVolumeM3: 0, checks: [{ name: cause instanceof Error ? cause.message : 'Sudden-expansion geometry failed.', passed: false, value: 0, expected: 0, relativeError: 0 }] });
+        setError('Tetrahedral sudden-expansion geometry validation could not complete.');
+      }
+    }}>Validate 3D tetrahedral sudden-expansion geometry</button>
+    {suddenExpansionGeometry && <>
+      <div className="metric"><span>Sudden-expansion geometry fixture</span><b>{suddenExpansionGeometry.passed ? 'PASS' : 'FAIL'} · {suddenExpansionGeometry.checks.filter(check => check.passed).length}/{suddenExpansionGeometry.checks.length} checks</b></div>
+      <div className="metric"><span>Generated nodes / tetrahedra</span><b>{format(suddenExpansionGeometry.nodes, 0)} / {format(suddenExpansionGeometry.tetrahedra, 0)}</b></div>
+      <div className="metric"><span>Fluid volume</span><b>{format(suddenExpansionGeometry.totalVolumeM3, 9)} m³</b></div>
+      {suddenExpansionGeometry.checks.map((check, index) => <div className="metric" key={'sudden-expansion-geometry-' + index}><span>{check.name}</span><b>{check.passed ? 'PASS' : 'FAIL'} · {format(check.value, 9)} / {format(check.expected, 9)}</b></div>)}
+      <p className="subtle">This checks the conforming tetrahedral geometry, 2:1 aperture-area ratio, volume, and explicit step-shoulder wall tagging. It is a geometry/topology check only; it does not yet validate simulated expansion pressure loss.</p>
     </>}
     <button onClick={runDuctReferenceValidation}>Run analytical 3D rectangular-duct reference checks</button>
     <button onClick={runDuctSolver3DValidation} disabled={ductBenchmarkRunning}>Run pressure-driven 3D tetrahedral duct benchmark</button>
