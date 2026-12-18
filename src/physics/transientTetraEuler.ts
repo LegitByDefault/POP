@@ -10,6 +10,7 @@ import {
 } from './tetraNavierStokes';
 import {
   primitiveToConserved3D,
+  rusanovEulerFlux3D,
   type EulerConserved3D,
   type EulerPrimitive3D,
 } from './tetraEuler';
@@ -129,51 +130,6 @@ function pressureBoundaryEulerFlux3D(
   ];
 }
 
-/**
- * All-speed Rusanov flux for low-Mach viscous flows. The physical acoustic
- * speed is retained for the explicit CFL limit, but the Rusanov jump penalty
- * is reduced with face Mach number. The unmodified acoustic penalty behaves
- * like excessive artificial viscosity when U << a and can dominate molecular
- * momentum transport on coarse tetrahedral meshes.
- */
-function allSpeedRusanovEulerFlux3D(
-  left: EulerPrimitive3D,
-  right: EulerPrimitive3D,
-  normal: [number, number, number],
-  gamma: number,
-): { flux: EulerConserved3D; maximumWaveSpeedMps: number } {
-  const leftU = primitiveToConserved3D(left, gamma);
-  const rightU = primitiveToConserved3D(right, gamma);
-  const normalVelocity = (state: EulerPrimitive3D) =>
-    state.velocityMps.reduce((sum, value, axis) => sum + value * normal[axis], 0);
-  const leftUn = normalVelocity(left);
-  const rightUn = normalVelocity(right);
-  const leftA = Math.sqrt(gamma * left.pressurePa / left.densityKgM3);
-  const rightA = Math.sqrt(gamma * right.pressurePa / right.densityKgM3);
-  const physicalWaveSpeed = Math.max(Math.abs(leftUn) + leftA, Math.abs(rightUn) + rightA);
-  const faceMach = Math.max(Math.abs(leftUn) / leftA, Math.abs(rightUn) / rightA);
-  // A small floor retains some pressure/density stabilization at stagnation;
-  // it is not used for the physical time-step estimate.
-  const dissipationSpeed = Math.max(Math.abs(leftUn), Math.abs(rightUn)) +
-    Math.max(leftA, rightA) * Math.max(Math.min(faceMach, 1), 0.005);
-  const physicalFlux = (state: EulerPrimitive3D, conserved: EulerConserved3D, un: number): EulerConserved3D => [
-    conserved[0] * un,
-    conserved[1] * un + state.pressurePa * normal[0],
-    conserved[2] * un + state.pressurePa * normal[1],
-    conserved[3] * un + state.pressurePa * normal[2],
-    (conserved[4] + state.pressurePa) * un,
-  ];
-  const leftFlux = physicalFlux(left, leftU, leftUn);
-  const rightFlux = physicalFlux(right, rightU, rightUn);
-  return {
-    flux: leftU.map((value, component) =>
-      0.5 * (leftFlux[component] + rightFlux[component]) -
-      0.5 * dissipationSpeed * (rightU[component] - value)
-    ) as EulerConserved3D,
-    maximumWaveSpeedMps: physicalWaveSpeed,
-  };
-}
-
 function residuals(
   mesh: MetricGmshFluidMesh,
   topology: GmshFiniteVolumeTopology,
@@ -218,7 +174,7 @@ function residuals(
               (sum, value, axis) => sum + value * face.outwardNormal[axis], 0,
             )) + Math.sqrt(options.gamma * left.pressurePa / left.densityKgM3),
           }
-        : allSpeedRusanovEulerFlux3D(left, right!, face.outwardNormal, options.gamma);
+        : rusanovEulerFlux3D(left, right!, face.outwardNormal, options.gamma);
     maxWave = Math.max(maxWave, evaluated.maximumWaveSpeedMps);
     const integrated = evaluated.flux.map(value => value * face.areaM2) as EulerConserved3D;
     if (face.neighborCell === null) {
