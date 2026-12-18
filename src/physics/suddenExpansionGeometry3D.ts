@@ -248,7 +248,16 @@ export function runSuddenExpansionSolverBenchmark3D(
   const massBalanceRelativeError = Math.abs(result.massBalanceErrorKg) /
     Math.max(result.initialMassKg, 1e-30);
   const wallShearPa = result.boundaryWallShearPa?.wall?.areaWeightedMeanPa ?? Number.NaN;
+  const referenceCoefficientRelativeError = Math.abs(
+    measuredLossCoefficient - reference.lossCoefficientReferencedToUpstreamVelocity,
+  ) / Math.max(reference.lossCoefficientReferencedToUpstreamVelocity, 1e-30);
   const checks = [
+    {
+      name: 'Measured expansion loss coefficient agrees with Borda–Carnot reference within 50%',
+      passed: referenceCoefficientRelativeError <= 0.5,
+      value: referenceCoefficientRelativeError,
+      limit: 0.5,
+    },
     {
       name: 'Transient tetrahedral expansion solve reaches its requested physical time',
       passed: Math.abs(result.timeS - finalTimeS) <= 1e-12,
