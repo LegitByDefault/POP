@@ -104,6 +104,32 @@ function slipWallEulerFlux3D(
   ];
 }
 
+/**
+ * Low-dissipation pressure outlet/inlet flux. The interior density and velocity
+ * are extrapolated to the face while the prescribed static pressure supplies
+ * the normal pressure traction. Unlike a reflected-state Rusanov flux, this
+ * does not turn a pressure jump into an O(rho*c) artificial mass flux.
+ */
+function pressureBoundaryEulerFlux3D(
+  state: EulerPrimitive3D,
+  normal: [number, number, number],
+  pressurePa: number,
+  gamma: number,
+): EulerConserved3D {
+  const [u, v, w] = state.velocityMps;
+  const normalVelocity = u * normal[0] + v * normal[1] + w * normal[2];
+  const speedSquared = u * u + v * v + w * w;
+  const totalEnergy = state.pressurePa / (gamma - 1) + 0.5 * state.densityKgM3 * speedSquared;
+  const massFlux = state.densityKgM3 * normalVelocity;
+  return [
+    massFlux,
+    massFlux * u + pressurePa * normal[0],
+    massFlux * v + pressurePa * normal[1],
+    massFlux * w + pressurePa * normal[2],
+    (totalEnergy + pressurePa) * normalVelocity,
+  ];
+}
+
 function residuals(
   mesh: MetricGmshFluidMesh,
   topology: GmshFiniteVolumeTopology,
@@ -120,6 +146,7 @@ function residuals(
     const left = states[face.ownerCell];
     let right: EulerPrimitive3D | undefined;
     let isSlipWall = false;
+    let pressureBoundaryPa: number | undefined;
     if (face.neighborCell !== null) {
       right = states[face.neighborCell];
     } else {
@@ -128,14 +155,7 @@ function residuals(
       if (mode === 'slip-wall') {
         isSlipWall = true;
       } else if (options.boundaryPressuresPa?.[name] !== undefined) {
-        // A finite-volume boundary flux uses the average of the interior and
-        // ghost pressure. Reflect about the prescribed face pressure so the
-        // numerical face pressure is the requested Dirichlet value.
-        const ghostPressurePa = 2 * options.boundaryPressuresPa[name] - left.pressurePa;
-        if (!Number.isFinite(ghostPressurePa) || ghostPressurePa <= 0) {
-          throw new Error(`Pressure boundary "${name}" cannot be imposed with a positive reflected ghost pressure.`);
-        }
-        right = { ...left, pressurePa: ghostPressurePa };
+        pressureBoundaryPa = options.boundaryPressuresPa[name];
       } else {
         right = options.boundaryStates?.[name] ? options.boundaryStates[name]! : left;
       }
@@ -147,7 +167,14 @@ function residuals(
             (sum, value, axis) => sum + value * face.outwardNormal[axis], 0,
           )) + Math.sqrt(options.gamma * left.pressurePa / left.densityKgM3),
         }
-      : rusanovEulerFlux3D(left, right!, face.outwardNormal, options.gamma);
+      : pressureBoundaryPa !== undefined
+        ? {
+            flux: pressureBoundaryEulerFlux3D(left, face.outwardNormal, pressureBoundaryPa, options.gamma),
+            maximumWaveSpeedMps: Math.abs(left.velocityMps.reduce(
+              (sum, value, axis) => sum + value * face.outwardNormal[axis], 0,
+            )) + Math.sqrt(options.gamma * left.pressurePa / left.densityKgM3),
+          }
+        : rusanovEulerFlux3D(left, right!, face.outwardNormal, options.gamma);
     maxWave = Math.max(maxWave, evaluated.maximumWaveSpeedMps);
     const integrated = evaluated.flux.map(value => value * face.areaM2) as EulerConserved3D;
     if (face.neighborCell === null) {
@@ -686,21 +713,29 @@ export function validateTransientTetraEuler(): { passed: boolean; checks: { name
   const pressureBoundaryInterior: EulerPrimitive3D = {
     densityKgM3: 1.2, velocityMps: [0, 0, 0], pressurePa: 100000,
   };
-  const pressureBoundaryGhost: EulerPrimitive3D = {
-    ...pressureBoundaryInterior,
-    pressurePa: 2 * pressureBoundaryTargetPa - pressureBoundaryInterior.pressurePa,
-  };
-  const pressureBoundaryFaceFlux = rusanovEulerFlux3D(
-    pressureBoundaryInterior, pressureBoundaryGhost, [1, 0, 0], DEFAULT_GAMMA,
-  ).flux[1];
-  const pressureBoundaryFaceErrorPa = Math.abs(pressureBoundaryFaceFlux - pressureBoundaryTargetPa);
+  const pressureBoundaryFaceFlux = pressureBoundaryEulerFlux3D(
+    pressureBoundaryInterior, [1, 0, 0], pressureBoundaryTargetPa, DEFAULT_GAMMA,
+  );
+  const pressureBoundaryFaceErrorPa = Math.max(
+    Math.abs(pressureBoundaryFaceFlux[0]),
+    Math.abs(pressureBoundaryFaceFlux[1] - pressureBoundaryTargetPa),
+    Math.abs(pressureBoundaryFaceFlux[2]),
+    Math.abs(pressureBoundaryFaceFlux[3]),
+    Math.abs(pressureBoundaryFaceFlux[4]),
+  );
+  const movingPressureBoundaryFlux = pressureBoundaryEulerFlux3D(
+    { ...pressureBoundaryInterior, velocityMps: [2, 0, 0] },
+    [1, 0, 0], pressureBoundaryTargetPa, DEFAULT_GAMMA,
+  );
+  const expectedMovingMassFlux = pressureBoundaryInterior.densityKgM3 * 2;
   const momentumBudgetClosureErrorN = Math.max(...[0, 1, 2].map(axis => {
     const euler = Object.values(coupled.boundaryMomentumFluxN.euler).reduce((sum, value) => sum + value[axis], 0);
     const viscous = Object.values(coupled.boundaryMomentumFluxN.viscous).reduce((sum, value) => sum + value[axis], 0);
     return Math.abs(coupled.netMomentumAccumulationRateN[axis] + euler - viscous);
   }));
   const checks = [
-    { name: 'Pressure-only ghost reflection imposes the requested face pressure', passed: pressureBoundaryFaceErrorPa < 1e-8, value: pressureBoundaryFaceErrorPa, limit: 1e-8 },
+    { name: 'Pressure boundary applies prescribed pressure without generating acoustic mass flux from a stationary interior state', passed: pressureBoundaryFaceErrorPa < 1e-8, value: pressureBoundaryFaceErrorPa, limit: 1e-8 },
+    { name: 'Pressure boundary extrapolates physical normal mass flux from the interior velocity', passed: Math.abs(movingPressureBoundaryFlux[0] - expectedMovingMassFlux) < 1e-12, value: Math.abs(movingPressureBoundaryFlux[0] - expectedMovingMassFlux), limit: 1e-12 },
     { name: 'Slip-wall flux is impermeable and applies pressure-only traction without a velocity-dependent acoustic penalty', passed: exactSlipWallFluxError < 1e-10, value: exactSlipWallFluxError, limit: 1e-10 },
     { name: 'Time integration reaches the requested physical time', passed: Math.abs(closed.timeS - 1e-4) < 1e-15 && closed.steps > 0, value: closed.timeS, limit: 1e-4 },
     { name: 'Quiescent slip-wall gas remains in equilibrium', passed: equilibriumDrift < 1e-8, value: equilibriumDrift, limit: 1e-8 },
