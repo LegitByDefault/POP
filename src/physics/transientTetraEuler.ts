@@ -10,7 +10,6 @@ import {
 } from './tetraNavierStokes';
 import {
   primitiveToConserved3D,
-  rusanovEulerFlux3D,
   type EulerConserved3D,
   type EulerPrimitive3D,
 } from './tetraEuler';
