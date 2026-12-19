@@ -278,9 +278,13 @@ export function runSuddenExpansionSolverBenchmark3D(
     pressurePa: initialPressurePa,
     velocityMps: [0, 0, 0],
   }));
-  // Integrate from rest toward the low-Mach operating point. Stationarity is
-  // tested over the final 0.5 ms and is not assumed from elapsed time alone.
-  const finalTimeS = 0.02;
+  // Integrate from rest toward the low-Mach operating point. The previous
+  // 20 ms run narrowly missed the 2% final-interval stationarity limits
+  // (2.32% flow and 2.35% velocity). Extend the transient to 30 ms while
+  // retaining the same 0.5 ms comparison interval and explicit stationarity
+  // checks; this does not imply that the much longer viscous diffusion scale
+  // has elapsed or make a steady Borda–Carnot comparison eligible.
+  const finalTimeS = 0.03;
   // Use the larger downstream passage: it has the longer transverse
   // viscous-diffusion scale and is the conservative section for this estimate.
   const hydraulicDiameterM = 2 * 0.02 * 0.01 / (0.02 + 0.01);
