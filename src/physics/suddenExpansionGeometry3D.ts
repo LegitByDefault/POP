@@ -175,6 +175,8 @@ export type SuddenExpansionSolverBenchmarkResult = {
   referenceTotalPressureLossPa: number;
   maximumMach: number;
   massBalanceRelativeError: number;
+  energyBalanceRelativeError: number;
+  energyBalanceErrorJ: number;
   wallShearPa: number;
   outletMassFlowKgPerS: number;
   instantaneousOutletMassFlowKgPerS: number;
@@ -394,6 +396,8 @@ export function runSuddenExpansionSolverBenchmark3D(
     Math.max(reference.upstreamDynamicPressurePa, 1e-30);
   const massBalanceRelativeError = Math.abs(result.massBalanceErrorKg) /
     Math.max(result.initialMassKg, 1e-30);
+  const energyBalanceRelativeError = Math.abs(result.energyBalanceErrorJ) /
+    Math.max(result.initialTotalEnergyJ, 1e-30);
   const wallShearPa = result.boundaryWallShearPa?.wall?.areaWeightedMeanPa ?? Number.NaN;
   const referenceCoefficientRelativeError = Math.abs(
     measuredLossCoefficient - reference.lossCoefficientReferencedToUpstreamVelocity,
@@ -423,6 +427,12 @@ export function runSuddenExpansionSolverBenchmark3D(
         velocityFieldStationarityRelativeChange <= 0.02,
       value: velocityFieldStationarityRelativeChange,
       limit: 0.02,
+    },
+    {
+      name: 'Integrated total-energy balance closes within 0.01% including open-boundary pressure work',
+      passed: Number.isFinite(energyBalanceRelativeError) && energyBalanceRelativeError <= 1e-4,
+      value: energyBalanceRelativeError,
+      limit: 1e-4,
     },
     {
       name: 'Transient tetrahedral expansion solve reaches its requested physical time',
@@ -469,6 +479,8 @@ export function runSuddenExpansionSolverBenchmark3D(
     referenceTotalPressureLossPa: reference.irreversibleTotalPressureLossPa,
     maximumMach: result.maximumMach,
     massBalanceRelativeError,
+    energyBalanceRelativeError,
+    energyBalanceErrorJ: result.energyBalanceErrorJ,
     wallShearPa,
     outletMassFlowKgPerS,
     instantaneousOutletMassFlowKgPerS,
