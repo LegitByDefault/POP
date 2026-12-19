@@ -1,5 +1,5 @@
 import { buildGmshFiniteVolumeTopology, type MetricGmshFluidMesh, type GmshBoundaryFace } from './gmshFluidMesh';
-import { solveTransientTetraEuler, type TransientTetraEulerResult } from './transientTetraEuler';
+import { evaluateInternalFaceMassFlux3D, solveTransientTetraEuler, type TransientTetraEulerResult } from './transientTetraEuler';
 import { calculateSuddenExpansionReference } from './geometryLossReferences3D';
 import { calculateRectangularDuctPressureDrop } from './threeDimensionalBenchmarks';
 import type { EulerPrimitive3D } from './tetraEuler';
@@ -354,7 +354,7 @@ export function runSuddenExpansionSolverBenchmark3D(
       const pressure = 0.5 * (left.pressurePa + right.pressurePa);
       const speedSquared = velocity.reduce((sum, value) => sum + value * value, 0);
       areaM2 += face.areaM2;
-      massFlowKgPerS += density * velocity[0] * face.areaM2;
+      massFlowKgPerS += evaluateInternalFaceMassFlux3D(left, right, face.outwardNormal) * face.areaM2;
       staticPressureIntegral += pressure * face.areaM2;
       totalPressureIntegral += (pressure + 0.5 * density * speedSquared) * face.areaM2;
       speedIntegral += Math.sqrt(speedSquared) * face.areaM2;
