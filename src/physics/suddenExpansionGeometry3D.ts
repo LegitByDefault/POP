@@ -419,28 +419,28 @@ export function runSuddenExpansionSolverBenchmark3D(
   // Use the final internal station flux, not a run-averaged boundary flux,
   // for the reference velocity. The latter includes startup mass storage.
   const internalStationMassFlowKgPerS = 0.5 * (
-    Math.abs(pressureStations[0].massFlowKgPerS) + Math.abs(pressureStations[2].massFlowKgPerS)
+    Math.abs(pressureStations[0].massFlowKgPerS) + Math.abs(pressureStations[1].massFlowKgPerS)
   );
   const inletMeanVelocityMps = internalStationMassFlowKgPerS / (initialDensityKgM3 * inletAreaM2);
   const outletMeanVelocityMps = internalStationMassFlowKgPerS / (initialDensityKgM3 * outletAreaM2);
   const volumetricFlowM3PerS = internalStationMassFlowKgPerS / initialDensityKgM3;
   const flowConsistencyRelativeError = Math.max(
-    Math.abs(pressureStations[0].massFlowKgPerS - pressureStations[2].massFlowKgPerS) /
-      Math.max(Math.abs(pressureStations[0].massFlowKgPerS), Math.abs(pressureStations[2].massFlowKgPerS), 1e-12),
-    Math.abs(Math.abs(pressureStations[2].massFlowKgPerS) - instantaneousOutletMassFlowKgPerS) /
-      Math.max(Math.abs(pressureStations[2].massFlowKgPerS), instantaneousOutletMassFlowKgPerS, 1e-12),
+    Math.abs(pressureStations[0].massFlowKgPerS - pressureStations[1].massFlowKgPerS) /
+      Math.max(Math.abs(pressureStations[0].massFlowKgPerS), Math.abs(pressureStations[1].massFlowKgPerS), 1e-12),
+    Math.abs(Math.abs(pressureStations[1].massFlowKgPerS) - instantaneousOutletMassFlowKgPerS) /
+      Math.max(Math.abs(pressureStations[1].massFlowKgPerS), instantaneousOutletMassFlowKgPerS, 1e-12),
   );
   const upstreamStation = pressureStations[0];
-  const downstreamStation = pressureStations[2];
+  const downstreamStation = pressureStations[1];
   const rawInternalTotalPressureDropPa = upstreamStation.meanTotalPressurePa - downstreamStation.meanTotalPressurePa;
-  // Station centers are x=0.015 m and x=0.045 m. The intervening straight
-  // lengths are 0.005 m upstream (10×10 mm) and 0.025 m downstream (20×10 mm).
+  // Internal planes are x=0.01 m and x=0.04 m. Their straight-duct
+  // distances to the expansion and outlet are 0.01 m and 0.02 m respectively.
   const upstreamStraightFrictionPa = calculateRectangularDuctPressureDrop({
-    lengthM: 0.005, widthM: 0.01, heightM: 0.01,
+    lengthM: 0.01, widthM: 0.01, heightM: 0.01,
     dynamicViscosityPaS: viscosityPaS, volumetricFlowM3PerS,
   }).pressureDropPa;
   const downstreamStraightFrictionPa = calculateRectangularDuctPressureDrop({
-    lengthM: 0.025, widthM: 0.02, heightM: 0.01,
+    lengthM: 0.02, widthM: 0.02, heightM: 0.01,
     dynamicViscosityPaS: viscosityPaS, volumetricFlowM3PerS,
   }).pressureDropPa;
   const straightDuctFrictionLossPa = upstreamStraightFrictionPa + downstreamStraightFrictionPa;
