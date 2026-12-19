@@ -272,8 +272,12 @@ export function runSuddenExpansionSolverBenchmark3D(
       onStateSample: sample => stateSamples.push(sample),
       onProgress: progress => onProgress?.({ ...progress, phase: '3D sudden-expansion transient' }),
       boundaryModes: { inlet: 'transmissive', outlet: 'transmissive', wall: 'slip-wall' },
-      boundaryReservoirs: { inlet: { totalPressurePa: inletPressurePa, totalTemperatureK: temperatureK, gasConstantJPerKgK: gasConstant } },
-      boundaryPressuresPa: { outlet: outletPressurePa },
+      // Use the solver's pressure-traction boundary at both ends for this
+      // low-Mach pressure-driven benchmark. The characteristic reservoir
+      // reconstruction can satisfy the outgoing invariant with zero normal
+      // velocity at equal reservoir/interior temperature, suppressing the
+      // intended pressure-driven startup on a quiescent initial field.
+      boundaryPressuresPa: { inlet: inletPressurePa, outlet: outletPressurePa },
       viscousTransport: { dynamicViscosityPaS: viscosityPaS, thermalConductivityWPerMK: 0 },
       viscousWallOptions: {
         wallBoundaryNames: ['wall'],
