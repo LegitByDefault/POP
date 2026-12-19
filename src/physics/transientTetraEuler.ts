@@ -181,15 +181,23 @@ export function subsonicReservoirBoundaryState3D(
     -mach * soundAtMach(mach) + 2 * soundAtMach(mach) / (gamma - 1) - outgoingInvariant;
   let low = 0;
   let high = 1;
-  if (invariantResidual(low) < 0 || invariantResidual(high) > 0) {
+  const residualAtRest = invariantResidual(low);
+  const residualAtSonic = invariantResidual(high);
+  // Equal interior/reservoir temperatures make the zero-Mach residual
+  // mathematically zero. Permit floating-point roundoff at that endpoint.
+  const invariantTolerance = 1e-10 * Math.max(1, Math.abs(outgoingInvariant));
+  if (residualAtRest < -invariantTolerance || residualAtSonic > invariantTolerance) {
     throw new RangeError('Interior state is incompatible with a subsonic reservoir inflow; characteristic solution is not subsonic.');
   }
-  for (let iteration = 0; iteration < 64; iteration++) {
-    const middle = 0.5 * (low + high);
-    if (invariantResidual(middle) > 0) low = middle;
-    else high = middle;
+  let mach = 0;
+  if (residualAtRest > invariantTolerance) {
+    for (let iteration = 0; iteration < 64; iteration++) {
+      const middle = 0.5 * (low + high);
+      if (invariantResidual(middle) > 0) low = middle;
+      else high = middle;
+    }
+    mach = 0.5 * (low + high);
   }
-  const mach = 0.5 * (low + high);
   const temperature = totalTemperatureK / (1 + a * mach * mach);
   const pressure = totalPressurePa / (1 + a * mach * mach) ** (gamma / (gamma - 1));
   const density = pressure / (gasConstantJPerKgK * temperature);
