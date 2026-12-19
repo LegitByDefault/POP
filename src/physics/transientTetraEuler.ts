@@ -124,29 +124,41 @@ function slipWallEulerFlux3D(
 }
 
 /**
- * Low-dissipation pressure outlet/inlet flux. The interior density and velocity
- * are extrapolated to the face while the prescribed static pressure supplies
- * the normal pressure traction. Unlike a reflected-state Rusanov flux, this
- * does not turn a pressure jump into an O(rho*c) artificial mass flux.
+ * Isentropic subsonic static-pressure boundary reconstruction. The prescribed
+ * pressure sets the incoming acoustic characteristic while the outgoing
+ * Riemann invariant is taken from the interior. Density follows the interior
+ * entropy and tangential velocity is extrapolated. This creates the physically
+ * required normal mass flux; merely replacing pressure traction while copying
+ * interior velocity cannot drive a quiescent pressure-boundary flow.
  */
-function pressureBoundaryEulerFlux3D(
-  state: EulerPrimitive3D,
-  normal: [number, number, number],
+export function subsonicPressureBoundaryState3D(
+  interior: EulerPrimitive3D,
+  outwardNormal: [number, number, number],
   pressurePa: number,
-  gamma: number,
-): EulerConserved3D {
-  const [u, v, w] = state.velocityMps;
-  const normalVelocity = u * normal[0] + v * normal[1] + w * normal[2];
-  const speedSquared = u * u + v * v + w * w;
-  const totalEnergy = state.pressurePa / (gamma - 1) + 0.5 * state.densityKgM3 * speedSquared;
-  const massFlux = state.densityKgM3 * normalVelocity;
-  return [
-    massFlux,
-    massFlux * u + pressurePa * normal[0],
-    massFlux * v + pressurePa * normal[1],
-    massFlux * w + pressurePa * normal[2],
-    (totalEnergy + pressurePa) * normalVelocity,
+  gamma = DEFAULT_GAMMA,
+): EulerPrimitive3D {
+  const norm = Math.hypot(...outwardNormal);
+  if (![interior.densityKgM3, interior.pressurePa, pressurePa, gamma, norm,
+    ...interior.velocityMps, ...outwardNormal].every(Number.isFinite) ||
+    interior.densityKgM3 <= 0 || interior.pressurePa <= 0 || pressurePa <= 0 ||
+    gamma <= 1 || Math.abs(norm - 1) > 1e-8) {
+    throw new RangeError('Subsonic pressure boundary requires positive finite states and a unit outward normal.');
+  }
+  const pressureRatio = pressurePa / interior.pressurePa;
+  const density = interior.densityKgM3 * pressureRatio ** (1 / gamma);
+  const soundInterior = Math.sqrt(gamma * interior.pressurePa / interior.densityKgM3);
+  const soundBoundary = soundInterior * pressureRatio ** ((gamma - 1) / (2 * gamma));
+  const normalInterior = interior.velocityMps.reduce(
+    (sum, value, axis) => sum + value * outwardNormal[axis], 0,
+  );
+  const normalBoundary = normalInterior +
+    2 * (soundInterior - soundBoundary) / (gamma - 1);
+  const velocity: [number, number, number] = [
+    interior.velocityMps[0] + (normalBoundary - normalInterior) * outwardNormal[0],
+    interior.velocityMps[1] + (normalBoundary - normalInterior) * outwardNormal[1],
+    interior.velocityMps[2] + (normalBoundary - normalInterior) * outwardNormal[2],
   ];
+  return { densityKgM3: density, pressurePa, velocityMps: velocity };
 }
 
 /**
@@ -301,12 +313,12 @@ function residuals(
           )) + Math.sqrt(options.gamma * left.pressurePa / left.densityKgM3),
         }
       : pressureBoundaryPa !== undefined
-        ? {
-            flux: pressureBoundaryEulerFlux3D(left, face.outwardNormal, pressureBoundaryPa, options.gamma),
-            maximumWaveSpeedMps: Math.abs(left.velocityMps.reduce(
-              (sum, value, axis) => sum + value * face.outwardNormal[axis], 0,
-            )) + Math.sqrt(options.gamma * left.pressurePa / left.densityKgM3),
-          }
+        ? slau2EulerFlux3D(
+            left,
+            subsonicPressureBoundaryState3D(left, face.outwardNormal, pressureBoundaryPa, options.gamma),
+            face.outwardNormal,
+            options.gamma,
+          )
         : rusanovEulerFlux3D(left, right!, face.outwardNormal, options.gamma);
     maxWave = Math.max(maxWave, evaluated.maximumWaveSpeedMps);
     const integrated = evaluated.flux.map(value => value * face.areaM2) as EulerConserved3D;
@@ -928,33 +940,45 @@ export function validateTransientTetraEuler(): { passed: boolean; checks: { name
     Math.abs(wallFlux[2]), Math.abs(wallFlux[3]),
     ...wallFlux.map((value, index) => Math.abs(value - fasterWallFlux[index])),
   );
-  const pressureBoundaryTargetPa = 120000;
   const pressureBoundaryInterior: EulerPrimitive3D = {
     densityKgM3: 1.2, velocityMps: [0, 0, 0], pressurePa: 100000,
   };
-  const pressureBoundaryFaceFlux = pressureBoundaryEulerFlux3D(
-    pressureBoundaryInterior, [1, 0, 0], pressureBoundaryTargetPa, DEFAULT_GAMMA,
+  const equalPressureBoundary = subsonicPressureBoundaryState3D(
+    pressureBoundaryInterior, [1, 0, 0], pressureBoundaryInterior.pressurePa,
   );
-  const pressureBoundaryFaceErrorPa = Math.max(
-    Math.abs(pressureBoundaryFaceFlux[0]),
-    Math.abs(pressureBoundaryFaceFlux[1] - pressureBoundaryTargetPa),
-    Math.abs(pressureBoundaryFaceFlux[2]),
-    Math.abs(pressureBoundaryFaceFlux[3]),
-    Math.abs(pressureBoundaryFaceFlux[4]),
+  const equalPressureBoundaryError = Math.max(
+    Math.abs(equalPressureBoundary.densityKgM3 - pressureBoundaryInterior.densityKgM3),
+    Math.abs(equalPressureBoundary.pressurePa - pressureBoundaryInterior.pressurePa),
+    ...equalPressureBoundary.velocityMps.map(Math.abs),
   );
-  const movingPressureBoundaryFlux = pressureBoundaryEulerFlux3D(
-    { ...pressureBoundaryInterior, velocityMps: [2, 0, 0] },
-    [1, 0, 0], pressureBoundaryTargetPa, DEFAULT_GAMMA,
+  const drivenInletState = subsonicPressureBoundaryState3D(
+    pressureBoundaryInterior, [-1, 0, 0], 100100,
   );
-  const expectedMovingMassFlux = pressureBoundaryInterior.densityKgM3 * 2;
+  const drivenOutletState = subsonicPressureBoundaryState3D(
+    pressureBoundaryInterior, [1, 0, 0], 99900,
+  );
+  const drivenInletFlux = slau2EulerFlux3D(
+    pressureBoundaryInterior, drivenInletState, [-1, 0, 0], DEFAULT_GAMMA,
+  ).flux[0];
+  const drivenOutletFlux = slau2EulerFlux3D(
+    pressureBoundaryInterior, drivenOutletState, [1, 0, 0], DEFAULT_GAMMA,
+  ).flux[0];
+  const drivenBoundaryMach = Math.max(
+    Math.hypot(...drivenInletState.velocityMps) /
+      Math.sqrt(DEFAULT_GAMMA * drivenInletState.pressurePa / drivenInletState.densityKgM3),
+    Math.hypot(...drivenOutletState.velocityMps) /
+      Math.sqrt(DEFAULT_GAMMA * drivenOutletState.pressurePa / drivenOutletState.densityKgM3),
+  );
   const momentumBudgetClosureErrorN = Math.max(...[0, 1, 2].map(axis => {
     const euler = Object.values(coupled.boundaryMomentumFluxN.euler).reduce((sum, value) => sum + value[axis], 0);
     const viscous = Object.values(coupled.boundaryMomentumFluxN.viscous).reduce((sum, value) => sum + value[axis], 0);
     return Math.abs(coupled.netMomentumAccumulationRateN[axis] + euler - viscous);
   }));
   const checks = [
-    { name: 'Pressure boundary applies prescribed pressure without generating acoustic mass flux from a stationary interior state', passed: pressureBoundaryFaceErrorPa < 1e-8, value: pressureBoundaryFaceErrorPa, limit: 1e-8 },
-    { name: 'Pressure boundary extrapolates physical normal mass flux from the interior velocity', passed: Math.abs(movingPressureBoundaryFlux[0] - expectedMovingMassFlux) < 1e-12, value: Math.abs(movingPressureBoundaryFlux[0] - expectedMovingMassFlux), limit: 1e-12 },
+    { name: 'Equal interior and boundary pressure preserve the exact stationary state', passed: equalPressureBoundaryError < 1e-10, value: equalPressureBoundaryError, limit: 1e-10 },
+    { name: 'Higher inlet pressure drives subsonic inward mass flux', passed: drivenInletFlux < 0 && drivenBoundaryMach < 1, value: drivenInletFlux, limit: 0 },
+    { name: 'Lower outlet pressure drives subsonic outward mass flux', passed: drivenOutletFlux > 0 && drivenBoundaryMach < 1, value: drivenOutletFlux, limit: 0 },
+    { name: 'Pressure-boundary reconstruction preserves tangential velocity', passed: Math.hypot(drivenInletState.velocityMps[1], drivenInletState.velocityMps[2]) < 1e-12, value: Math.hypot(drivenInletState.velocityMps[1], drivenInletState.velocityMps[2]), limit: 1e-12 },
     { name: 'Slip-wall flux is impermeable and applies pressure-only traction without a velocity-dependent acoustic penalty', passed: exactSlipWallFluxError < 1e-10, value: exactSlipWallFluxError, limit: 1e-10 },
     { name: 'Time integration reaches the requested physical time', passed: Math.abs(closed.timeS - 1e-4) < 1e-15 && closed.steps > 0, value: closed.timeS, limit: 1e-4 },
     { name: 'Quiescent slip-wall gas remains in equilibrium', passed: equilibriumDrift < 1e-8, value: equilibriumDrift, limit: 1e-8 },
