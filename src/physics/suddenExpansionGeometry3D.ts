@@ -198,6 +198,8 @@ export type SuddenExpansionProgress = {
 };
 
 export type SuddenExpansionSolverBenchmarkResult = {
+  /** Exact versioned worker entry that produced this benchmark result. */
+  workerBuildId?: string;
   passed: boolean;
   tetrahedra: number;
   steps: number;
