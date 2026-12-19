@@ -119,7 +119,9 @@ export default function FluidVolumeSolverPanel({ ambientPressureKPa }: { ambient
     };
     worker.onmessage = (event: MessageEvent) => {
       const message = event.data as { type: string; progress?: DuctBenchmarkProgress; result?: ReturnType<typeof validateTetraRectangularDuctPressureDrop3D>; message?: string };
-      if (message.type === 'progress' && message.progress) {
+      if (message.type === 'ready' && message.buildId && message.finalTimeS) {
+        setSuddenExpansionProgress({ phase: 'Worker ready · ' + message.buildId, timeS: 0, finalTimeS: message.finalTimeS, steps: 0, maximumSteps: 200000 });
+      } else if (message.type === 'progress' && message.progress) {
         setDuctBenchmarkProgress(message.progress);
       } else if (message.type === 'result' && message.result) {
         setDuctSolver3DValidation(message.result);
@@ -153,9 +155,9 @@ export default function FluidVolumeSolverPanel({ ambientPressureKPa }: { ambient
     if (expansionWorkerRef.current) return;
     setError('');
     setSuddenExpansionResult(null);
-    setSuddenExpansionProgress({ phase: 'Starting sudden-expansion solver', timeS: 0, finalTimeS: 0.002, steps: 0, maximumSteps: 200000 });
+    setSuddenExpansionProgress({ phase: 'Loading versioned 30 ms worker', timeS: 0, finalTimeS: 0.03, steps: 0, maximumSteps: 200000 });
     setSuddenExpansionRunning(true);
-    const worker = new Worker(new URL('./workers/suddenExpansionBenchmark.worker.ts', import.meta.url), { type: 'module' });
+    const worker = new Worker(new URL('./workers/suddenExpansionBenchmark.4d50918.worker.ts', import.meta.url), { type: 'module', name: 'pop-sudden-expansion-4d50918-30ms' });
     expansionWorkerRef.current = worker;
     const finish = () => {
       worker.terminate();
@@ -163,7 +165,7 @@ export default function FluidVolumeSolverPanel({ ambientPressureKPa }: { ambient
       setSuddenExpansionRunning(false);
     };
     worker.onmessage = (event: MessageEvent) => {
-      const message = event.data as { type: string; progress?: SuddenExpansionProgress; result?: SuddenExpansionSolverBenchmarkResult; message?: string };
+      const message = event.data as { type: string; buildId?: string; finalTimeS?: number; progress?: SuddenExpansionProgress; result?: SuddenExpansionSolverBenchmarkResult; message?: string };
       if (message.type === 'progress' && message.progress) {
         setSuddenExpansionProgress(message.progress);
       } else if (message.type === 'result' && message.result) {
@@ -352,7 +354,7 @@ export default function FluidVolumeSolverPanel({ ambientPressureKPa }: { ambient
     </>}
     {suddenExpansionResult && <>
       <div className="metric"><span>3D tetrahedral sudden-expansion diagnostic</span><b>{suddenExpansionResult.passed ? 'PASS' : 'FAIL'} · {suddenExpansionResult.checks.filter(check => check.passed).length}/{suddenExpansionResult.checks.length} checks</b></div>
-      <div className="metric"><span>Mesh / steps / simulated time</span><b>{format(suddenExpansionResult.tetrahedra, 0)} tets · {format(suddenExpansionResult.steps, 0)} · {format(suddenExpansionResult.timeS * 1000, 5)} ms</b></div>
+      <div className="metric"><span>Worker build / mesh / steps / simulated time</span><b>{suddenExpansionResult.workerBuildId ?? 'UNVERSIONED WORKER'} · {format(suddenExpansionResult.tetrahedra, 0)} tets · {format(suddenExpansionResult.steps, 0)} · {format(suddenExpansionResult.timeS * 1000, 5)} ms</b></div>
       <div className="metric"><span>Configured inlet / outlet pressure · pressure difference</span><b>{format(suddenExpansionResult.configuredInletPressurePa, 5)} / {format(suddenExpansionResult.configuredOutletPressurePa, 5)} Pa · Δp {format(suddenExpansionResult.configuredPressureDifferencePa, 5)} Pa</b></div>
       <div className="metric"><span>Inlet / outlet mean velocity</span><b>{format(suddenExpansionResult.inletMeanVelocityMps, 5)} / {format(suddenExpansionResult.outletMeanVelocityMps, 5)} m/s</b></div>
       <div className="metric"><span>Volumetric flow / maximum Mach</span><b>{format(suddenExpansionResult.volumetricFlowM3PerS, 8)} m³/s · {format(suddenExpansionResult.maximumMach, 5)}</b></div>
