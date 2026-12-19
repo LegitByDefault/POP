@@ -54,6 +54,7 @@ export type TransientTetraEulerResult = {
   initialTotalEnergyJ: number;
   finalTotalEnergyJ: number;
   netBoundaryEnergyOutflowJ: number;
+  boundaryEnergyOutflowJ: Record<string, number>;
   /** Final minus initial total energy plus time-integrated outward Euler and viscous energy flux. */
   energyBalanceErrorJ: number;
   maximumWaveSpeedMps: number;
@@ -622,6 +623,7 @@ export function solveTransientTetraEuler(
     massBalanceErrorKg: finalMassKg - initialMassKg + netBoundaryMassOutflow,
     initialTotalEnergyJ, finalTotalEnergyJ,
     netBoundaryEnergyOutflowJ: netBoundaryEnergyOutflow,
+    boundaryEnergyOutflowJ: Object.fromEntries(integratedBoundaryEnergyOutflow),
     energyBalanceErrorJ,
     maximumWaveSpeedMps,
     boundaryPressurePa,
