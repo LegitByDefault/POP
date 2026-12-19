@@ -183,6 +183,8 @@ export type SuddenExpansionSolverBenchmarkResult = {
   boundaryPressureWorkJ: Record<string, number>;
   boundaryAdvectedInternalEnergyJ: Record<string, number>;
   boundaryAdvectedKineticEnergyJ: Record<string, number>;
+  boundaryVolumeFluxM3: Record<string, number>;
+  boundaryGaugePressureWorkJ: Record<string, number>;
   wallShearPa: number;
   outletMassFlowKgPerS: number;
   instantaneousOutletMassFlowKgPerS: number;
@@ -493,6 +495,11 @@ export function runSuddenExpansionSolverBenchmark3D(
     boundaryPressureWorkJ: result.boundaryPressureWorkJ,
     boundaryAdvectedInternalEnergyJ: result.boundaryAdvectedInternalEnergyJ,
     boundaryAdvectedKineticEnergyJ: result.boundaryAdvectedKineticEnergyJ,
+    boundaryVolumeFluxM3: result.boundaryVolumeFluxM3,
+    // Separate imposed pressure difference from the common outlet-pressure reference contribution.
+    boundaryGaugePressureWorkJ: Object.fromEntries(Object.entries(result.boundaryPressureWorkJ).map(([name, work]) => [
+      name, work - outletPressurePa * (result.boundaryVolumeFluxM3[name] ?? 0),
+    ])),
     wallShearPa,
     outletMassFlowKgPerS,
     instantaneousOutletMassFlowKgPerS,
