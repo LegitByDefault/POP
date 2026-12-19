@@ -72,7 +72,7 @@ export type TransientTetraEulerResult = {
   /** Final adjacent-cell static-pressure summaries by named exterior boundary. */
   boundaryPressurePa: Record<string, { areaM2: number; areaWeightedMeanPa: number; minimumPa: number; maximumPa: number; faceCount: number }>;
   /** Time-integrated outward mass flow and its simulation-time average, grouped by exterior boundary. */
-  boundaryMassFlow: Record<string, { areaM2: number; netMassOutflowKg: number; averageMassFlowKgPerS: number; faceCount: number }>;
+  boundaryMassFlow: Record<string, { areaM2: number; netMassOutflowKg: number; averageMassFlowKgPerS: number; instantaneousMassFlowKgPerS: number; faceCount: number }>;
   /** Area-weighted and peak tangential viscous traction on each named solid wall, in Pa. */
   boundaryWallShearPa?: Record<string, { areaM2: number; areaWeightedMeanPa: number; maximumPa: number; faceCount: number }>;
   /** Present only when constant-property laminar transport is enabled. */
@@ -801,6 +801,9 @@ export function solveTransientTetraEuler(
       areaM2: geometry.areaM2,
       netMassOutflowKg,
       averageMassFlowKgPerS: netMassOutflowKg / time,
+      // Final-step numerical face flux, signed positive outward. This differs
+      // from the run average during startup and from rho*u_n at pressure boundaries.
+      instantaneousMassFlowKgPerS: finalResidual.boundaryMassOutflowByName.get(name) ?? 0,
       faceCount: geometry.faceCount,
     };
   }
