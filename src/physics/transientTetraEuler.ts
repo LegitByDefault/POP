@@ -284,6 +284,7 @@ function residuals(
     let right: EulerPrimitive3D | undefined;
     let isSlipWall = false;
     let pressureBoundaryPa: number | undefined;
+    let pressureBoundaryState: EulerPrimitive3D | undefined;
     if (face.neighborCell !== null) {
       right = states[face.neighborCell];
     } else {
@@ -299,6 +300,9 @@ function residuals(
         );
       } else if (options.boundaryPressuresPa?.[name] !== undefined) {
         pressureBoundaryPa = options.boundaryPressuresPa[name];
+        pressureBoundaryState = subsonicPressureBoundaryState3D(
+          left, face.outwardNormal, pressureBoundaryPa, options.gamma,
+        );
       } else {
         right = options.boundaryStates?.[name] ? options.boundaryStates[name]! : left;
       }
@@ -315,7 +319,7 @@ function residuals(
       : pressureBoundaryPa !== undefined
         ? slau2EulerFlux3D(
             left,
-            subsonicPressureBoundaryState3D(left, face.outwardNormal, pressureBoundaryPa, options.gamma),
+            pressureBoundaryState!,
             face.outwardNormal,
             options.gamma,
           )
@@ -343,11 +347,29 @@ function residuals(
       if (!isSlipWall) {
         const normalVelocity = left.velocityMps.reduce((sum, value, axis) => sum + value * face.outwardNormal[axis], 0);
         const speedSquared = left.velocityMps.reduce((sum, value) => sum + value * value, 0);
-        boundaryAdvectedInternalEnergyRateByName.set(name, (boundaryAdvectedInternalEnergyRateByName.get(name) ?? 0) + left.pressurePa / (options.gamma - 1) * normalVelocity * face.areaM2);
-        boundaryAdvectedKineticEnergyRateByName.set(name, (boundaryAdvectedKineticEnergyRateByName.get(name) ?? 0) + 0.5 * left.densityKgM3 * speedSquared * normalVelocity * face.areaM2);
-        boundaryVolumeFluxRateByName.set(name, (boundaryVolumeFluxRateByName.get(name) ?? 0) + normalVelocity * face.areaM2);
-        if (pressureBoundaryPa !== undefined) {
-          boundaryPressureWorkRateByName.set(name, (boundaryPressureWorkRateByName.get(name) ?? 0) + pressureBoundaryPa * normalVelocity * face.areaM2);
+        if (pressureBoundaryPa !== undefined && pressureBoundaryState) {
+          // The characteristic boundary's numerical mass flux need not equal
+          // rho*u_n extrapolated from the cell centre. Use the actual SLAU2
+          // face mass flux and its upwind state for consistent flow/energy
+          // diagnostics and prescribed-pressure work.
+          const massFlow = integrated[0];
+          const upwind = massFlow >= 0 ? left : pressureBoundaryState;
+          const volumeFlow = massFlow / upwind.densityKgM3;
+          const upwindSpeedSquared = upwind.velocityMps.reduce((sum, value) => sum + value * value, 0);
+          boundaryAdvectedInternalEnergyRateByName.set(name,
+            (boundaryAdvectedInternalEnergyRateByName.get(name) ?? 0) +
+            upwind.pressurePa / ((options.gamma - 1) * upwind.densityKgM3) * massFlow);
+          boundaryAdvectedKineticEnergyRateByName.set(name,
+            (boundaryAdvectedKineticEnergyRateByName.get(name) ?? 0) +
+            0.5 * upwindSpeedSquared * massFlow);
+          boundaryVolumeFluxRateByName.set(name,
+            (boundaryVolumeFluxRateByName.get(name) ?? 0) + volumeFlow);
+          boundaryPressureWorkRateByName.set(name,
+            (boundaryPressureWorkRateByName.get(name) ?? 0) + pressureBoundaryPa * volumeFlow);
+        } else {
+          boundaryAdvectedInternalEnergyRateByName.set(name, (boundaryAdvectedInternalEnergyRateByName.get(name) ?? 0) + left.pressurePa / (options.gamma - 1) * normalVelocity * face.areaM2);
+          boundaryAdvectedKineticEnergyRateByName.set(name, (boundaryAdvectedKineticEnergyRateByName.get(name) ?? 0) + 0.5 * left.densityKgM3 * speedSquared * normalVelocity * face.areaM2);
+          boundaryVolumeFluxRateByName.set(name, (boundaryVolumeFluxRateByName.get(name) ?? 0) + normalVelocity * face.areaM2);
         }
       }
     }
