@@ -259,7 +259,6 @@ function residuals(
     let right: EulerPrimitive3D | undefined;
     let isSlipWall = false;
     let pressureBoundaryPa: number | undefined;
-    let reservoirBoundaryState: EulerPrimitive3D | undefined;
     if (face.neighborCell !== null) {
       right = states[face.neighborCell];
     } else {
@@ -269,11 +268,10 @@ function residuals(
         isSlipWall = true;
       } else if (options.boundaryReservoirs?.[name] !== undefined) {
         const reservoir = options.boundaryReservoirs[name]!;
-        reservoirBoundaryState = subsonicReservoirBoundaryState3D(
+        right = subsonicReservoirBoundaryState3D(
           left, face.outwardNormal, reservoir.totalPressurePa, reservoir.totalTemperatureK,
           options.gamma, reservoir.gasConstantJPerKgK,
         );
-        right = reservoirBoundaryState;
       } else if (options.boundaryPressuresPa?.[name] !== undefined) {
         pressureBoundaryPa = options.boundaryPressuresPa[name];
       } else {
@@ -403,6 +401,11 @@ export function solveTransientTetraEuler(
   initialStates: EulerPrimitive3D[],
   input: TransientTetraEulerOptions,
 ): TransientTetraEulerResult {
+  const reservoirValidation = validateSubsonicReservoirBoundary3D();
+  if (!reservoirValidation.passed) {
+    const failed = reservoirValidation.checks.filter(check => !check.passed).map(check => check.name).join('; ');
+    throw new Error(`Subsonic reservoir boundary self-check failed: ${failed}`);
+  }
   const fluxValidation = validateSlau2EulerFlux3D();
   if (!fluxValidation.passed) {
     const failed = fluxValidation.checks.filter(check => !check.passed).map(check => check.name).join('; ');
