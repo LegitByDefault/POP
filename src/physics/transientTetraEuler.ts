@@ -53,6 +53,8 @@ export type TransientTetraEulerResult = {
   massBalanceErrorKg: number;
   initialTotalEnergyJ: number;
   finalTotalEnergyJ: number;
+  initialKineticEnergyJ: number;
+  finalKineticEnergyJ: number;
   netBoundaryEnergyOutflowJ: number;
   boundaryEnergyOutflowJ: Record<string, number>;
   /** Final minus initial total energy plus time-integrated outward Euler and viscous energy flux. */
@@ -429,6 +431,7 @@ export function solveTransientTetraEuler(
   });
   const initialMassKg = states.reduce((sum, state, i) => sum + state.densityKgM3 * volumes[i], 0);
   const initialTotalEnergyJ = states.reduce((sum, state, i) => sum + primitiveToConserved3D(state, gamma)[4] * volumes[i], 0);
+  const initialKineticEnergyJ = states.reduce((sum, state, i) => sum + 0.5 * state.densityKgM3 * state.velocityMps.reduce((v, component) => v + component * component, 0) * volumes[i], 0);
   const sampleTimes = input.sampleTimesS ?? [];
   if (sampleTimes.some((sample, index) =>
     !Number.isFinite(sample) || sample <= 0 || sample > input.finalTimeS ||
@@ -542,6 +545,7 @@ export function solveTransientTetraEuler(
   };
   const finalMassKg = states.reduce((sum, state, i) => sum + state.densityKgM3 * volumes[i], 0);
   const finalTotalEnergyJ = states.reduce((sum, state, i) => sum + primitiveToConserved3D(state, gamma)[4] * volumes[i], 0);
+  const finalKineticEnergyJ = states.reduce((sum, state, i) => sum + 0.5 * state.densityKgM3 * state.velocityMps.reduce((v, component) => v + component * component, 0) * volumes[i], 0);
   const energyBalanceErrorJ = finalTotalEnergyJ - initialTotalEnergyJ + netBoundaryEnergyOutflow;
   const maximumMach = Math.max(...states.map(state =>
     Math.hypot(...state.velocityMps) / Math.sqrt(gamma * state.pressurePa / state.densityKgM3)
@@ -621,7 +625,7 @@ export function solveTransientTetraEuler(
     massChangeKg: finalMassKg - initialMassKg,
     netBoundaryMassOutflowKg: netBoundaryMassOutflow,
     massBalanceErrorKg: finalMassKg - initialMassKg + netBoundaryMassOutflow,
-    initialTotalEnergyJ, finalTotalEnergyJ,
+    initialTotalEnergyJ, finalTotalEnergyJ, initialKineticEnergyJ, finalKineticEnergyJ,
     netBoundaryEnergyOutflowJ: netBoundaryEnergyOutflow,
     boundaryEnergyOutflowJ: Object.fromEntries(integratedBoundaryEnergyOutflow),
     energyBalanceErrorJ,
