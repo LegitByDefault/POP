@@ -119,9 +119,7 @@ export default function FluidVolumeSolverPanel({ ambientPressureKPa }: { ambient
     };
     worker.onmessage = (event: MessageEvent) => {
       const message = event.data as { type: string; progress?: DuctBenchmarkProgress; result?: ReturnType<typeof validateTetraRectangularDuctPressureDrop3D>; message?: string };
-      if (message.type === 'ready' && message.buildId && message.finalTimeS) {
-        setSuddenExpansionProgress({ phase: 'Worker ready · ' + message.buildId, timeS: 0, finalTimeS: message.finalTimeS, steps: 0, maximumSteps: 200000 });
-      } else if (message.type === 'progress' && message.progress) {
+      if (message.type === 'progress' && message.progress) {
         setDuctBenchmarkProgress(message.progress);
       } else if (message.type === 'result' && message.result) {
         setDuctSolver3DValidation(message.result);
@@ -166,7 +164,9 @@ export default function FluidVolumeSolverPanel({ ambientPressureKPa }: { ambient
     };
     worker.onmessage = (event: MessageEvent) => {
       const message = event.data as { type: string; buildId?: string; finalTimeS?: number; progress?: SuddenExpansionProgress; result?: SuddenExpansionSolverBenchmarkResult; message?: string };
-      if (message.type === 'progress' && message.progress) {
+      if (message.type === 'ready' && message.buildId && message.finalTimeS) {
+        setSuddenExpansionProgress({ phase: 'Worker ready · ' + message.buildId, timeS: 0, finalTimeS: message.finalTimeS, steps: 0, maximumSteps: 200000 });
+      } else if (message.type === 'progress' && message.progress) {
         setSuddenExpansionProgress(message.progress);
       } else if (message.type === 'result' && message.result) {
         setSuddenExpansionResult(message.result);
