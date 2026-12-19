@@ -273,7 +273,9 @@ export function runSuddenExpansionSolverBenchmark3D(
   // Integrate from rest toward the low-Mach operating point. Stationarity is
   // tested over the final 0.5 ms and is not assumed from elapsed time alone.
   const finalTimeS = 0.02;
-  const hydraulicDiameterM = 2 * 0.01 * 0.01 / (0.01 + 0.01);
+  // Use the larger downstream passage: it has the longer transverse
+  // viscous-diffusion scale and is the conservative section for this estimate.
+  const hydraulicDiameterM = 2 * 0.02 * 0.01 / (0.02 + 0.01);
   const kinematicViscosityM2PerS = viscosityPaS / initialDensityKgM3;
   const viscousDiffusionTimeS = hydraulicDiameterM ** 2 / kinematicViscosityM2PerS;
   const steadyLossComparisonEligible = finalTimeS >= viscousDiffusionTimeS;
