@@ -202,6 +202,41 @@ export function subsonicReservoirBoundaryState3D(
   return { densityKgM3: density, pressurePa: pressure, velocityMps: velocity };
 }
 
+/** Deterministic characteristic-reservoir boundary checks. */
+export function validateSubsonicReservoirBoundary3D(): {
+  passed: boolean;
+  checks: { name: string; passed: boolean; value: number; limit: number }[];
+} {
+  const gamma = 1.4;
+  const gasConstant = 287.05;
+  const temperatureK = 293.15;
+  const pressurePa = 101325;
+  const density = pressurePa / (gasConstant * temperatureK);
+  const rest: EulerPrimitive3D = { densityKgM3: density, pressurePa, velocityMps: [0, 0, 0] };
+  const equilibrium = subsonicReservoirBoundaryState3D(
+    rest, [-1, 0, 0], pressurePa, temperatureK, gamma, gasConstant,
+  );
+  const equilibriumError = Math.max(
+    Math.abs(equilibrium.pressurePa - pressurePa) / pressurePa,
+    Math.abs(equilibrium.densityKgM3 - density) / density,
+    Math.hypot(...equilibrium.velocityMps),
+  );
+  const driven = subsonicReservoirBoundaryState3D(
+    rest, [-1, 0, 0], pressurePa + 100, temperatureK, gamma, gasConstant,
+  );
+  const drivenNormalVelocity = driven.velocityMps[0] * -1;
+  const sound = Math.sqrt(gamma * driven.pressurePa / driven.densityKgM3);
+  const mach = Math.hypot(...driven.velocityMps) / sound;
+  const tangentialError = Math.hypot(driven.velocityMps[1], driven.velocityMps[2]);
+  const checks = [
+    { name: 'Matched reservoir and interior state produce zero boundary velocity', passed: equilibriumError <= 1e-10, value: equilibriumError, limit: 1e-10 },
+    { name: 'Higher reservoir pressure produces subsonic inflow', passed: drivenNormalVelocity < 0 && mach > 0 && mach < 1, value: mach, limit: 1 },
+    { name: 'Reservoir reconstruction preserves tangential velocity', passed: tangentialError <= 1e-12, value: tangentialError, limit: 1e-12 },
+    { name: 'Reservoir state remains finite and thermodynamically positive', passed: [driven.densityKgM3, driven.pressurePa, ...driven.velocityMps].every(Number.isFinite) && driven.densityKgM3 > 0 && driven.pressurePa > 0, value: driven.pressurePa, limit: Number.MAX_VALUE },
+  ];
+  return { passed: checks.every(check => check.passed), checks };
+}
+
 function residuals(
   mesh: MetricGmshFluidMesh,
   topology: GmshFiniteVolumeTopology,
