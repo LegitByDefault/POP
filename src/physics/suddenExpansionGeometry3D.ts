@@ -199,7 +199,7 @@ export type SuddenExpansionSolverBenchmarkResult = {
   configuredPressureDifferencePa: number;
   /** Transverse viscous diffusion scale D_h²/nu; not a claim of exact settling time. */
   viscousDiffusionTimeS: number;
-  /** True only when the simulated duration spans at least one transverse diffusion scale. */
+  /** True only when duration and measured flow/field stationarity support a steady-loss comparison. */
   steadyLossComparisonEligible: boolean;
   inletTotalPressurePa: number;
   outletTotalPressurePa: number;
@@ -278,7 +278,6 @@ export function runSuddenExpansionSolverBenchmark3D(
   const hydraulicDiameterM = 2 * 0.02 * 0.01 / (0.02 + 0.01);
   const kinematicViscosityM2PerS = viscosityPaS / initialDensityKgM3;
   const viscousDiffusionTimeS = hydraulicDiameterM ** 2 / kinematicViscosityM2PerS;
-  const steadyLossComparisonEligible = finalTimeS >= viscousDiffusionTimeS;
   const stateSamples: { timeS: number; cellStates: EulerPrimitive3D[] }[] = [];
   const result: TransientTetraEulerResult = solveTransientTetraEuler(
     mesh, topology, initialStates, {
@@ -400,6 +399,12 @@ export function runSuddenExpansionSolverBenchmark3D(
   const velocityFieldStationarityRelativeChange = finalVelocitySquaredMassIntegral > 0
     ? Math.sqrt(velocityChangeSquaredMassIntegral / finalVelocitySquaredMassIntegral)
     : Number.POSITIVE_INFINITY;
+  // Elapsed diffusion time is necessary but not sufficient: the sampled flow
+  // rate and velocity field must also be stationary before comparing with a
+  // fully mixed steady-flow loss relation.
+  const steadyLossComparisonEligible = finalTimeS >= viscousDiffusionTimeS &&
+    Number.isFinite(flowStationarityRelativeChange) && flowStationarityRelativeChange <= 0.02 &&
+    Number.isFinite(velocityFieldStationarityRelativeChange) && velocityFieldStationarityRelativeChange <= 0.02;
   // Use the final integrated numerical face flux. At a reconstructed
   // pressure boundary this is not generally equal to cell-centred rho*u_n.
   const instantaneousOutletMassFlowKgPerS = Math.abs(
