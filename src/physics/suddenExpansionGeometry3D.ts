@@ -197,6 +197,10 @@ export type SuddenExpansionSolverBenchmarkResult = {
   configuredInletPressurePa: number;
   configuredOutletPressurePa: number;
   configuredPressureDifferencePa: number;
+  /** Transverse viscous diffusion scale D_h²/nu; not a claim of exact settling time. */
+  viscousDiffusionTimeS: number;
+  /** True only when the simulated duration spans at least one transverse diffusion scale. */
+  steadyLossComparisonEligible: boolean;
   inletTotalPressurePa: number;
   outletTotalPressurePa: number;
   measuredTotalPressureLossPa: number;
@@ -253,11 +257,10 @@ export function runSuddenExpansionSolverBenchmark3D(
   const gasConstant = 287.05;
   const gamma = 1.4;
   const viscosityPaS = 1.8e-5;
-  // Keep the benchmark in a low-Reynolds-number, low-Mach laminar regime.
-  // A 100 Pa drive on this 10 mm hydraulic-diameter, 50 mm-long duct
-  // demands an implausibly high laminar velocity and invalidates the
-  // incompressible Borda–Carnot comparison. The 0.05 Pa drive is sized
-  // for an order-1 m/s operating point while retaining measurable loss.
+  // Keep the imposed pressure drive small while diagnosing the transient.
+  // The resulting flow is not assumed to be steady: the Borda–Carnot
+  // comparison is only eligible after at least one transverse viscous
+  // diffusion scale, and even then requires an independently settled field.
   const inletPressurePa = 101325.05;
   const outletPressurePa = 101325;
   const initialPressurePa = 0.5 * (inletPressurePa + outletPressurePa);
@@ -270,6 +273,10 @@ export function runSuddenExpansionSolverBenchmark3D(
   // Integrate from rest toward the low-Mach operating point. Stationarity is
   // tested over the final 0.5 ms and is not assumed from elapsed time alone.
   const finalTimeS = 0.02;
+  const hydraulicDiameterM = 2 * 0.01 * 0.01 / (0.01 + 0.01);
+  const kinematicViscosityM2PerS = viscosityPaS / initialDensityKgM3;
+  const viscousDiffusionTimeS = hydraulicDiameterM ** 2 / kinematicViscosityM2PerS;
+  const steadyLossComparisonEligible = finalTimeS >= viscousDiffusionTimeS;
   const stateSamples: { timeS: number; cellStates: EulerPrimitive3D[] }[] = [];
   const result: TransientTetraEulerResult = solveTransientTetraEuler(
     mesh, topology, initialStates, {
@@ -453,9 +460,9 @@ export function runSuddenExpansionSolverBenchmark3D(
     },
     {
       name: 'Friction-corrected internal expansion loss coefficient agrees with Borda–Carnot reference within 50%',
-      passed: measuredTotalPressureLossPa > 0 && referenceCoefficientRelativeError <= 0.5,
+      passed: steadyLossComparisonEligible && measuredTotalPressureLossPa > 0 && referenceCoefficientRelativeError <= 0.5,
       value: referenceCoefficientRelativeError,
-      limit: 0.5,
+      limit: steadyLossComparisonEligible ? 0.5 : Number.NaN,
     },
     {
       name: 'Flow rate changes by no more than 2% over the final transient sample interval',
@@ -511,6 +518,8 @@ export function runSuddenExpansionSolverBenchmark3D(
     configuredInletPressurePa: inletPressurePa,
     configuredOutletPressurePa: outletPressurePa,
     configuredPressureDifferencePa: inletPressurePa - outletPressurePa,
+    viscousDiffusionTimeS,
+    steadyLossComparisonEligible,
     inletTotalPressurePa,
     outletTotalPressurePa,
     measuredTotalPressureLossPa,
