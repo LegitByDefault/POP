@@ -216,13 +216,18 @@ function residuals(
       const name = face.boundaryName ?? 'wall';
       boundaryMassOutflowByName.set(name, (boundaryMassOutflowByName.get(name) ?? 0) + integrated[0]);
       boundaryEnergyOutflowByName.set(name, (boundaryEnergyOutflowByName.get(name) ?? 0) + integrated[4]);
-      const normalVelocity = left.velocityMps.reduce((sum, value, axis) => sum + value * face.outwardNormal[axis], 0);
-      const speedSquared = left.velocityMps.reduce((sum, value) => sum + value * value, 0);
-      boundaryAdvectedInternalEnergyRateByName.set(name, (boundaryAdvectedInternalEnergyRateByName.get(name) ?? 0) + left.pressurePa / (options.gamma - 1) * normalVelocity * face.areaM2);
-      boundaryAdvectedKineticEnergyRateByName.set(name, (boundaryAdvectedKineticEnergyRateByName.get(name) ?? 0) + 0.5 * left.densityKgM3 * speedSquared * normalVelocity * face.areaM2);
-      boundaryVolumeFluxRateByName.set(name, (boundaryVolumeFluxRateByName.get(name) ?? 0) + normalVelocity * face.areaM2);
-      if (pressureBoundaryPa !== undefined) {
-        boundaryPressureWorkRateByName.set(name, (boundaryPressureWorkRateByName.get(name) ?? 0) + pressureBoundaryPa * normalVelocity * face.areaM2);
+      // Slip-wall flux is exactly impermeable: its mass, advected energy, and
+      // volume flux are zero even when the cell-centred velocity has a
+      // nonzero component normal to the geometric face.
+      if (!isSlipWall) {
+        const normalVelocity = left.velocityMps.reduce((sum, value, axis) => sum + value * face.outwardNormal[axis], 0);
+        const speedSquared = left.velocityMps.reduce((sum, value) => sum + value * value, 0);
+        boundaryAdvectedInternalEnergyRateByName.set(name, (boundaryAdvectedInternalEnergyRateByName.get(name) ?? 0) + left.pressurePa / (options.gamma - 1) * normalVelocity * face.areaM2);
+        boundaryAdvectedKineticEnergyRateByName.set(name, (boundaryAdvectedKineticEnergyRateByName.get(name) ?? 0) + 0.5 * left.densityKgM3 * speedSquared * normalVelocity * face.areaM2);
+        boundaryVolumeFluxRateByName.set(name, (boundaryVolumeFluxRateByName.get(name) ?? 0) + normalVelocity * face.areaM2);
+        if (pressureBoundaryPa !== undefined) {
+          boundaryPressureWorkRateByName.set(name, (boundaryPressureWorkRateByName.get(name) ?? 0) + pressureBoundaryPa * normalVelocity * face.areaM2);
+        }
       }
     }
   }
