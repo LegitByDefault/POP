@@ -278,11 +278,8 @@ export function runSuddenExpansionSolverBenchmark3D(
       onStateSample: sample => stateSamples.push(sample),
       onProgress: progress => onProgress?.({ ...progress, phase: '3D sudden-expansion transient' }),
       boundaryModes: { inlet: 'transmissive', outlet: 'transmissive', wall: 'slip-wall' },
-      // Use the solver's pressure-traction boundary at both ends for this
-      // low-Mach pressure-driven benchmark. The characteristic reservoir
-      // reconstruction can satisfy the outgoing invariant with zero normal
-      // velocity at equal reservoir/interior temperature, suppressing the
-      // intended pressure-driven startup on a quiescent initial field.
+      // Prescribed static pressures drive the low-Mach flow through the
+      // characteristic pressure-boundary reconstruction.
       boundaryPressuresPa: { inlet: inletPressurePa, outlet: outletPressurePa },
       viscousTransport: { dynamicViscosityPaS: viscosityPaS, thermalConductivityWPerMK: 0 },
       viscousWallOptions: {
@@ -394,17 +391,11 @@ export function runSuddenExpansionSolverBenchmark3D(
   const velocityFieldStationarityRelativeChange = finalVelocitySquaredMassIntegral > 0
     ? Math.sqrt(velocityChangeSquaredMassIntegral / finalVelocitySquaredMassIntegral)
     : Number.POSITIVE_INFINITY;
-  // The pressure boundary flux extrapolates interior density and velocity,
-  // so its instantaneous mass flux is rho * (u dot n) * area. Evaluate that
-  // boundary mass flux directly from the final cell states.
-  const instantaneousOutletMassFlowKgPerS = Math.abs(topology.faces.reduce((sum, face) => {
-    if (face.neighborCell !== null || face.boundaryName !== 'outlet') return sum;
-    const state = result.cellStates[face.ownerCell];
-    const normalVelocity = state.velocityMps.reduce(
-      (velocity, component, axis) => velocity + component * face.outwardNormal[axis], 0,
-    );
-    return sum + state.densityKgM3 * normalVelocity * face.areaM2;
-  }, 0));
+  // Use the final integrated numerical face flux. At a reconstructed
+  // pressure boundary this is not generally equal to cell-centred rho*u_n.
+  const instantaneousOutletMassFlowKgPerS = Math.abs(
+    result.boundaryMassFlow.outlet?.instantaneousMassFlowKgPerS ?? Number.NaN,
+  );
   const outletMassFlowKgPerS = Math.abs(result.boundaryMassFlow.outlet?.averageMassFlowKgPerS ?? 0);
   const inletAreaM2 = topology.boundaryAreasM2.inlet;
   const outletAreaM2 = topology.boundaryAreasM2.outlet;
