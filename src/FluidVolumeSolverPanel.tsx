@@ -162,13 +162,34 @@ export default function FluidVolumeSolverPanel({ ambientPressureKPa }: { ambient
       expansionWorkerRef.current = null;
       setSuddenExpansionRunning(false);
     };
+    let verifiedWorkerHandshake = false;
+    const expectedWorkerBuildId = '0763e8e-30ms-accel-corrected';
     worker.onmessage = (event: MessageEvent) => {
       const message = event.data as { type: string; buildId?: string; finalTimeS?: number; progress?: SuddenExpansionProgress; result?: SuddenExpansionSolverBenchmarkResult; message?: string };
-      if (message.type === 'ready' && message.buildId && message.finalTimeS) {
-        setSuddenExpansionProgress({ phase: 'Worker ready · ' + message.buildId, timeS: 0, finalTimeS: message.finalTimeS, steps: 0, maximumSteps: 200000 });
+      if (message.type === 'ready') {
+        if (message.buildId !== expectedWorkerBuildId || Math.abs((message.finalTimeS ?? 0) - 0.03) > 1e-12) {
+          setError('Sudden-expansion worker version mismatch. Expected ' + expectedWorkerBuildId + ' at 30 ms, received ' + (message.buildId ?? 'no build ID') + ' at ' + ((message.finalTimeS ?? 0) * 1000).toFixed(5) + ' ms. No benchmark was run.');
+          setSuddenExpansionProgress(null);
+          finish();
+          return;
+        }
+        verifiedWorkerHandshake = true;
+        setSuddenExpansionProgress({ phase: 'Verified worker · ' + message.buildId, timeS: 0, finalTimeS: message.finalTimeS ?? 0.03, steps: 0, maximumSteps: 200000 });
       } else if (message.type === 'progress' && message.progress) {
+        if (!verifiedWorkerHandshake) {
+          setError('Sudden-expansion worker sent progress before its version was verified. No result will be accepted.');
+          setSuddenExpansionProgress(null);
+          finish();
+          return;
+        }
         setSuddenExpansionProgress(message.progress);
       } else if (message.type === 'result' && message.result) {
+        if (!verifiedWorkerHandshake || message.result.workerBuildId !== expectedWorkerBuildId) {
+          setError('Rejected sudden-expansion result from an unverified worker. Expected ' + expectedWorkerBuildId + ', received ' + (message.result.workerBuildId ?? 'no build ID') + '.');
+          setSuddenExpansionProgress(null);
+          finish();
+          return;
+        }
         setSuddenExpansionResult(message.result);
         setError(message.result.passed ? '' : 'The preliminary 3D sudden-expansion solver checks did not all pass.');
         setSuddenExpansionProgress(null);
@@ -345,7 +366,8 @@ export default function FluidVolumeSolverPanel({ ambientPressureKPa }: { ambient
       {suddenExpansionGeometry.checks.map((check, index) => <div className="metric" key={'sudden-expansion-geometry-' + index}><span>{check.name}</span><b>{check.passed ? 'PASS' : 'FAIL'} · {format(check.value, 9)} / {format(check.expected, 9)}</b></div>)}
       <p className="subtle">This checks the conforming tetrahedral geometry, 2:1 aperture-area ratio, volume, and explicit step-shoulder wall tagging. It is a geometry/topology check only; it does not yet validate simulated expansion pressure loss.</p>
     </>}
-    <button onClick={runSuddenExpansionSolver} disabled={suddenExpansionRunning}>Run 3D tetrahedral sudden-expansion flow benchmark</button>
+    <div className="metric"><span>Sudden-expansion benchmark worker expected by this panel</span><b>0763e8e-30ms-accel-corrected</b></div>
+    <button onClick={runSuddenExpansionSolver} disabled={suddenExpansionRunning}>Run 3D tetrahedral sudden-expansion flow benchmark · worker 0763e8e</button>
     {suddenExpansionRunning && suddenExpansionProgress && <>
       <div className="metric"><span>Expansion benchmark phase</span><b>{suddenExpansionProgress.phase}</b></div>
       <div className="metric"><span>Solver steps</span><b>{format(suddenExpansionProgress.steps, 0)} · max {format(suddenExpansionProgress.maximumSteps, 0)}</b></div>
