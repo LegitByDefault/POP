@@ -132,12 +132,44 @@ export function validateSuddenExpansionGeometry3D(): {
   const expectedVolumeM3 = 1e-5;
   const relativeError = (value: number, expected: number) =>
     Math.abs(value - expected) / Math.max(Math.abs(expected), 1e-30);
+  // A closed polyhedral control volume must have zero net oriented area.
+  // This is especially important here because the expansion shoulders are
+  // wall faces whose x-normal pressure traction balances the unequal aperture
+  // areas. Omitting those shoulder projections creates a spurious net force.
+  const areaVectorByBoundary = new Map<string, [number, number, number]>();
+  const totalBoundaryAreaVector: [number, number, number] = [0, 0, 0];
+  for (const face of topology.faces) {
+    if (face.neighborCell !== null || !face.boundaryName) continue;
+    const contribution = face.outwardNormal.map(component => component * face.areaM2) as [number, number, number];
+    const accumulated = areaVectorByBoundary.get(face.boundaryName) ?? [0, 0, 0];
+    for (let axis = 0; axis < 3; axis++) {
+      accumulated[axis] += contribution[axis];
+      totalBoundaryAreaVector[axis] += contribution[axis];
+    }
+    areaVectorByBoundary.set(face.boundaryName, accumulated);
+  }
+  const inletAreaVector = areaVectorByBoundary.get('inlet') ?? [0, 0, 0];
+  const outletAreaVector = areaVectorByBoundary.get('outlet') ?? [0, 0, 0];
+  const wallAreaVector = areaVectorByBoundary.get('wall') ?? [0, 0, 0];
+  const closedSurfaceAreaResidualM2 = Math.hypot(...totalBoundaryAreaVector);
+  const expectedShoulderProjectedAreaM2 = inletAreaM2 - outletAreaM2;
+  const shoulderProjectionErrorM2 = Math.abs(wallAreaVector[0] - expectedShoulderProjectedAreaM2);
+  const referenceAmbientPressurePa = 101325;
+  const equalPressureForceResidualN = referenceAmbientPressurePa * closedSurfaceAreaResidualM2;
+  const imposedGaugePressureForceN = -(
+    (101425 - referenceAmbientPressurePa) * inletAreaVector[0] +
+    (101325 - referenceAmbientPressurePa) * outletAreaVector[0]
+  );
   const checks: SuddenExpansionGeometryCheck[] = [
     { name: 'Inlet aperture has the specified upstream area', value: inletAreaM2, expected: expectedInletAreaM2, relativeError: relativeError(inletAreaM2, expectedInletAreaM2), passed: relativeError(inletAreaM2, expectedInletAreaM2) < 1e-10 },
     { name: 'Outlet aperture has twice the inlet area', value: outletAreaM2, expected: expectedOutletAreaM2, relativeError: relativeError(outletAreaM2, expectedOutletAreaM2), passed: relativeError(outletAreaM2, expectedOutletAreaM2) < 1e-10 },
     { name: 'Tetrahedral volume matches the two-section geometric volume', value: mesh.totalVolumeM3, expected: expectedVolumeM3, relativeError: relativeError(mesh.totalVolumeM3, expectedVolumeM3), passed: relativeError(mesh.totalVolumeM3, expectedVolumeM3) < 1e-10 },
     { name: 'Step shoulders are included in the named no-slip wall boundary', value: topology.boundaryAreasM2.wall, expected: 0.0033, relativeError: relativeError(topology.boundaryAreasM2.wall, 0.0033), passed: relativeError(topology.boundaryAreasM2.wall, 0.0033) < 1e-10 },
     { name: 'Generated fluid domain is a connected, conforming tetrahedral volume', value: mesh.tetrahedra.length, expected: mesh.tetrahedra.length, relativeError: 0, passed: topology.interiorFaceCount > 0 && mesh.tetrahedra.length > 0 && mesh.boundaryFaceCounts.inlet > 0 && mesh.boundaryFaceCounts.outlet > 0 },
+    { name: 'Oriented inlet, outlet, and wall face areas close as one watertight control surface', value: closedSurfaceAreaResidualM2, expected: 0, relativeError: closedSurfaceAreaResidualM2 / Math.max(inletAreaM2, outletAreaM2, 1e-30), passed: closedSurfaceAreaResidualM2 <= 1e-12 },
+    { name: 'Expansion shoulder wall projection balances the unequal inlet and outlet aperture areas', value: wallAreaVector[0], expected: expectedShoulderProjectedAreaM2, relativeError: relativeError(wallAreaVector[0], expectedShoulderProjectedAreaM2), passed: shoulderProjectionErrorM2 <= 1e-12 },
+    { name: 'Uniform ambient pressure produces zero net pressure force on the closed control surface', value: equalPressureForceResidualN, expected: 0, relativeError: equalPressureForceResidualN / Math.max(referenceAmbientPressurePa * inletAreaM2, 1e-30), passed: equalPressureForceResidualN <= 1e-8 },
+    { name: 'A 100 Pa inlet gauge-pressure drive produces the expected downstream pressure force', value: imposedGaugePressureForceN, expected: 0.01, relativeError: relativeError(imposedGaugePressureForceN, 0.01), passed: relativeError(imposedGaugePressureForceN, 0.01) <= 1e-10 },
   ];
   return {
     passed: checks.every(check => check.passed),
