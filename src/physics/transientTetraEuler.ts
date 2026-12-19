@@ -790,6 +790,7 @@ export function validateTransientTetraEuler(): { passed: boolean; checks: { name
     { name: 'Quiescent slip-wall gas remains in equilibrium', passed: equilibriumDrift < 1e-8, value: equilibriumDrift, limit: 1e-8 },
     { name: 'Uniform transmissive flow is preserved', passed: uniformDrift < 1e-8, value: uniformDrift, limit: 1e-8 },
     { name: 'Closed-wall mass is conserved', passed: Math.abs(closed.massChangeKg) < 1e-12, value: Math.abs(closed.massChangeKg), limit: 1e-12 },
+    { name: 'Closed-wall total energy is conserved', passed: Math.abs(closed.energyBalanceErrorJ) < 1e-10 && Math.abs(closed.finalTotalEnergyJ - closed.initialTotalEnergyJ) < 1e-10, value: Math.abs(closed.energyBalanceErrorJ), limit: 1e-10 },
     { name: 'Integrated boundary mass balance closes', passed: Math.abs(closed.massBalanceErrorKg) < 1e-12, value: Math.abs(closed.massBalanceErrorKg), limit: 1e-12 },
     { name: 'Inconsistent reciprocal face signs are rejected', passed: (() => { try { solveTransientTetraEuler(mesh, { ...topology, cellFaceOrientations: [[1, -1, 1, 1]] }, [initial], { finalTimeS: 1e-5 }); return false; } catch { return true; } })(), value: 0, limit: 0 },
     { name: 'Duplicate cell-face membership is rejected', passed: (() => { try { solveTransientTetraEuler(mesh, { ...topology, cellFaceIndices: [[0, 0, 1, 2, 3]], cellFaceOrientations: [[1, 1, 1, 1, 1]] }, [initial], { finalTimeS: 1e-5 }); return false; } catch { return true; } })(), value: 0, limit: 0 },
