@@ -194,6 +194,9 @@ export type SuddenExpansionSolverBenchmarkResult = {
   tetrahedra: number;
   steps: number;
   timeS: number;
+  configuredInletPressurePa: number;
+  configuredOutletPressurePa: number;
+  configuredPressureDifferencePa: number;
   inletTotalPressurePa: number;
   outletTotalPressurePa: number;
   measuredTotalPressureLossPa: number;
@@ -514,6 +517,9 @@ export function runSuddenExpansionSolverBenchmark3D(
     tetrahedra: mesh.tetrahedra.length,
     steps: result.steps,
     timeS: result.timeS,
+    configuredInletPressurePa: inletPressurePa,
+    configuredOutletPressurePa: outletPressurePa,
+    configuredPressureDifferencePa: inletPressurePa - outletPressurePa,
     inletTotalPressurePa,
     outletTotalPressurePa,
     measuredTotalPressureLossPa,
