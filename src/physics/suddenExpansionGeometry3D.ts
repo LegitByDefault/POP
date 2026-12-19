@@ -216,6 +216,8 @@ export type SuddenExpansionSolverBenchmarkResult = {
   measuredTotalPressureLossPa: number;
   rawInternalTotalPressureDropPa: number;
   straightDuctFrictionLossPa: number;
+  /** Unsteady axial-acceleration pressure drop between the internal measurement planes. */
+  unsteadyAccelerationPressurePa: number;
   inletMeanVelocityMps: number;
   outletMeanVelocityMps: number;
   volumetricFlowM3PerS: number;
@@ -458,7 +460,35 @@ export function runSuddenExpansionSolverBenchmark3D(
     dynamicViscosityPaS: viscosityPaS, volumetricFlowM3PerS,
   }).pressureDropPa;
   const straightDuctFrictionLossPa = upstreamStraightFrictionPa + downstreamStraightFrictionPa;
-  const measuredTotalPressureLossPa = rawInternalTotalPressureDropPa - straightDuctFrictionLossPa;
+  // A transient pressure difference contains both irreversible losses and
+  // the pressure required to accelerate the fluid inventory between stations.
+  // Remove the latter using the sampled local material acceleration:
+  // Δp_unsteady = integral(rho * du_x/dt dx). For each tetrahedron between
+  // x=10 mm and x=40 mm, V/A_section is its contribution to the axial path
+  // integral. This is a low-Mach unsteady momentum correction, not a substitute
+  // for the separate elapsed-diffusion-time and stationarity eligibility gate.
+  const accelerationBefore = stateSamples[stateSamples.length - 2];
+  const accelerationAfter = stateSamples[stateSamples.length - 1];
+  const accelerationIntervalS = accelerationAfter && accelerationBefore
+    ? accelerationAfter.timeS - accelerationBefore.timeS : 0;
+  let unsteadyAccelerationPressurePa = Number.NaN;
+  if (accelerationIntervalS > 0) {
+    unsteadyAccelerationPressurePa = 0;
+    mesh.tetrahedra.forEach((cell, index) => {
+      const nodeX = cell.nodeIds.reduce((sum, id) => sum + mesh.nodes[id - 1].x, 0) / 4;
+      if (nodeX < 0.01 - 1e-10 || nodeX > 0.04 + 1e-10) return;
+      const sectionAreaM2 = nodeX < 0.02 ? inletAreaM2 : outletAreaM2;
+      const before = accelerationBefore.cellStates[index];
+      const after = accelerationAfter.cellStates[index];
+      const density = 0.5 * (before.densityKgM3 + after.densityKgM3);
+      const axialAccelerationMPerS2 =
+        (after.velocityMps[0] - before.velocityMps[0]) / accelerationIntervalS;
+      unsteadyAccelerationPressurePa += density * axialAccelerationMPerS2 *
+        cell.volumeM3 / sectionAreaM2;
+    });
+  }
+  const measuredTotalPressureLossPa = rawInternalTotalPressureDropPa -
+    straightDuctFrictionLossPa - unsteadyAccelerationPressurePa;
   const reference = calculateSuddenExpansionReference({
     upstreamAreaM2: inletAreaM2,
     downstreamAreaM2: outletAreaM2,
@@ -553,6 +583,7 @@ export function runSuddenExpansionSolverBenchmark3D(
     measuredLossCoefficient,
     rawInternalTotalPressureDropPa,
     straightDuctFrictionLossPa,
+    unsteadyAccelerationPressurePa,
     bordaCarnotReferenceCoefficient: reference.lossCoefficientReferencedToUpstreamVelocity,
     referenceTotalPressureLossPa: reference.irreversibleTotalPressureLossPa,
     maximumMach: result.maximumMach,
