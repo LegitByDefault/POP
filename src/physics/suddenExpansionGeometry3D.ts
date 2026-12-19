@@ -180,6 +180,7 @@ export type SuddenExpansionSolverBenchmarkResult = {
   initialKineticEnergyJ: number;
   finalKineticEnergyJ: number;
   boundaryEnergyOutflowJ: Record<string, number>;
+  boundaryPressureWorkJ: Record<string, number>;
   wallShearPa: number;
   outletMassFlowKgPerS: number;
   instantaneousOutletMassFlowKgPerS: number;
@@ -487,6 +488,7 @@ export function runSuddenExpansionSolverBenchmark3D(
     initialKineticEnergyJ: result.initialKineticEnergyJ,
     finalKineticEnergyJ: result.finalKineticEnergyJ,
     boundaryEnergyOutflowJ: result.boundaryEnergyOutflowJ,
+    boundaryPressureWorkJ: result.boundaryPressureWorkJ,
     wallShearPa,
     outletMassFlowKgPerS,
     instantaneousOutletMassFlowKgPerS,
