@@ -26,6 +26,8 @@ export type TransientTetraEulerOptions = {
   boundaryStates?: Record<string, EulerPrimitive3D>;
   /** Pressure-only open boundary: extrapolate interior density/velocity and impose static pressure. */
   boundaryPressuresPa?: Record<string, number>;
+  /** Subsonic reservoir boundary: prescribe stagnation pressure and temperature; retain the outgoing interior acoustic characteristic. */
+  boundaryReservoirs?: Record<string, { totalPressurePa: number; totalTemperatureK: number; gasConstantJPerKgK?: number }>;
   maximumSteps?: number;
   /** Opt-in constant-property laminar Navier–Stokes transport. Omit to retain inviscid Euler. */
   viscousTransport?: LaminarTransportProperties;
@@ -147,11 +149,64 @@ function pressureBoundaryEulerFlux3D(
   ];
 }
 
+/**
+ * Reconstruct a subsonic inflow state from a quiescent gas reservoir.
+ * Reservoir entropy and stagnation enthalpy set incoming characteristics;
+ * the outgoing acoustic Riemann invariant is extrapolated from the interior.
+ * The returned state preserves the interior tangential velocity.
+ */
+export function subsonicReservoirBoundaryState3D(
+  interior: EulerPrimitive3D,
+  outwardNormal: [number, number, number],
+  totalPressurePa: number,
+  totalTemperatureK: number,
+  gamma = DEFAULT_GAMMA,
+  gasConstantJPerKgK = 287.05,
+): EulerPrimitive3D {
+  const norm = Math.hypot(...outwardNormal);
+  if (![interior.densityKgM3, interior.pressurePa, totalPressurePa, totalTemperatureK,
+    gasConstantJPerKgK, gamma, norm, ...interior.velocityMps, ...outwardNormal].every(Number.isFinite) ||
+    interior.densityKgM3 <= 0 || interior.pressurePa <= 0 || totalPressurePa <= 0 ||
+    totalTemperatureK <= 0 || gasConstantJPerKgK <= 0 || gamma <= 1 ||
+    Math.abs(norm - 1) > 1e-8) {
+    throw new RangeError('Subsonic reservoir boundary requires positive finite thermodynamic properties and a unit normal.');
+  }
+  const un = interior.velocityMps.reduce((sum, value, axis) => sum + value * outwardNormal[axis], 0);
+  const soundInterior = Math.sqrt(gamma * interior.pressurePa / interior.densityKgM3);
+  const outgoingInvariant = un + 2 * soundInterior / (gamma - 1);
+  const a = 0.5 * (gamma - 1);
+  const soundAtMach = (mach: number) =>
+    Math.sqrt(gamma * gasConstantJPerKgK * totalTemperatureK / (1 + a * mach * mach));
+  const invariantResidual = (mach: number) =>
+    -mach * soundAtMach(mach) + 2 * soundAtMach(mach) / (gamma - 1) - outgoingInvariant;
+  let low = 0;
+  let high = 1;
+  if (invariantResidual(low) < 0 || invariantResidual(high) > 0) {
+    throw new RangeError('Interior state is incompatible with a subsonic reservoir inflow; characteristic solution is not subsonic.');
+  }
+  for (let iteration = 0; iteration < 64; iteration++) {
+    const middle = 0.5 * (low + high);
+    if (invariantResidual(middle) > 0) low = middle;
+    else high = middle;
+  }
+  const mach = 0.5 * (low + high);
+  const temperature = totalTemperatureK / (1 + a * mach * mach);
+  const pressure = totalPressurePa / (1 + a * mach * mach) ** (gamma / (gamma - 1));
+  const density = pressure / (gasConstantJPerKgK * temperature);
+  const normalVelocity = -mach * soundAtMach(mach);
+  const velocity: [number, number, number] = [
+    interior.velocityMps[0] + (normalVelocity - un) * outwardNormal[0],
+    interior.velocityMps[1] + (normalVelocity - un) * outwardNormal[1],
+    interior.velocityMps[2] + (normalVelocity - un) * outwardNormal[2],
+  ];
+  return { densityKgM3: density, pressurePa: pressure, velocityMps: velocity };
+}
+
 function residuals(
   mesh: MetricGmshFluidMesh,
   topology: GmshFiniteVolumeTopology,
   states: EulerPrimitive3D[],
-  options: Required<Pick<TransientTetraEulerOptions, 'gamma'>> & Pick<TransientTetraEulerOptions, 'boundaryModes' | 'boundaryStates' | 'boundaryPressuresPa' | 'viscousTransport' | 'viscousWallOptions'>,
+  options: Required<Pick<TransientTetraEulerOptions, 'gamma'>> & Pick<TransientTetraEulerOptions, 'boundaryModes' | 'boundaryStates' | 'boundaryPressuresPa' | 'boundaryReservoirs' | 'viscousTransport' | 'viscousWallOptions'>,
  ): { residual: EulerConserved3D[]; boundaryMassOutflow: number; boundaryMassOutflowByName: Map<string, number>; boundaryEnergyOutflowByName: Map<string, number>; boundaryPressureWorkRateByName: Map<string, number>; boundaryAdvectedInternalEnergyRateByName: Map<string, number>; boundaryAdvectedKineticEnergyRateByName: Map<string, number>; boundaryVolumeFluxRateByName: Map<string, number>; maxWave: number; maxViscousMomentumFlux: number; viscousIntegratedFaceFluxes?: EulerConserved3D[]; boundaryEulerMomentumFluxByName: Map<string, [number, number, number]>; boundaryViscousMomentumFluxByName: Map<string, [number, number, number]> } {
   const residual = states.map(() => [0, 0, 0, 0, 0] as EulerConserved3D);
   let boundaryMassOutflow = 0;
@@ -169,6 +224,7 @@ function residuals(
     let right: EulerPrimitive3D | undefined;
     let isSlipWall = false;
     let pressureBoundaryPa: number | undefined;
+    let reservoirBoundaryState: EulerPrimitive3D | undefined;
     if (face.neighborCell !== null) {
       right = states[face.neighborCell];
     } else {
@@ -176,6 +232,13 @@ function residuals(
       const mode = options.boundaryModes?.[name] ?? (name === 'wall' || name === 'piston' ? 'slip-wall' : 'transmissive');
       if (mode === 'slip-wall') {
         isSlipWall = true;
+      } else if (options.boundaryReservoirs?.[name] !== undefined) {
+        const reservoir = options.boundaryReservoirs[name]!;
+        reservoirBoundaryState = subsonicReservoirBoundaryState3D(
+          left, face.outwardNormal, reservoir.totalPressurePa, reservoir.totalTemperatureK,
+          options.gamma, reservoir.gasConstantJPerKgK,
+        );
+        right = reservoirBoundaryState;
       } else if (options.boundaryPressuresPa?.[name] !== undefined) {
         pressureBoundaryPa = options.boundaryPressuresPa[name];
       } else {
