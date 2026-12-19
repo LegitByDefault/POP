@@ -232,7 +232,7 @@ export function validateSubsonicReservoirBoundary3D(): {
   const driven = subsonicReservoirBoundaryState3D(
     rest, [-1, 0, 0], pressurePa + 100, temperatureK, gamma, gasConstant,
   );
-  const drivenNormalVelocity = driven.velocityMps[0] * -1;
+  const drivenNormalVelocity = driven.velocityMps.reduce((sum, value, axis) => sum + value * [-1, 0, 0][axis], 0);
   const sound = Math.sqrt(gamma * driven.pressurePa / driven.densityKgM3);
   const mach = Math.hypot(...driven.velocityMps) / sound;
   const tangentialError = Math.hypot(driven.velocityMps[1], driven.velocityMps[2]);
