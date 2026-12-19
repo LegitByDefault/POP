@@ -1,6 +1,6 @@
 import { runSuddenExpansionSolverBenchmark3D } from '../physics/suddenExpansionGeometry3D';
 
-const WORKER_BUILD_ID = '4d50918-30ms';
+const WORKER_BUILD_ID = 'd5865f7-30ms';
 const REQUESTED_FINAL_TIME_S = 0.03;
 
 const workerScope = self as unknown as {
@@ -22,6 +22,12 @@ workerScope.onmessage = () => {
     const result = runSuddenExpansionSolverBenchmark3D(progress => {
       workerScope.postMessage({ type: 'progress', progress, buildId: WORKER_BUILD_ID });
     });
+    if (Math.abs(result.timeS - REQUESTED_FINAL_TIME_S) > 1e-12) {
+      throw new Error(
+        'Worker build ' + WORKER_BUILD_ID + ' expected a 30 ms solver result but received ' +
+        (result.timeS * 1000).toFixed(5) + ' ms. The worker and solver modules do not match.',
+      );
+    }
     workerScope.postMessage({
       type: 'result',
       result: { ...result, workerBuildId: WORKER_BUILD_ID },
