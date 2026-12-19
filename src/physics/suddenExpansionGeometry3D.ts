@@ -272,7 +272,8 @@ export function runSuddenExpansionSolverBenchmark3D(
       onStateSample: sample => stateSamples.push(sample),
       onProgress: progress => onProgress?.({ ...progress, phase: '3D sudden-expansion transient' }),
       boundaryModes: { inlet: 'transmissive', outlet: 'transmissive', wall: 'slip-wall' },
-      boundaryPressuresPa: { inlet: inletPressurePa, outlet: outletPressurePa },
+      boundaryReservoirs: { inlet: { totalPressurePa: inletPressurePa, totalTemperatureK: temperatureK, gasConstantJPerKgK: gasConstant } },
+      boundaryPressuresPa: { outlet: outletPressurePa },
       viscousTransport: { dynamicViscosityPaS: viscosityPaS, thermalConductivityWPerMK: 0 },
       viscousWallOptions: {
         wallBoundaryNames: ['wall'],
