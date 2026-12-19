@@ -130,6 +130,12 @@ export function validateSuddenExpansionGeometry3D(): {
   const expectedInletAreaM2 = 1e-4;
   const expectedOutletAreaM2 = 2e-4;
   const expectedVolumeM3 = 1e-5;
+  const internalPlaneArea = (xM: number) => topology.faces
+    .filter(face => face.neighborCell !== null &&
+      face.nodeIds.every(id => Math.abs(mesh.nodes[id - 1].x - xM) <= 1e-10))
+    .reduce((sum, face) => sum + face.areaM2, 0);
+  const upstreamInternalPlaneAreaM2 = internalPlaneArea(0.01);
+  const downstreamInternalPlaneAreaM2 = internalPlaneArea(0.04);
   const relativeError = (value: number, expected: number) =>
     Math.abs(value - expected) / Math.max(Math.abs(expected), 1e-30);
   // A closed polyhedral control volume must have zero net oriented area.
@@ -163,6 +169,8 @@ export function validateSuddenExpansionGeometry3D(): {
   const checks: SuddenExpansionGeometryCheck[] = [
     { name: 'Inlet aperture has the specified upstream area', value: inletAreaM2, expected: expectedInletAreaM2, relativeError: relativeError(inletAreaM2, expectedInletAreaM2), passed: relativeError(inletAreaM2, expectedInletAreaM2) < 1e-10 },
     { name: 'Outlet aperture has twice the inlet area', value: outletAreaM2, expected: expectedOutletAreaM2, relativeError: relativeError(outletAreaM2, expectedOutletAreaM2), passed: relativeError(outletAreaM2, expectedOutletAreaM2) < 1e-10 },
+    { name: 'Upstream internal measurement plane covers the full inlet section', value: upstreamInternalPlaneAreaM2, expected: expectedInletAreaM2, relativeError: relativeError(upstreamInternalPlaneAreaM2, expectedInletAreaM2), passed: relativeError(upstreamInternalPlaneAreaM2, expectedInletAreaM2) < 1e-10 },
+    { name: 'Downstream internal measurement plane covers the full outlet section', value: downstreamInternalPlaneAreaM2, expected: expectedOutletAreaM2, relativeError: relativeError(downstreamInternalPlaneAreaM2, expectedOutletAreaM2), passed: relativeError(downstreamInternalPlaneAreaM2, expectedOutletAreaM2) < 1e-10 },
     { name: 'Tetrahedral volume matches the two-section geometric volume', value: mesh.totalVolumeM3, expected: expectedVolumeM3, relativeError: relativeError(mesh.totalVolumeM3, expectedVolumeM3), passed: relativeError(mesh.totalVolumeM3, expectedVolumeM3) < 1e-10 },
     { name: 'Step shoulders are included in the named no-slip wall boundary', value: topology.boundaryAreasM2.wall, expected: 0.0033, relativeError: relativeError(topology.boundaryAreasM2.wall, 0.0033), passed: relativeError(topology.boundaryAreasM2.wall, 0.0033) < 1e-10 },
     { name: 'Generated fluid domain is a connected, conforming tetrahedral volume', value: mesh.tetrahedra.length, expected: mesh.tetrahedra.length, relativeError: 0, passed: topology.interiorFaceCount > 0 && mesh.tetrahedra.length > 0 && mesh.boundaryFaceCounts.inlet > 0 && mesh.boundaryFaceCounts.outlet > 0 },
