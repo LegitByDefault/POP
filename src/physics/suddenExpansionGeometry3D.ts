@@ -235,7 +235,7 @@ export type SuddenExpansionSolverBenchmarkResult = {
   pressureFieldStationarityChangePa: number;
   boundaryMomentumFluxN: TransientTetraEulerResult['boundaryMomentumFluxN'];
   netMomentumAccumulationRateN: [number, number, number];
-  /** Positive-mass-flux-weighted internal cell-band samples; diagnostic, not exact plane averages. */
+  /** Area-integrated internal triangular-face cross-section measurements. */
   pressureStations: { label: string; xStartM: number; xEndM: number; meanStaticPressurePa: number; meanTotalPressurePa: number; meanVelocityMps: number; massFlowKgPerS: number; cellCount: number }[];
   checks: { name: string; passed: boolean; value: number; limit: number }[];
 };
@@ -312,51 +312,54 @@ export function runSuddenExpansionSolverBenchmark3D(
   };
   const inletTotalPressurePa = boundaryTotalPressure('inlet');
   const outletTotalPressurePa = boundaryTotalPressure('outlet');
-  // Sample interior bands using positive streamwise mass flux as the weighting.
-  // These are diagnostic cell-band averages, not exact plane integrals.
-  const stationBands = [
-    { label: 'Upstream', xStartM: 0.01, xEndM: 0.02 },
-    { label: 'Expansion recovery', xStartM: 0.02, xEndM: 0.03 },
-    { label: 'Downstream', xStartM: 0.04, xEndM: 0.05 },
+  // Measure the internal stations on conforming, mesh-aligned triangular
+  // cross-sections. Each internal face is counted once; primitive values are
+  // averaged from its two adjacent finite-volume cells and integrated over
+  // the actual face area. This replaces centroid-selected cell slabs, whose
+  // inferred flow depends on arbitrary band thickness and cell volumes.
+  const stationPlanes = [
+    { label: 'Upstream', xM: 0.01 },
+    { label: 'Downstream', xM: 0.04 },
   ];
-  const summarizeStations = (states: EulerPrimitive3D[]) => stationBands.map(station => {
-    let volume = 0;
-    let massFluxWeight = 0;
+  const stationFaces = stationPlanes.map(station => {
+    const faces = topology.faces.filter(face => {
+      if (face.neighborCell === null) return false;
+      return face.nodeIds.every(id => Math.abs(mesh.nodes[id - 1].x - station.xM) <= 1e-10);
+    });
+    if (faces.length === 0) {
+      throw new Error(`No conforming internal faces found at the ${station.label.toLowerCase()} measurement plane.`);
+    }
+    return { ...station, faces };
+  });
+  const summarizeStations = (states: EulerPrimitive3D[]) => stationFaces.map(station => {
+    let areaM2 = 0;
+    let massFlowKgPerS = 0;
     let staticPressureIntegral = 0;
     let totalPressureIntegral = 0;
     let speedIntegral = 0;
-    let volumeStaticPressureIntegral = 0;
-    let volumeTotalPressureIntegral = 0;
-    let volumeSpeedIntegral = 0;
-    let signedMassFlowIntegral = 0;
-    let cellCount = 0;
-    mesh.tetrahedra.forEach((cell, cellIndex) => {
-      const points = cell.nodeIds.map(id => mesh.nodes[id - 1]);
-      const centroidX = points.reduce((sum, point) => sum + point.x, 0) / 4;
-      if (centroidX < station.xStartM || centroidX >= station.xEndM) return;
-      const state = states[cellIndex];
-      const speedSquared = state.velocityMps.reduce((sum, value) => sum + value * value, 0);
-      const speed = Math.sqrt(speedSquared);
-      const positiveMassFluxWeight = state.densityKgM3 * Math.max(0, state.velocityMps[0]) * cell.volumeM3;
-      volume += cell.volumeM3;
-      massFluxWeight += positiveMassFluxWeight;
-      signedMassFlowIntegral += state.densityKgM3 * state.velocityMps[0] * cell.volumeM3;
-      staticPressureIntegral += state.pressurePa * positiveMassFluxWeight;
-      totalPressureIntegral += (state.pressurePa + 0.5 * state.densityKgM3 * speedSquared) * positiveMassFluxWeight;
-      speedIntegral += speed * positiveMassFluxWeight;
-      volumeStaticPressureIntegral += state.pressurePa * cell.volumeM3;
-      volumeTotalPressureIntegral += (state.pressurePa + 0.5 * state.densityKgM3 * speedSquared) * cell.volumeM3;
-      volumeSpeedIntegral += speed * cell.volumeM3;
-      cellCount++;
-    });
-    const weight = massFluxWeight > 0 ? massFluxWeight : volume;
+    for (const face of station.faces) {
+      const left = states[face.ownerCell];
+      const right = states[face.neighborCell!];
+      const density = 0.5 * (left.densityKgM3 + right.densityKgM3);
+      const velocity = left.velocityMps.map((value, axis) =>
+        0.5 * (value + right.velocityMps[axis]));
+      const pressure = 0.5 * (left.pressurePa + right.pressurePa);
+      const speedSquared = velocity.reduce((sum, value) => sum + value * value, 0);
+      areaM2 += face.areaM2;
+      massFlowKgPerS += density * velocity[0] * face.areaM2;
+      staticPressureIntegral += pressure * face.areaM2;
+      totalPressureIntegral += (pressure + 0.5 * density * speedSquared) * face.areaM2;
+      speedIntegral += Math.sqrt(speedSquared) * face.areaM2;
+    }
     return {
-      ...station,
-      meanStaticPressurePa: weight > 0 ? (massFluxWeight > 0 ? staticPressureIntegral : volumeStaticPressureIntegral) / weight : Number.NaN,
-      meanTotalPressurePa: weight > 0 ? (massFluxWeight > 0 ? totalPressureIntegral : volumeTotalPressureIntegral) / weight : Number.NaN,
-      meanVelocityMps: weight > 0 ? (massFluxWeight > 0 ? speedIntegral : volumeSpeedIntegral) / weight : Number.NaN,
-      massFlowKgPerS: volume > 0 ? signedMassFlowIntegral / (station.xEndM - station.xStartM) : Number.NaN,
-      cellCount,
+      label: station.label,
+      xStartM: station.xM,
+      xEndM: station.xM,
+      meanStaticPressurePa: staticPressureIntegral / areaM2,
+      meanTotalPressurePa: totalPressureIntegral / areaM2,
+      meanVelocityMps: speedIntegral / areaM2,
+      massFlowKgPerS,
+      cellCount: station.faces.length,
     };
   });
   const pressureStations = summarizeStations(result.cellStates);
