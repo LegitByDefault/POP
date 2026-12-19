@@ -57,6 +57,8 @@ export type TransientTetraEulerResult = {
   finalKineticEnergyJ: number;
   netBoundaryEnergyOutflowJ: number;
   boundaryEnergyOutflowJ: Record<string, number>;
+  /** Time-integrated prescribed static-pressure work at pressure boundaries, positive outward (J). */
+  boundaryPressureWorkJ: Record<string, number>;
   /** Final minus initial total energy plus time-integrated outward Euler and viscous energy flux. */
   energyBalanceErrorJ: number;
   maximumWaveSpeedMps: number;
@@ -145,11 +147,12 @@ function residuals(
   topology: GmshFiniteVolumeTopology,
   states: EulerPrimitive3D[],
   options: Required<Pick<TransientTetraEulerOptions, 'gamma'>> & Pick<TransientTetraEulerOptions, 'boundaryModes' | 'boundaryStates' | 'boundaryPressuresPa' | 'viscousTransport' | 'viscousWallOptions'>,
- ): { residual: EulerConserved3D[]; boundaryMassOutflow: number; boundaryMassOutflowByName: Map<string, number>; boundaryEnergyOutflowByName: Map<string, number>; maxWave: number; maxViscousMomentumFlux: number; viscousIntegratedFaceFluxes?: EulerConserved3D[]; boundaryEulerMomentumFluxByName: Map<string, [number, number, number]>; boundaryViscousMomentumFluxByName: Map<string, [number, number, number]> } {
+ ): { residual: EulerConserved3D[]; boundaryMassOutflow: number; boundaryMassOutflowByName: Map<string, number>; boundaryEnergyOutflowByName: Map<string, number>; boundaryPressureWorkRateByName: Map<string, number>; maxWave: number; maxViscousMomentumFlux: number; viscousIntegratedFaceFluxes?: EulerConserved3D[]; boundaryEulerMomentumFluxByName: Map<string, [number, number, number]>; boundaryViscousMomentumFluxByName: Map<string, [number, number, number]> } {
   const residual = states.map(() => [0, 0, 0, 0, 0] as EulerConserved3D);
   let boundaryMassOutflow = 0;
   const boundaryMassOutflowByName = new Map<string, number>();
   const boundaryEnergyOutflowByName = new Map<string, number>();
+  const boundaryPressureWorkRateByName = new Map<string, number>();
   const boundaryEulerMomentumFluxByName = new Map<string, [number, number, number]>();
   const boundaryViscousMomentumFluxByName = new Map<string, [number, number, number]>();
   let maxWave = 0;
@@ -205,6 +208,10 @@ function residuals(
       const name = face.boundaryName ?? 'wall';
       boundaryMassOutflowByName.set(name, (boundaryMassOutflowByName.get(name) ?? 0) + integrated[0]);
       boundaryEnergyOutflowByName.set(name, (boundaryEnergyOutflowByName.get(name) ?? 0) + integrated[4]);
+      if (pressureBoundaryPa !== undefined) {
+        const normalVelocity = left.velocityMps.reduce((sum, value, axis) => sum + value * face.outwardNormal[axis], 0);
+        boundaryPressureWorkRateByName.set(name, (boundaryPressureWorkRateByName.get(name) ?? 0) + pressureBoundaryPa * normalVelocity * face.areaM2);
+      }
     }
   }
   let maxViscousMomentumFlux = 0;
@@ -251,7 +258,7 @@ function residuals(
     });
   }
   if (mesh.tetrahedra.length !== states.length) throw new Error('Mesh and flow-state cell counts differ.');
-  return { residual, boundaryMassOutflow, boundaryMassOutflowByName, boundaryEnergyOutflowByName, maxWave, maxViscousMomentumFlux, viscousIntegratedFaceFluxes, boundaryEulerMomentumFluxByName, boundaryViscousMomentumFluxByName };
+  return { residual, boundaryMassOutflow, boundaryMassOutflowByName, boundaryEnergyOutflowByName, boundaryPressureWorkRateByName, maxWave, maxViscousMomentumFlux, viscousIntegratedFaceFluxes, boundaryEulerMomentumFluxByName, boundaryViscousMomentumFluxByName };
 }
 
 function advance(
@@ -445,6 +452,7 @@ export function solveTransientTetraEuler(
   let netBoundaryMassOutflow = 0;
   let netBoundaryEnergyOutflow = 0;
   const integratedBoundaryEnergyOutflow = new Map<string, number>();
+  const integratedBoundaryPressureWork = new Map<string, number>();
   const integratedBoundaryMassOutflow = new Map<string, number>();
   const boundaryGeometry = new Map<string, { areaM2: number; faceCount: number }>();
   for (const face of topology.faces) {
@@ -512,6 +520,11 @@ export function solveTransientTetraEuler(
     for (const name of energyBoundaryNamesThisStep) {
       const stepOutflow = 0.5 * dt * ((current.boundaryEnergyOutflowByName.get(name) ?? 0) + (second.boundaryEnergyOutflowByName.get(name) ?? 0));
       integratedBoundaryEnergyOutflow.set(name, (integratedBoundaryEnergyOutflow.get(name) ?? 0) + stepOutflow);
+    }
+    const pressureWorkNamesThisStep = new Set([...current.boundaryPressureWorkRateByName.keys(), ...second.boundaryPressureWorkRateByName.keys()]);
+    for (const name of pressureWorkNamesThisStep) {
+      const stepWork = 0.5 * dt * ((current.boundaryPressureWorkRateByName.get(name) ?? 0) + (second.boundaryPressureWorkRateByName.get(name) ?? 0));
+      integratedBoundaryPressureWork.set(name, (integratedBoundaryPressureWork.get(name) ?? 0) + stepWork);
     }
     const boundaryNamesThisStep = new Set([...current.boundaryMassOutflowByName.keys(), ...second.boundaryMassOutflowByName.keys()]);
     for (const name of boundaryNamesThisStep) {
@@ -628,6 +641,7 @@ export function solveTransientTetraEuler(
     initialTotalEnergyJ, finalTotalEnergyJ, initialKineticEnergyJ, finalKineticEnergyJ,
     netBoundaryEnergyOutflowJ: netBoundaryEnergyOutflow,
     boundaryEnergyOutflowJ: Object.fromEntries(integratedBoundaryEnergyOutflow),
+    boundaryPressureWorkJ: Object.fromEntries(integratedBoundaryPressureWork),
     energyBalanceErrorJ,
     maximumWaveSpeedMps,
     boundaryPressurePa,
