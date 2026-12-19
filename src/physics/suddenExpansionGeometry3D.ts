@@ -462,7 +462,7 @@ export function runSuddenExpansionSolverBenchmark3D(
       name: 'Friction-corrected internal expansion loss coefficient agrees with Borda–Carnot reference within 50%',
       passed: steadyLossComparisonEligible && measuredTotalPressureLossPa > 0 && referenceCoefficientRelativeError <= 0.5,
       value: referenceCoefficientRelativeError,
-      limit: steadyLossComparisonEligible ? 0.5 : Number.NaN,
+      limit: 0.5,
     },
     {
       name: 'Flow rate changes by no more than 2% over the final transient sample interval',
