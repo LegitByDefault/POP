@@ -85,6 +85,20 @@ export type TransientTetraEulerResult = {
 };
 
 const DEFAULT_GAMMA = 1.4;
+/**
+ * Returns the mass component of the solver's SLAU2 numerical flux through an
+ * oriented internal face. Positive values flow outward from the left state.
+ * This keeps internal diagnostic planes consistent with the actual convective
+ * flux used by the finite-volume residual assembly.
+ */
+export function evaluateInternalFaceMassFlux3D(
+  left: EulerPrimitive3D,
+  right: EulerPrimitive3D,
+  outwardNormal: [number, number, number],
+  gamma = DEFAULT_GAMMA,
+): number {
+  return slau2EulerFlux3D(left, right, outwardNormal, gamma).flux[0];
+}
 const cloneState = (state: EulerPrimitive3D): EulerPrimitive3D => ({
   densityKgM3: state.densityKgM3,
   velocityMps: [...state.velocityMps] as [number, number, number],
