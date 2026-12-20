@@ -177,6 +177,38 @@ export function projectTetraFaceFluxes3D(
     }
   }
   if (!fixedFaceCount) throw new Error('Pressure projection has no fixed-correction boundary and retains a constant nullspace.');
+  // A fixed-pressure face must anchor every disconnected fluid component;
+  // otherwise each unanchored component retains an independent pressure nullspace.
+  const adjacency = Array.from({ length: count }, () => [] as number[]);
+  const anchored = new Set<number>();
+  for (const face of faces) {
+    if (face.neighborCell !== null) {
+      adjacency[face.ownerCell].push(face.neighborCell);
+      adjacency[face.neighborCell].push(face.ownerCell);
+    } else if (face.boundaryName && fixed.has(face.boundaryName)) {
+      anchored.add(face.ownerCell);
+    }
+  }
+  const visited = new Set<number>();
+  for (let start = 0; start < count; start++) {
+    if (visited.has(start)) continue;
+    const component: number[] = [];
+    const stack = [start];
+    visited.add(start);
+    while (stack.length) {
+      const cell = stack.pop()!;
+      component.push(cell);
+      for (const neighbor of adjacency[cell]) {
+        if (!visited.has(neighbor)) {
+          visited.add(neighbor);
+          stack.push(neighbor);
+        }
+      }
+    }
+    if (!component.some(cell => anchored.has(cell))) {
+      throw new Error('Pressure projection component has no fixed-correction boundary and retains an independent pressure nullspace.');
+    }
+  }
   for (const name of [...fixed, ...zero]) {
     if (!faces.some(face => face.neighborCell === null && face.boundaryName === name)) {
       throw new Error('Pressure-correction boundary "' + name + '" does not exist in the mesh.');
