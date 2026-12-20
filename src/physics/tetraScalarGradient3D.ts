@@ -117,18 +117,24 @@ export function reconstructTetraVelocityDivergenceGradient3D(
       count + ', neighborStencils=' + (Array.isArray(cellNeighborIndices) ? cellNeighborIndices.length : 'not-an-array') + '.',
     );
   }
+  const reconstructNamedScalar = (stage: string, values: number[]) => {
+    try {
+      return reconstructTetraCellScalarGradients3D(cellCentersM, values, cellNeighborIndices);
+    } catch (cause) {
+      const detail = cause instanceof Error ? cause.message : String(cause);
+      throw new Error('Velocity-divergence reconstruction ' + stage + ': ' + detail);
+    }
+  };
   const componentGradients = [0, 1, 2].map(component =>
-    reconstructTetraCellScalarGradients3D(
-      cellCentersM,
+    reconstructNamedScalar(
+      'velocity component ' + component,
       cellVelocityMps.map(velocity => velocity[component]),
-      cellNeighborIndices,
     ));
   const divergencePerS = componentGradients.map((gradient, cell) =>
     gradient.gradientsPerM[cell][0] +
     gradient.gradientsPerM[cell][1] +
     gradient.gradientsPerM[cell][2]);
-  const divergenceGradient = reconstructTetraCellScalarGradients3D(
-    cellCentersM, divergencePerS, cellNeighborIndices);
+  const divergenceGradient = reconstructNamedScalar('cell-divergence gradient', divergencePerS);
   return {
     divergencePerS,
     divergenceGradientPerMpsM: divergenceGradient.gradientsPerM,
@@ -625,6 +631,16 @@ export function validateTetraCellScalarGradient3D(): {
     Math.abs(value - 9)));
   const divergenceGradientError = Math.max(...divergenceReconstruction.divergenceGradientPerMpsM.map(
     gradient => Math.hypot(...gradient)));
+  const expectedVelocityGradients: Vector3M[] = [[2, -1, 0], [0, 3, 1], [-1, 0, 4]];
+  const componentGradientError = Math.max(...expectedVelocityGradients.map((expected, component) => {
+    const recovered = reconstructTetraCellScalarGradients3D(
+      manufacturedCenters,
+      manufacturedVelocity.map(velocity => velocity[component]),
+      allToAllStencils,
+    );
+    return Math.max(...recovered.gradientsPerM.map(gradient =>
+      Math.hypot(...gradient.map((value, axis) => value - expected[axis]))));
+  }));
   const checks = [
     { name: 'Green–Gauss recovers an affine pressure gradient on a boundary tetrahedron', passed: greenGaussAffineError < 1e-10, value: greenGaussAffineError, limit: 1e-10 },
     { name: 'Green–Gauss preserves a constant pressure field', passed: greenGaussConstantError < 1e-12, value: greenGaussConstantError, limit: 1e-12 },
@@ -634,6 +650,7 @@ export function validateTetraCellScalarGradient3D(): {
     { name: 'Internal face transfer conserves volume across the two-cell mesh', passed: twoCellConservationError < 1e-14, value: twoCellConservationError, limit: 1e-14 },
     { name: 'Shared-face finite-volume fluxes produce the exact cell divergence', passed: singleCellFluxDivergenceError < 1e-12, value: singleCellFluxDivergenceError, limit: 1e-12 },
     { name: 'Cell divergence is net outward volume flux divided by cell volume', passed: singleCellNonzeroFluxDivergenceError < 1e-12, value: singleCellNonzeroFluxDivergenceError, limit: 1e-12 },
+    { name: 'Each component of the 27-cell manufactured velocity field recovers its analytical gradient', passed: componentGradientError < 1e-10, value: componentGradientError, limit: 1e-10 },
     { name: 'Affine manufactured velocity field recovers analytical cell divergence', passed: divergenceError < 1e-10, value: divergenceError, limit: 1e-10 },
     { name: 'Affine manufactured velocity field recovers zero divergence gradient', passed: divergenceGradientError < 1e-10, value: divergenceGradientError, limit: 1e-10 },
     { name: 'Scalar-gradient reconstruction identifies a three-component vector supplied instead of per-cell scalars', passed: threeComponentVectorMisuseIdentified, value: threeComponentVectorMisuseIdentified ? 0 : 1, limit: 0 },
