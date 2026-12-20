@@ -87,6 +87,49 @@ export type TetraScalarGradientResult3D = {
 };
 
 /**
+ * Reconstruct ∇·u and ∇(∇·u) from cell-centred velocity samples using the
+ * same rank-checked least-squares neighbor stencils at both stages.
+ * Stencils must be sufficiently rich for every cell; no boundary extrapolation
+ * or silently degraded one-sided fallback is performed.
+ */
+export function reconstructTetraVelocityDivergenceGradient3D(
+  cellCentersM: Vector3M[],
+  cellVelocityMps: Vector3M[],
+  cellNeighborIndices: number[][],
+): {
+  divergencePerS: number[];
+  divergenceGradientPerMpsM: Vector3M[];
+  maximumConditionPivotRatio: number;
+} {
+  const count = cellCentersM.length;
+  if (!count || cellVelocityMps.length !== count ||
+      cellVelocityMps.some(velocity => !Array.isArray(velocity) ||
+        velocity.length !== 3 || !velocity.every(Number.isFinite))) {
+    throw new RangeError('Velocity-divergence reconstruction requires one finite 3D velocity per cell center.');
+  }
+  const componentGradients = [0, 1, 2].map(component =>
+    reconstructTetraCellScalarGradients3D(
+      cellCentersM,
+      cellVelocityMps.map(velocity => velocity[component]),
+      cellNeighborIndices,
+    ));
+  const divergencePerS = componentGradients.map((gradient, cell) =>
+    gradient.gradientsPerM[cell][0] +
+    gradient.gradientsPerM[cell][1] +
+    gradient.gradientsPerM[cell][2]);
+  const divergenceGradient = reconstructTetraCellScalarGradients3D(
+    cellCentersM, divergencePerS, cellNeighborIndices);
+  return {
+    divergencePerS,
+    divergenceGradientPerMpsM: divergenceGradient.gradientsPerM,
+    maximumConditionPivotRatio: Math.max(
+      divergenceGradient.maximumConditionPivotRatio,
+      ...componentGradients.map(result => result.maximumConditionPivotRatio),
+    ),
+  };
+}
+
+/**
  * Reconstruct a cell-centred scalar gradient from an explicitly supplied
  * neighbor stencil. The weighted least-squares system is solved with pivoted
  * Gaussian elimination; rank-deficient stencils are rejected.
