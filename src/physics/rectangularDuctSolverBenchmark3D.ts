@@ -35,7 +35,16 @@ function makeDuctMesh(cells: number): MetricGmshFluidMesh {
         [p[2].x-p[0].x,p[2].y-p[0].y,p[2].z-p[0].z],
         [p[3].x-p[0].x,p[3].y-p[0].y,p[3].z-p[0].z],
       )) / 6;
-      tetrahedra.push({ nodeIds: ids, volumeM3: volume });
+      const edgeSquareSum = [[0,1],[0,2],[0,3],[1,2],[1,3],[2,3]].reduce(
+        (sum, [a,b]) => sum +
+          (p[a].x-p[b].x)**2 + (p[a].y-p[b].y)**2 + (p[a].z-p[b].z)**2,
+        0,
+      );
+      const quality = 12 * Math.pow(3 * volume, 2 / 3) / edgeSquareSum;
+      if (!Number.isFinite(volume) || volume <= 0 || !Number.isFinite(quality) || quality <= 0) {
+        throw new Error('Rectangular-duct fixture contains an invalid tetrahedron.');
+      }
+      tetrahedra.push({ nodeIds: ids, volumeM3: volume, quality } as MetricGmshFluidMesh['tetrahedra'][number]);
       const cellIndex = tetrahedra.length - 1;
       for (const face of tetraFaces) {
         const key = faceKey(face.map(index => ids[index]));
@@ -61,6 +70,31 @@ function makeDuctMesh(cells: number): MetricGmshFluidMesh {
     counts[name] = (counts[name] ?? 0) + 1;
   }
   const volumes = tetrahedra.map(cell => cell.volumeM3);
+  const adjacency = tetrahedra.map(() => new Set<number>());
+  for (const adjacent of owners.values()) {
+    if (adjacent.length > 2) throw new Error('Rectangular-duct fixture contains a non-manifold tetrahedral face.');
+    if (adjacent.length === 2) {
+      adjacency[adjacent[0]].add(adjacent[1]);
+      adjacency[adjacent[1]].add(adjacent[0]);
+    }
+  }
+  const visited = new Set<number>();
+  let connectedComponents = 0;
+  for (let seed = 0; seed < tetrahedra.length; seed++) {
+    if (visited.has(seed)) continue;
+    connectedComponents++;
+    const pending = [seed];
+    visited.add(seed);
+    while (pending.length) {
+      const cell = pending.pop()!;
+      for (const neighbor of adjacency[cell]) {
+        if (visited.has(neighbor)) continue;
+        visited.add(neighbor);
+        pending.push(neighbor);
+      }
+    }
+  }
+  const minimumCellQuality = Math.min(...tetrahedra.map(cell => cell.quality));
   return {
     format: 'Gmsh 2.2 ASCII', nodes, tetrahedra, boundaryFaces,
     physicalNames: new Map([['inlet',1],['outlet',2],['wall',3]]),
@@ -68,7 +102,7 @@ function makeDuctMesh(cells: number): MetricGmshFluidMesh {
     totalVolumeM3: volumes.reduce((sum,value)=>sum+value,0),
     minimumCellVolumeM3: Math.min(...volumes),
     maximumCellVolumeM3: Math.max(...volumes),
-    connectedComponents: 1, minimumCellQuality: 0.1, metersPerNativeUnit: 1,
+    connectedComponents, minimumCellQuality, metersPerNativeUnit: 1,
   };
 }
 
