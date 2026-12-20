@@ -6,6 +6,8 @@ export type TetraMomentumDiffusionOptions3D = {
   densityKgM3: number;
   dynamicViscosityPaS: number;
   timeStepS: number;
+  /** Velocity at the start of the physical time step; held fixed during pressure-coupling corrector iterations. */
+  transientVelocityMps?: [number, number, number][];
   /** Prescribed velocity on no-slip Dirichlet boundaries, keyed by physical name. */
   wallVelocityByBoundaryNameMps: Record<string, [number, number, number]>;
   /** Exterior boundaries with zero normal diffusive gradient, such as open faces. */
@@ -77,6 +79,9 @@ export function solveTetraImplicitMomentumDiffusion3D(
       !Array.isArray(zeroNames) || zeroNames.some(name => typeof name !== 'string' || !name) ||
       new Set(zeroNames).size !== zeroNames.length ||
       previousVelocityMps.some(velocity => !Array.isArray(velocity) || velocity.length !== 3 || !velocity.every(Number.isFinite)) ||
+      (options.transientVelocityMps !== undefined &&
+        (options.transientVelocityMps.length !== count || options.transientVelocityMps.some(velocity =>
+          !Array.isArray(velocity) || velocity.length !== 3 || !velocity.every(Number.isFinite)))) ||
       (options.pressureGradientPaPerM !== undefined &&
         (options.pressureGradientPaPerM.length !== count ||
          options.pressureGradientPaPerM.some(gradient => !Array.isArray(gradient) || gradient.length !== 3 || !gradient.every(Number.isFinite)))) ||
@@ -215,6 +220,7 @@ export function solveTetraImplicitMomentumDiffusion3D(
   const rhs = [new Float64Array(count), new Float64Array(count), new Float64Array(count)];
   const add = (row: number, column: number, value: number) =>
     rows[row].set(column, (rows[row].get(column) ?? 0) + value);
+  const transientVelocity = options.transientVelocityMps ?? previousVelocityMps;
   for (let cell = 0; cell < count; cell++) {
     const transient = rho * mesh.tetrahedra[cell].volumeM3 / dt;
     if (!Number.isFinite(transient) || transient <= 0) throw new Error('Momentum transient coefficient is invalid.');
@@ -222,7 +228,7 @@ export function solveTetraImplicitMomentumDiffusion3D(
     for (let axis = 0; axis < 3; axis++) {
       const pressureGradient = options.pressureGradientPaPerM?.[cell][axis] ?? 0;
       const divergenceGradient = options.velocityDivergenceGradientPerMpsM?.[cell][axis] ?? reconstructedDivergenceGradient?.[cell][axis] ?? 0;
-      rhs[axis][cell] = transient * previousVelocityMps[cell][axis] -
+      rhs[axis][cell] = transient * transientVelocity[cell][axis] -
         mesh.tetrahedra[cell].volumeM3 * pressureGradient +
         mesh.tetrahedra[cell].volumeM3 * (mu / 3) * divergenceGradient;
     }
