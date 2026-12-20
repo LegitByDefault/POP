@@ -302,14 +302,38 @@ export function validateTetraPressureVelocityCoupling3D(): {
   // an algorithmic channel-flow/conservation regression, not an analytical
   // accuracy benchmark (the cross-section is intentionally under-resolved).
   const ductSegments = 4;
+  const ductCrossSectionDivisions = 2;
   const ductLengthM = 0.04;
   const ductHeightM = 0.01;
-  const ductNodes = Array.from({ length: (ductSegments + 1) * 3 }, (_, index) => {
-    const station = Math.floor(index / 3);
-    const corner = index % 3;
-    const yz: [number, number][] = [[0, 0], [ductHeightM, 0], [0, ductHeightM]];
-    return { id: index + 1, x: ductLengthM * station / ductSegments,
-      y: yz[corner][0], z: yz[corner][1] };
+  const ductCrossSectionPoints: [number, number][] = [];
+  const ductPointIndex = new Map<string, number>();
+  for (let i = 0; i <= ductCrossSectionDivisions; i++) {
+    for (let j = 0; j <= ductCrossSectionDivisions - i; j++) {
+      ductPointIndex.set(i + ':' + j, ductCrossSectionPoints.length);
+      ductCrossSectionPoints.push([
+        ductHeightM * i / ductCrossSectionDivisions,
+        ductHeightM * j / ductCrossSectionDivisions,
+      ]);
+    }
+  }
+  const ductCrossSectionTriangles: [number, number, number][] = [];
+  for (let i = 0; i < ductCrossSectionDivisions; i++) {
+    for (let j = 0; j < ductCrossSectionDivisions - i; j++) {
+      const p00 = ductPointIndex.get(i + ':' + j)!;
+      const p10 = ductPointIndex.get((i + 1) + ':' + j)!;
+      const p01 = ductPointIndex.get(i + ':' + (j + 1))!;
+      ductCrossSectionTriangles.push([p00, p10, p01]);
+      if (i + j <= ductCrossSectionDivisions - 2) {
+        const p11 = ductPointIndex.get((i + 1) + ':' + (j + 1))!;
+        ductCrossSectionTriangles.push([p10, p01, p11]);
+      }
+    }
+  }
+  const pointsPerStation = ductCrossSectionPoints.length;
+  const ductNodes = Array.from({ length: (ductSegments + 1) * pointsPerStation }, (_, index) => {
+    const station = Math.floor(index / pointsPerStation);
+    const point = ductCrossSectionPoints[index % pointsPerStation];
+    return { id: index + 1, x: ductLengthM * station / ductSegments, y: point[0], z: point[1] };
   });
   const ductTetrahedra: MetricGmshFluidMesh['tetrahedra'] = [];
   const ductFaceOwners = new Map<string, number[]>();
@@ -319,25 +343,31 @@ export function validateTetraPressureVelocityCoupling3D(): {
     a[1] * (b[0] * c[2] - b[2] * c[0]) +
     a[2] * (b[0] * c[1] - b[1] * c[0]);
   for (let segment = 0; segment < ductSegments; segment++) {
-    const a = segment * 3 + 1, b = a + 1, c = a + 2;
-    const A = a + 3, B = b + 3, C = c + 3;
-    const splits: [number, number, number, number][] = [
-      [a, b, c, C], [a, b, B, C], [a, A, B, C],
-    ];
-    for (const ids of splits) {
-      const points = ids.map(id => ductNodes[id - 1]);
-      const volume = Math.abs(ductDeterminant(
-        [points[1].x - points[0].x, points[1].y - points[0].y, points[1].z - points[0].z],
-        [points[2].x - points[0].x, points[2].y - points[0].y, points[2].z - points[0].z],
-        [points[3].x - points[0].x, points[3].y - points[0].y, points[3].z - points[0].z],
-      )) / 6;
-      ductTetrahedra.push({ nodeIds: ids, volumeM3: volume });
-      const cell = ductTetrahedra.length - 1;
-      for (const face of ductTetFaces) {
-        const key = face.map(index => ids[index]).sort((x, y) => x - y).join(':');
-        const owners = ductFaceOwners.get(key) ?? [];
-        owners.push(cell);
-        ductFaceOwners.set(key, owners);
+    const offset = segment * pointsPerStation;
+    const nextOffset = offset + pointsPerStation;
+    for (const triangle of ductCrossSectionTriangles) {
+      // Sorting global cross-section node IDs makes every prism side choose
+      // the same bottom-to-top diagonal, including on shared triangle edges.
+      const [a, b, c] = triangle.map(index => offset + index + 1).sort((x, y) => x - y);
+      const [A, B, C] = triangle.map(index => nextOffset + index + 1).sort((x, y) => x - y);
+      const splits: [number, number, number, number][] = [
+        [a, b, c, C], [a, b, B, C], [a, A, B, C],
+      ];
+      for (const ids of splits) {
+        const points = ids.map(id => ductNodes[id - 1]);
+        const volume = Math.abs(ductDeterminant(
+          [points[1].x - points[0].x, points[1].y - points[0].y, points[1].z - points[0].z],
+          [points[2].x - points[0].x, points[2].y - points[0].y, points[2].z - points[0].z],
+          [points[3].x - points[0].x, points[3].y - points[0].y, points[3].z - points[0].z],
+        )) / 6;
+        ductTetrahedra.push({ nodeIds: ids, volumeM3: volume });
+        const cell = ductTetrahedra.length - 1;
+        for (const face of ductTetFaces) {
+          const key = face.map(index => ids[index]).sort((x, y) => x - y).join(':');
+          const owners = ductFaceOwners.get(key) ?? [];
+          owners.push(cell);
+          ductFaceOwners.set(key, owners);
+        }
       }
     }
   }
@@ -436,13 +466,13 @@ export function validateTetraPressureVelocityCoupling3D(): {
     { name: 'Two-cell pressure difference drives flow through the shared-face mesh', passed: multiCellBoundaryFlux > 1e-12, value: multiCellBoundaryFlux, limit: 1e-12 },
     { name: 'Two-cell coupling retains one finite shared internal-face flux', passed: internalFaceIndices.length === 1 && Number.isFinite(multiCellInternalFlux), value: internalFaceIndices.length, limit: 1 },
     { name: 'Two-cell pressure-driven projection preserves cell continuity', passed: multiCellResult.maximumAbsoluteContinuityResidualM3PerS <= 1e-12, value: multiCellResult.maximumAbsoluteContinuityResidualM3PerS, limit: 1e-12 },
-    { name: 'Twelve-cell 3D triangular duct fixture has the expected connected tetrahedral topology', passed: ductTetrahedra.length === 12 && ductTopology.interiorFaceCount === 11 && ductBoundaryFaceCounts.inlet === 1 && ductBoundaryFaceCounts.outlet === 1, value: ductTopology.interiorFaceCount, limit: 11 },
-    { name: 'Twelve-cell pressure-driven duct coupling produces a finite state', passed: ductFinite, value: ductFinite ? 0 : 1, limit: 0 },
-    { name: 'Twelve-cell pressure difference drives positive outlet flow', passed: ductAxialFlow > 1e-12, value: ductAxialFlow, limit: 1e-12 },
-    { name: 'Twelve-cell duct inlet and outlet flow rates balance globally', passed: ductGlobalFlowImbalance <= 1e-12 * Math.max(ductAxialFlow, ductInletFlow, 1e-12), value: ductGlobalFlowImbalance, limit: 1e-12 * Math.max(ductAxialFlow, ductInletFlow, 1e-12) },
+    { name: 'Forty-eight-cell refined 3D triangular duct fixture has the expected connected tetrahedral topology', passed: ductCrossSectionTriangles.length === 4 && ductTetrahedra.length === 48 && ductTopology.interiorFaceCount === 68 && ductBoundaryFaceCounts.inlet === 4 && ductBoundaryFaceCounts.outlet === 4 && ductBoundaryFaceCounts.wall === 48, value: ductTopology.interiorFaceCount, limit: 68 },
+    { name: 'Forty-eight-cell pressure-driven duct coupling produces a finite state', passed: ductFinite, value: ductFinite ? 0 : 1, limit: 0 },
+    { name: 'Forty-eight-cell pressure difference drives positive outlet flow', passed: ductAxialFlow > 1e-12, value: ductAxialFlow, limit: 1e-12 },
+    { name: 'Forty-eight-cell duct inlet and outlet flow rates balance globally', passed: ductGlobalFlowImbalance <= 1e-12 * Math.max(ductAxialFlow, ductInletFlow, 1e-12), value: ductGlobalFlowImbalance, limit: 1e-12 * Math.max(ductAxialFlow, ductInletFlow, 1e-12) },
     { name: 'Doubling the duct pressure drop increases the driven outlet flow', passed: doubledDropResult.converged && doubledDropFlow > ductAxialFlow && Number.isFinite(doubledDropFlow), value: doubledDropFlow - ductAxialFlow, limit: 0 },
     { name: 'Twelve-cell pressure-driven duct coupling converges and conserves continuity', passed: ductResult.converged && ductResult.maximumAbsoluteContinuityResidualM3PerS <= ductOptions.continuityAbsoluteToleranceM3PerS!, value: Math.max(ductResult.maximumRelativeVelocityChange / ductOptions.velocityRelativeTolerance!, ductResult.maximumAbsoluteContinuityResidualM3PerS / ductOptions.continuityAbsoluteToleranceM3PerS!), limit: 1 },
-    { name: 'Twelve-cell duct stationary walls remain impermeable', passed: ductWallLeak <= 1e-14, value: ductWallLeak, limit: 1e-14 },
+    { name: 'Forty-eight-cell duct stationary walls remain impermeable', passed: ductWallLeak <= 1e-14, value: ductWallLeak, limit: 1e-14 },
     { name: 'Non-positive density and non-finite time step are rejected', passed: invalidDensityRejected && invalidTimeStepRejected, value: invalidDensityRejected && invalidTimeStepRejected ? 0 : 1, limit: 0 },
     { name: 'Duplicate pressure boundaries are rejected', passed: duplicatePressureBoundaryRejected, value: duplicatePressureBoundaryRejected ? 0 : 1, limit: 0 },
     { name: 'Unknown wall boundary names are rejected', passed: unknownWallBoundaryRejected, value: unknownWallBoundaryRejected ? 0 : 1, limit: 0 },
