@@ -53,6 +53,37 @@ export function assembleTetraPressurePoisson3D(
   for (const name of zeroGradient) {
     if (Object.prototype.hasOwnProperty.call(pressureValues, name)) throw new Error('Boundary "' + name + '" cannot be both prescribed-pressure and zero-gradient.');
   }
+  if (!Array.isArray(topology.faces) || topology.cellFaceIndices.length !== count ||
+      topology.cellFaceOrientations.length !== count) {
+    throw new RangeError('Pressure assembly requires complete cell-to-face incidence arrays.');
+  }
+  const incidence = topology.faces.map(() => new Map<number, number>());
+  for (let cell = 0; cell < count; cell++) {
+    const indices = topology.cellFaceIndices[cell];
+    const orientations = topology.cellFaceOrientations[cell];
+    if (!Array.isArray(indices) || !Array.isArray(orientations) || indices.length !== orientations.length) {
+      throw new RangeError('Pressure assembly found inconsistent cell-face incidence data.');
+    }
+    for (let local = 0; local < indices.length; local++) {
+      const faceIndex = indices[local];
+      const orientation = orientations[local];
+      if (!Number.isInteger(faceIndex) || faceIndex < 0 || faceIndex >= topology.faces.length ||
+          (orientation !== 1 && orientation !== -1) || incidence[faceIndex].has(cell)) {
+        throw new RangeError('Pressure assembly found an invalid or duplicate cell-face incidence.');
+      }
+      incidence[faceIndex].set(cell, orientation);
+    }
+  }
+  for (let index = 0; index < topology.faces.length; index++) {
+    const face = topology.faces[index];
+    const expected = face.neighborCell === null
+      ? [[face.ownerCell, 1]]
+      : [[face.ownerCell, 1], [face.neighborCell, -1]];
+    const actual = incidence[index];
+    if (actual.size !== expected.length || expected.some(([cell, orientation]) => actual.get(cell as number) !== orientation)) {
+      throw new Error('Pressure face ' + index + ' does not match its oriented cell-face incidence.');
+    }
+  }
   const nodeById = new Map(mesh.nodes.map(node => [node.id, node]));
   const centers = mesh.tetrahedra.map(cell => {
     const points = cell.nodeIds.map(id => nodeById.get(id));
@@ -114,19 +145,36 @@ export function assembleTetraPressurePoisson3D(
     }
     const name = face.boundaryName;
     if (!name) throw new Error('Pressure boundary face has no physical name.');
+    const delta = face.centerM.map((value, axis) => value - ownerCenter[axis]) as [number, number, number];
+    // Even homogeneous-Neumann walls must have valid owner-to-face geometry;
+    // otherwise a malformed face can be silently accepted because its flux is zero.
+    const normalDistance = delta[0] * face.outwardNormal[0] +
+      delta[1] * face.outwardNormal[1] + delta[2] * face.outwardNormal[2];
+    if (!(normalDistance > 0) || !Number.isFinite(normalDistance)) {
+      throw new Error('Boundary "' + name + '" has invalid or reversed owner-to-face geometry.');
+    }
     if (zeroGradient.has(name)) {
       zeroGradientBoundaryFaceCount++;
       continue;
     }
     const prescribed = pressureValues[name];
     if (prescribed === undefined) throw new Error('Pressure boundary "' + name + '" is neither prescribed nor declared zero-gradient.');
-    const delta = face.centerM.map((value, axis) => value - ownerCenter[axis]) as [number, number, number];
     const coefficient = geometryCoefficient(delta, face.outwardNormal, face.areaM2, 'Pressure boundary "' + name + '"');
     add(face.ownerCell, face.ownerCell, coefficient);
     rhs[face.ownerCell] += coefficient * prescribed;
     pressureBoundaryFaceCount++;
   }
 
+  for (const name of Object.keys(pressureValues)) {
+    if (!topology.faces.some(face => face.neighborCell === null && face.boundaryName === name)) {
+      throw new Error('Prescribed-pressure boundary "' + name + '" does not exist in the mesh topology.');
+    }
+  }
+  for (const name of zeroGradient) {
+    if (!topology.faces.some(face => face.neighborCell === null && face.boundaryName === name)) {
+      throw new Error('Zero-gradient boundary "' + name + '" does not exist in the mesh topology.');
+    }
+  }
   if (!pressureBoundaryFaceCount) throw new Error('Pressure Poisson system has no prescribed-pressure boundary and retains a constant-pressure nullspace.');
   const rowOffsets = new Int32Array(count + 1);
   const columns: number[] = [];
