@@ -144,6 +144,7 @@ export function validateTetraRectangularDuctPressureDrop3D(
   passed: boolean;
   meshRuns: {
     cellsPerAxis: number; tetrahedra: number; timeS: number; steps: number;
+    connectedComponents: number; minimumCellQuality: number;
     computedPressureDropPa: number; referencePressureDropPa: number;
     volumetricFlowM3PerS: number; timeAveragedVolumetricFlowM3PerS: number; expectedVolumetricFlowM3PerS: number; flowRateRelativeError: number; finalToMeanFlowRatio: number; wallShearPa: number; referenceMeanWallShearPa: number;
     pressureDropRelativeError: number; wallShearRelativeError: number;
@@ -216,6 +217,7 @@ export function validateTetraRectangularDuctPressureDrop3D(
     const massBalanceRelativeError = Math.abs(result.massBalanceErrorKg) / Math.max(result.initialMassKg, 1e-30);
     return {
       cellsPerAxis, tetrahedra: mesh.tetrahedra.length, timeS: result.timeS, steps: result.steps,
+      connectedComponents: mesh.connectedComponents, minimumCellQuality: mesh.minimumCellQuality,
       computedPressureDropPa, referencePressureDropPa: imposedPressureDropPa,
       volumetricFlowM3PerS, timeAveragedVolumetricFlowM3PerS, expectedVolumetricFlowM3PerS, flowRateRelativeError,
       finalToMeanFlowRatio, wallShearPa, referenceMeanWallShearPa,
@@ -309,6 +311,7 @@ export function validateTetraRectangularDuctPressureDrop3D(
   );
   const checks = [
     { name: 'Pressure-driven 3D tetrahedral solver produces finite positive flow and pressure drop on every mesh', passed: meshRuns.every(run => run.volumetricFlowM3PerS > 0 && run.computedPressureDropPa > 0 && Number.isFinite(run.computedPressureDropPa)), value: meshRuns.reduce((sum,run)=>sum+run.volumetricFlowM3PerS,0), limit: 0 },
+    { name: 'Every benchmark mesh is one connected region with finite non-degenerate tetrahedron quality', passed: meshRuns.every(run => run.connectedComponents === 1 && Number.isFinite(run.minimumCellQuality) && run.minimumCellQuality > 0.05 && run.minimumCellQuality <= 1), value: Math.min(...meshRuns.map(run => run.minimumCellQuality)), limit: 0.05 },
     { name: 'Computed axial pressure drop agrees with the independently imposed pressure difference', passed: finest.pressureDropRelativeError < 0.35, value: finest.pressureDropRelativeError, limit: 0.35 },
     { name: 'Time-averaged flow agrees with the independently inverted analytical rectangular-duct resistance', passed: finest.flowRateRelativeError < 0.35, value: finest.flowRateRelativeError, limit: 0.35 },
     { name: 'Area-averaged 3D wall shear agrees with pressure-force momentum balance', passed: finest.wallShearRelativeError < 0.35, value: finest.wallShearRelativeError, limit: 0.35 },
