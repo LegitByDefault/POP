@@ -420,12 +420,6 @@ export function validateTetraPressureVelocityCoupling3D(): {
     }
     return 12 * Math.pow(3 * cell.volumeM3, 2 / 3) / edgeSquareSum;
   });
-  const ductBoundaryAreas = ductTopology.faces.reduce((areas, face) => {
-    if (face.neighborCell === null && face.boundaryName) {
-      areas[face.boundaryName] = (areas[face.boundaryName] ?? 0) + face.areaM2;
-    }
-    return areas;
-  }, {} as Record<string, number>);
   const ductMesh: MetricGmshFluidMesh = {
     format: 'Gmsh 2.2 ASCII', nodes: ductNodes, tetrahedra: ductTetrahedra,
     boundaryFaces: ductBoundaryFaces,
@@ -436,6 +430,12 @@ export function validateTetraPressureVelocityCoupling3D(): {
     connectedComponents: ductConnectedComponents, minimumCellQuality: Math.min(...ductCellQualities), metersPerNativeUnit: 1,
   };
   const ductTopology = buildGmshFiniteVolumeTopology(ductMesh);
+  const ductBoundaryAreas = ductTopology.faces.reduce((areas, face) => {
+    if (face.neighborCell === null && face.boundaryName) {
+      areas[face.boundaryName] = (areas[face.boundaryName] ?? 0) + face.areaM2;
+    }
+    return areas;
+  }, {} as Record<string, number>);
   // Match the pressure-projection operator's exact cell-centre/face-normal
   // non-orthogonality metric so this fixture cannot silently drift outside
   // the configured TPFA acceptance limit.
