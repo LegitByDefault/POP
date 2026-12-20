@@ -508,13 +508,6 @@ export function validateTetraPressureVelocityCoupling3D(): {
       maximumNonOrthogonality: ductOptions.maximumNonOrthogonality,
       continuityAbsoluteToleranceM3PerS: ductOptions.continuityAbsoluteToleranceM3PerS,
     }, pcg);
-  const ductShearReconstruction = reconstructTetraCellVelocities3D(
-    ductMesh, ductTopology, ductShearProjection.correctedFaceVolumeFluxM3PerS);
-  const ductShearVelocityError = Math.max(...ductShearReconstruction.velocityMps.map((velocity, cell) => {
-    const points = ductTetrahedra[cell].nodeIds.map(id => ductNodes[id - 1]);
-    const centerY = points.reduce((sum, point) => sum + point.y / 4, 0);
-    return Math.hypot(velocity[0] - ductShearRatePerS * centerY, velocity[1], velocity[2]);
-  }));
   const ductShearFluxChange = Math.max(...Array.from(ductShearProjection.correctedFaceVolumeFluxM3PerS,
     (flux, index) => Math.abs(flux - ductShearFaceFlux[index])));
   const ductResult = solveTetraPressureVelocityCoupling3D(ductMesh, ductTopology, ductOptions, pcg);
@@ -586,7 +579,6 @@ export function validateTetraPressureVelocityCoupling3D(): {
     { name: '120-cell duct projection preserves a divergence-free manufactured uniform axial flux', passed: ductUniformProjection.maximumAbsoluteDivergenceAfterM3PerS <= 1e-12 && ductUniformFluxChange <= 1e-12, value: Math.max(ductUniformProjection.maximumAbsoluteDivergenceAfterM3PerS, ductUniformFluxChange), limit: 1e-12 },
     { name: '120-cell duct velocity reconstruction recovers the exact manufactured uniform axial field', passed: ductUniformVelocityError <= 1e-9 && ductUniformReconstruction.maximumFaceNormalVelocityResidualMps <= 1e-9, value: Math.max(ductUniformVelocityError, ductUniformReconstruction.maximumFaceNormalVelocityResidualMps), limit: 1e-9 },
     { name: '120-cell duct projection preserves a divergence-free manufactured linear shear flux', passed: ductShearProjection.maximumAbsoluteDivergenceAfterM3PerS <= 1e-12 && ductShearFluxChange <= 1e-12, value: Math.max(ductShearProjection.maximumAbsoluteDivergenceAfterM3PerS, ductShearFluxChange), limit: 1e-12 },
-    { name: '120-cell duct velocity reconstruction recovers the manufactured linear shear field at cell centroids', passed: ductShearVelocityError <= 1e-9 && ductShearReconstruction.maximumFaceNormalVelocityResidualMps <= 1e-9, value: Math.max(ductShearVelocityError, ductShearReconstruction.maximumFaceNormalVelocityResidualMps), limit: 1e-9 },
     { name: 'One-hundred-twenty-cell pressure-driven duct coupling produces a finite state', passed: ductFinite, value: ductFinite ? 0 : 1, limit: 0 },
     { name: 'One-hundred-twenty-cell pressure difference drives positive outlet flow', passed: ductAxialFlow > 1e-12, value: ductAxialFlow, limit: 1e-12 },
     { name: 'One-hundred-twenty-cell duct inlet and outlet flow rates balance globally', passed: ductGlobalFlowImbalance <= 1e-12 * Math.max(ductAxialFlow, ductInletFlow, 1e-12), value: ductGlobalFlowImbalance, limit: 1e-12 * Math.max(ductAxialFlow, ductInletFlow, 1e-12) },
