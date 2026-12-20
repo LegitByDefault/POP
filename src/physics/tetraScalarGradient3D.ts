@@ -656,6 +656,7 @@ export function validateTetraCellScalarGradient3D(): {
     { name: 'Shared-face finite-volume fluxes produce the exact cell divergence', passed: singleCellFluxDivergenceError < 1e-12, value: singleCellFluxDivergenceError, limit: 1e-12 },
     { name: 'Cell divergence is net outward volume flux divided by cell volume', passed: singleCellNonzeroFluxDivergenceError < 1e-12, value: singleCellNonzeroFluxDivergenceError, limit: 1e-12 },
     { name: 'Each component of the 27-cell manufactured velocity field recovers its analytical gradient', passed: componentGradientError < 1e-10, value: componentGradientError, limit: 1e-10 },
+    { name: 'Velocity divergence contains exactly one value per cell', passed: divergenceReconstruction.divergencePerS.length === manufacturedCenters.length, value: divergenceReconstruction.divergencePerS.length, limit: manufacturedCenters.length },
     { name: 'Affine manufactured velocity field recovers analytical cell divergence', passed: divergenceError < 1e-10, value: divergenceError, limit: 1e-10 },
     { name: 'Affine manufactured velocity field recovers zero divergence gradient', passed: divergenceGradientError < 1e-10, value: divergenceGradientError, limit: 1e-10 },
     { name: 'Scalar-gradient reconstruction identifies a three-component vector supplied instead of per-cell scalars', passed: threeComponentVectorMisuseIdentified, value: threeComponentVectorMisuseIdentified ? 0 : 1, limit: 0 },
