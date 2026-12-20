@@ -44,7 +44,11 @@ function validateCsr(matrix: CsrMatrix3D): void {
     throw new RangeError('CSR matrix dimensions or row offsets are invalid.');
   }
   for (let row = 0; row < size; row++) {
-    if (rowOffsets[row] > rowOffsets[row + 1]) throw new RangeError('CSR row offsets must be monotone.');
+    if (!Number.isInteger(rowOffsets[row]) || !Number.isInteger(rowOffsets[row + 1]) ||
+        rowOffsets[row] < 0 || rowOffsets[row + 1] > values.length ||
+        rowOffsets[row] > rowOffsets[row + 1]) {
+      throw new RangeError('CSR row offsets must be integer, monotone, and within the nonzero array.');
+    }
     let previousColumn = -1;
     for (let k = rowOffsets[row]; k < rowOffsets[row + 1]; k++) {
       const column = columnIndices[k];
@@ -144,7 +148,25 @@ export function solveCsrPcg3D(
     residualNorm = Math.sqrt(dot(r, r));
     if (!Number.isFinite(residualNorm)) throw new Error('PCG residual became non-finite.');
     if (residualNorm <= threshold) {
-      return { converged: true, solution: x, iterations: iteration, initialResidualNorm, residualNorm, relativeResidual: initialResidualNorm > 0 ? residualNorm / initialResidualNorm : 0 };
+      // Recursive CG residuals can drift from b-Ax after many iterations.
+      // Confirm convergence with a freshly evaluated true residual before
+      // reporting a successful pressure-system solve.
+      const ax = multiplyCsr(matrix, x);
+      let trueResidualSquared = 0;
+      for (let i = 0; i < n; i++) {
+        r[i] = b[i] - ax[i];
+        trueResidualSquared += r[i] * r[i];
+      }
+      residualNorm = Math.sqrt(trueResidualSquared);
+      if (residualNorm <= threshold) {
+        return { converged: true, solution: x, iterations: iteration, initialResidualNorm, residualNorm, relativeResidual: initialResidualNorm > 0 ? residualNorm / initialResidualNorm : 0 };
+      }
+      // Restart from the true residual if the recurrence understated error.
+      for (let i = 0; i < n; i++) z[i] = r[i] / diagonal[i];
+      p.set(z);
+      rz = dot(r, z);
+      if (!(rz > 0) || !Number.isFinite(rz)) throw new Error('PCG true residual lost positive definiteness.');
+      continue;
     }
     for (let i = 0; i < n; i++) z[i] = r[i] / diagonal[i];
     const nextRz = dot(r, z);
@@ -153,6 +175,10 @@ export function solveCsrPcg3D(
     for (let i = 0; i < n; i++) p[i] = z[i] + beta * p[i];
     rz = nextRz;
   }
+  const finalAx = multiplyCsr(matrix, x);
+  let finalResidualSquared = 0;
+  for (let i = 0; i < n; i++) finalResidualSquared += (b[i] - finalAx[i]) ** 2;
+  residualNorm = Math.sqrt(finalResidualSquared);
   return { converged: false, solution: x, iterations: maximumIterations, initialResidualNorm, residualNorm, relativeResidual: initialResidualNorm > 0 ? residualNorm / initialResidualNorm : 0 };
 }
 
