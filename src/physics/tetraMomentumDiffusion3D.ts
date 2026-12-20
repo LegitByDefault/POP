@@ -16,6 +16,8 @@ export type TetraMomentumDiffusionOptions3D = {
   /** Velocity prescribed only on boundary faces with negative (inflow) mass flow. */
   inletVelocityByBoundaryNameMps?: Record<string, [number, number, number]>;
   maximumNonOrthogonality?: number;
+  /** Relative per-cell mass-flow imbalance tolerance for supplied incompressible face fluxes. */
+  massFlowContinuityRelativeTolerance?: number;
 };
 
 export type TetraMomentumDiffusionResult3D = {
@@ -53,12 +55,14 @@ export function solveTetraImplicitMomentumDiffusion3D(
   const wall = options.wallVelocityByBoundaryNameMps;
   const zeroNames = options.zeroGradientBoundaryNames ?? ['inlet', 'outlet'];
   const maximumNonOrthogonality = options.maximumNonOrthogonality ?? 0.15;
+  const massFlowContinuityRelativeTolerance = options.massFlowContinuityRelativeTolerance ?? 1e-8;
   if (!count || previousVelocityMps.length !== count ||
       topology.cellFaceIndices.length !== count || topology.cellFaceOrientations.length !== count ||
       topology.faces.length !== count * 4 - topology.interiorFaceCount ||
       !Number.isFinite(rho) || rho <= 0 || !Number.isFinite(mu) || mu <= 0 ||
       !Number.isFinite(dt) || dt <= 0 ||
       !Number.isFinite(maximumNonOrthogonality) || maximumNonOrthogonality < 0 || maximumNonOrthogonality >= 1 ||
+      !Number.isFinite(massFlowContinuityRelativeTolerance) || massFlowContinuityRelativeTolerance < 0 || massFlowContinuityRelativeTolerance >= 1 ||
       !wall || Object.entries(wall).some(([name, velocity]) =>
         !name || !Array.isArray(velocity) || velocity.length !== 3 || !velocity.every(Number.isFinite)) ||
       !Array.isArray(zeroNames) || zeroNames.some(name => typeof name !== 'string' || !name) ||
@@ -128,6 +132,25 @@ export function solveTetraImplicitMomentumDiffusion3D(
       const nodes = new Set(mesh.tetrahedra[cellIndex].nodeIds);
       if (face.nodeIds.some(nodeId => !nodes.has(nodeId))) {
         throw new Error('Momentum diffusion face references a node outside an adjacent tetrahedron.');
+      }
+    }
+  }
+
+  if (options.faceMassFlowKgPerS !== undefined) {
+    for (let cell = 0; cell < count; cell++) {
+      let netOutflow = 0;
+      let absoluteFlow = 0;
+      for (let local = 0; local < 4; local++) {
+        const faceIndex = topology.cellFaceIndices[cell][local];
+        const orientedFlow = topology.cellFaceOrientations[cell][local] * options.faceMassFlowKgPerS[faceIndex];
+        netOutflow += orientedFlow;
+        absoluteFlow += Math.abs(orientedFlow);
+      }
+      const allowedImbalance = Math.max(1e-12, massFlowContinuityRelativeTolerance * absoluteFlow);
+      if (!Number.isFinite(netOutflow) || Math.abs(netOutflow) > allowedImbalance) {
+        throw new Error('Momentum predictor face mass flows violate cell continuity in tetrahedron ' +
+          cell + ' (' + netOutflow.toPrecision(5) + ' kg/s net; tolerance ' +
+          allowedImbalance.toPrecision(5) + ' kg/s).');
       }
     }
   }
@@ -312,6 +335,16 @@ export function validateTetraImplicitMomentumDiffusion3D(): {
     inletVelocityByBoundaryNameMps: { wall: [0.7, -0.2, 0.1] },
   });
   const convectiveUniformError = Math.hypot(...convectiveUniform.velocityMps[0].map((value, axis) => value - [0.7, -0.2, 0.1][axis]));
+  const unbalancedMassFlowRejected = (() => {
+    try {
+      solveTetraImplicitMomentumDiffusion3D(mesh, topology, initial, {
+        densityKgM3: 1, dynamicViscosityPaS: 0.01, timeStepS: 0.1,
+        wallVelocityByBoundaryNameMps: {}, zeroGradientBoundaryNames: ['wall'],
+        faceMassFlowKgPerS: [1, 0, 0, 0],
+      });
+      return false;
+    } catch { return true; }
+  })();
   const missingInletRejected = (() => {
     try {
       solveTetraImplicitMomentumDiffusion3D(mesh, topology, initial, {
@@ -417,6 +450,7 @@ export function validateTetraImplicitMomentumDiffusion3D(): {
     { name: 'Cell pressure-gradient source produces the analytical acceleration', passed: pressureSourceError < 1e-10, value: pressureSourceError, limit: 1e-10 },
     { name: 'Conservative upwind convection preserves uniform velocity at balanced mass flux', passed: convectiveUniformError < 1e-10, value: convectiveUniformError, limit: 1e-10 },
     { name: 'Internal-face upwind flux is conservative across two tetrahedral cells', passed: twoCellConvectionError < 1e-10, value: twoCellConvectionError, limit: 1e-10 },
+    { name: 'Cell mass-flow imbalance is rejected before momentum update', passed: unbalancedMassFlowRejected, value: unbalancedMassFlowRejected ? 0 : 1, limit: 0 },
     { name: 'Boundary inflow without prescribed velocity is rejected', passed: missingInletRejected, value: missingInletRejected ? 0 : 1, limit: 0 },
     { name: 'Inconsistent tetrahedral face orientation is rejected', passed: badOrientationRejected, value: badOrientationRejected ? 0 : 1, limit: 0 },
     { name: 'Unspecified momentum boundary conditions are rejected', passed: undeclaredBoundaryRejected, value: undeclaredBoundaryRejected ? 0 : 1, limit: 0 },
