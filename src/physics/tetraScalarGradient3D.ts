@@ -108,6 +108,15 @@ export function reconstructTetraVelocityDivergenceGradient3D(
         velocity.length !== 3 || !velocity.every(Number.isFinite))) {
     throw new RangeError('Velocity-divergence reconstruction requires one finite 3D velocity per cell center.');
   }
+  // Keep stencil cardinality validation at this API boundary. Without it, a
+  // malformed outer stencil array falls through to the scalar helper and is
+  // misreported as a scalar/center data mismatch, obscuring the bad input.
+  if (!Array.isArray(cellNeighborIndices) || cellNeighborIndices.length !== count) {
+    throw new RangeError(
+      'Velocity-divergence reconstruction requires one neighbor stencil per cell center: centers=' +
+      count + ', neighborStencils=' + (Array.isArray(cellNeighborIndices) ? cellNeighborIndices.length : 'not-an-array') + '.',
+    );
+  }
   const componentGradients = [0, 1, 2].map(component =>
     reconstructTetraCellScalarGradients3D(
       cellCentersM,
