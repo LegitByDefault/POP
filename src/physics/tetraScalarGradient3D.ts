@@ -276,7 +276,6 @@ export function reconstructTetraFaceFluxDivergenceGradientFromTopology3D(
 ): {
   divergencePerS: number[];
   divergenceGradientPerMpsM: Vector3M[];
-  maximumConditionPivotRatio: number;
 } {
   const divergencePerS = computeTetraFaceFluxDivergence3D(mesh, topology, faceVolumeFluxM3PerS);
   const gradientsPerM = reconstructTetraCellScalarGradientsGreenGauss3D(
@@ -284,7 +283,6 @@ export function reconstructTetraFaceFluxDivergenceGradientFromTopology3D(
   return {
     divergencePerS,
     divergenceGradientPerMpsM: gradientsPerM,
-    maximumConditionPivotRatio: 1,
   };
 }
 
