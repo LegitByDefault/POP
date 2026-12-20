@@ -1,5 +1,68 @@
 export type Vector3M = [number, number, number];
 
+import type { MetricGmshFluidMesh, GmshFiniteVolumeTopology } from './gmshFluidMesh';
+
+/**
+ * Reconstruct scalar gradients directly from an SI tetrahedral mesh and its
+ * finite-volume face topology. The cell-neighbor stencil is derived from
+ * interior faces, so callers cannot accidentally supply a stencil unrelated
+ * to the mesh. Boundary cells with fewer than three independent neighbors
+ * are rejected by the underlying rank-checked least-squares reconstruction.
+ */
+export function reconstructTetraCellScalarGradientsFromTopology3D(
+  mesh: MetricGmshFluidMesh,
+  topology: GmshFiniteVolumeTopology,
+  scalarValues: number[],
+): TetraScalarGradientResult3D {
+  const count = mesh.tetrahedra.length;
+  if (!count || scalarValues.length !== count ||
+      topology.cellFaceIndices.length !== count ||
+      topology.cellFaceOrientations.length !== count) {
+    throw new RangeError('Topology-based scalar gradients require one scalar and valid face incidence per tetrahedron.');
+  }
+  const nodeById = new Map(mesh.nodes.map(node => [node.id, node]));
+  if (nodeById.size !== mesh.nodes.length) throw new Error('Topology-based scalar gradients require unique mesh node IDs.');
+  const centers = mesh.tetrahedra.map((cell, index) => {
+    if (cell.nodeIds.length !== 4 || new Set(cell.nodeIds).size !== 4 ||
+        !Number.isFinite(cell.volumeM3) || cell.volumeM3 <= 0) {
+      throw new Error('Topology-based scalar gradients require valid tetrahedron ' + index + '.');
+    }
+    const points = cell.nodeIds.map(id => nodeById.get(id));
+    if (points.some(point => !point || ![point.x, point.y, point.z].every(Number.isFinite))) {
+      throw new Error('Topology-based scalar gradients found missing or non-finite cell nodes.');
+    }
+    return [0, 1, 2].map(axis => points.reduce((sum, point) =>
+      sum + (axis === 0 ? point!.x : axis === 1 ? point!.y : point!.z), 0) / 4) as Vector3M;
+  });
+  const neighbors = Array.from({ length: count }, () => new Set<number>());
+  for (const face of topology.faces) {
+    if (!Number.isInteger(face.ownerCell) || face.ownerCell < 0 || face.ownerCell >= count) {
+      throw new Error('Topology-based scalar gradients found an invalid face owner.');
+    }
+    if (face.neighborCell !== null) {
+      if (!Number.isInteger(face.neighborCell) || face.neighborCell < 0 ||
+          face.neighborCell >= count || face.neighborCell === face.ownerCell) {
+        throw new Error('Topology-based scalar gradients found an invalid face neighbor.');
+      }
+      neighbors[face.ownerCell].add(face.neighborCell);
+      neighbors[face.neighborCell].add(face.ownerCell);
+    }
+  }
+  for (let cell = 0; cell < count; cell++) {
+    const incidence = topology.cellFaceIndices[cell];
+    const signs = topology.cellFaceOrientations[cell];
+    if (!Array.isArray(incidence) || incidence.length !== 4 ||
+        !Array.isArray(signs) || signs.length !== 4 ||
+        incidence.some((faceIndex, local) => !Number.isInteger(faceIndex) ||
+          faceIndex < 0 || faceIndex >= topology.faces.length ||
+          (signs[local] !== 1 && signs[local] !== -1))) {
+      throw new Error('Topology-based scalar gradients found malformed cell-face incidence for cell ' + cell + '.');
+    }
+  }
+  return reconstructTetraCellScalarGradients3D(centers, scalarValues,
+    neighbors.map(stencil => [...stencil]));
+}
+
 export type TetraScalarGradientResult3D = {
   gradientsPerM: Vector3M[];
   maximumConditionPivotRatio: number;
