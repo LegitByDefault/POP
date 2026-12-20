@@ -265,8 +265,12 @@ export function projectTetraFaceFluxes3D(
     after[face.ownerCell] += corrected[index];
     if (face.neighborCell !== null) after[face.neighborCell] -= corrected[index];
   }
-  const maximumAbsoluteDivergenceAfter = Math.max(0, ...after.map(Math.abs));
-  const maximumAbsoluteDivergenceBefore = Math.max(0, ...divergence.map(Math.abs));
+  let maximumAbsoluteDivergenceAfter = 0;
+  let maximumAbsoluteDivergenceBefore = 0;
+  for (let cell = 0; cell < count; cell++) {
+    maximumAbsoluteDivergenceAfter = Math.max(maximumAbsoluteDivergenceAfter, Math.abs(after[cell]));
+    maximumAbsoluteDivergenceBefore = Math.max(maximumAbsoluteDivergenceBefore, Math.abs(divergence[cell]));
+  }
   // A converged algebraic solve is not sufficient if the reconstructed
   // shared-face fluxes fail continuity. Audit the actual returned flux field.
   const continuityLimit = Math.max(1e-14, 1e-8 * maximumAbsoluteDivergenceBefore);
