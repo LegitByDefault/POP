@@ -18,6 +18,7 @@ import { validateTetraPressurePoisson3D } from './physics/tetraPressurePoisson3D
 import { validateTetraPressureCorrection3D } from './physics/tetraPressureCorrection3D';
 import { validateTetraCellVelocityReconstruction3D } from './physics/tetraVelocityReconstruction3D';
 import { validateTetraImplicitMomentumDiffusion3D } from './physics/tetraMomentumDiffusion3D';
+import { validateTetraCellScalarGradient3D } from './physics/tetraScalarGradient3D';
 import { validateTetraRectangularDuctPressureDrop3D, type DuctBenchmarkProgress } from './physics/rectangularDuctSolverBenchmark3D';
 import { validateSuddenExpansionGeometry3D, type SuddenExpansionProgress, type SuddenExpansionSolverBenchmarkResult } from './physics/suddenExpansionGeometry3D';
 
@@ -64,9 +65,10 @@ export default function FluidVolumeSolverPanel({ ambientPressureKPa }: { ambient
       const projectionChecks = validateTetraPressureCorrection3D();
       const velocityReconstructionChecks = validateTetraCellVelocityReconstruction3D();
       const momentumDiffusionChecks = validateTetraImplicitMomentumDiffusion3D();
+      const scalarGradientChecks = validateTetraCellScalarGradient3D();
       const checks = {
-        passed: transientChecks.passed && pressureChecks.passed && projectionChecks.passed && velocityReconstructionChecks.passed && momentumDiffusionChecks.passed,
-        checks: [...transientChecks.checks, ...pressureChecks.checks, ...projectionChecks.checks, ...velocityReconstructionChecks.checks, ...momentumDiffusionChecks.checks],
+        passed: transientChecks.passed && pressureChecks.passed && projectionChecks.passed && velocityReconstructionChecks.passed && momentumDiffusionChecks.passed && scalarGradientChecks.passed,
+        checks: [...transientChecks.checks, ...pressureChecks.checks, ...projectionChecks.checks, ...velocityReconstructionChecks.checks, ...momentumDiffusionChecks.checks, ...scalarGradientChecks.checks],
       };
       setSolverValidation(checks);
       setError(checks.passed ? '' : 'One or more 3D solver regression checks failed.');
