@@ -391,7 +391,16 @@ export function reconstructTetraCellScalarGradients3D(
   if (!count || scalarValues.length !== count || cellNeighborIndices.length !== count ||
       cellCentersM.some(point => !Array.isArray(point) || point.length !== 3 || !point.every(Number.isFinite)) ||
       !scalarValues.every(Number.isFinite)) {
-    throw new RangeError('Scalar-gradient reconstruction requires matching finite cell centers and scalar values.');
+    const invalidCenterIndex = cellCentersM.findIndex(point =>
+      !Array.isArray(point) || point.length !== 3 || !point.every(Number.isFinite));
+    const invalidScalarIndex = scalarValues.findIndex(value => !Number.isFinite(value));
+    throw new RangeError(
+      'Scalar-gradient reconstruction input mismatch: centers=' + count +
+      ', scalarValues=' + scalarValues.length +
+      ', neighborStencils=' + cellNeighborIndices.length +
+      ', invalidCenterIndex=' + invalidCenterIndex +
+      ', invalidScalarIndex=' + invalidScalarIndex + '.',
+    );
   }
 
   const gradientsPerM: Vector3M[] = [];
