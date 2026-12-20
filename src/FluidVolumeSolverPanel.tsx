@@ -324,7 +324,7 @@ export default function FluidVolumeSolverPanel({ ambientPressureKPa }: { ambient
   };
 
   return <div className="inspector-block fluid-volume-solver">
-    <h4>3D FLUID-VOLUME SOLVER · EXPERIMENTAL</h4>
+    <h4>3D FLUID-VOLUME SOLVER · EXPERIMENTAL · UI BUILD 8763884</h4>
     <p className="subtle">Run the built-in numerical regression suite before using an imported mesh.</p>
     <button onClick={runSolverValidation}>Run 3D solver self-validation</button>
     {solverValidation && <>
