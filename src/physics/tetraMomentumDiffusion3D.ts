@@ -256,8 +256,32 @@ export function validateTetraImplicitMomentumDiffusion3D(): {
   const expectedFactor = transient / (transient + wallConductance);
   const dampingError = Math.hypot(...damped.velocityMps[0].map((value, axis) =>
     value - initial[0][axis] * expectedFactor));
+  const badOrientationRejected = (() => {
+    try {
+      const badTopology = {
+        ...topology,
+        cellFaceOrientations: [topology.cellFaceOrientations[0].map((sign, index) => index === 0 ? -sign : sign)],
+      };
+      solveTetraImplicitMomentumDiffusion3D(mesh, badTopology, initial, {
+        densityKgM3: 1, dynamicViscosityPaS: 0.01, timeStepS: 0.1,
+        wallVelocityByBoundaryNameMps: { wall: [0, 0, 0] }, zeroGradientBoundaryNames: [],
+      });
+      return false;
+    } catch { return true; }
+  })();
+  const undeclaredBoundaryRejected = (() => {
+    try {
+      solveTetraImplicitMomentumDiffusion3D(mesh, topology, initial, {
+        densityKgM3: 1, dynamicViscosityPaS: 0.01, timeStepS: 0.1,
+        wallVelocityByBoundaryNameMps: {}, zeroGradientBoundaryNames: [],
+      });
+      return false;
+    } catch { return true; }
+  })();
   const checks = [
     { name: 'Zero-gradient boundaries preserve a uniform velocity field', passed: preservationError < 1e-10, value: preservationError, limit: 1e-10 },
+    { name: 'Inconsistent tetrahedral face orientation is rejected', passed: badOrientationRejected, value: badOrientationRejected ? 0 : 1, limit: 0 },
+    { name: 'Unspecified momentum boundary conditions are rejected', passed: undeclaredBoundaryRejected, value: undeclaredBoundaryRejected ? 0 : 1, limit: 0 },
     { name: 'Implicit no-slip wall diffusion matches the one-cell analytical update', passed: dampingError < 1e-10, value: dampingError, limit: 1e-10 },
     { name: 'All three component linear systems converge', passed: damped.linearSolves.every(solve => solve.converged), value: Math.max(...damped.linearSolves.map(solve => solve.residualNorm)), limit: 1e-10 },
   ];
