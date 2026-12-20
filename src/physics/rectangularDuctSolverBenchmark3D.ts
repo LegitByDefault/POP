@@ -208,6 +208,10 @@ export function validateTetraRectangularDuctPressureDrop3D(
     const volumetricFlowM3PerS = flowFromSample(result.cellStates);
     const finalToMeanFlowRatio = timeAveragedVolumetricFlowM3PerS > 0
       ? volumetricFlowM3PerS / timeAveragedVolumetricFlowM3PerS : Number.POSITIVE_INFINITY;
+    const finalSample = sampledOutletFlowM3PerS[sampledOutletFlowM3PerS.length - 1];
+    const sampleFlowConsistencyRelativeError = finalSample
+      ? Math.abs(finalSample.flowM3PerS - volumetricFlowM3PerS) / Math.max(volumetricFlowM3PerS, 1e-30)
+      : Number.POSITIVE_INFINITY;
     if (!(volumetricFlowM3PerS > 0) || !Number.isFinite(volumetricFlowM3PerS)) {
       throw new Error('Pressure-driven tetrahedral duct produced no finite positive outlet flow.');
     }
@@ -232,7 +236,7 @@ export function validateTetraRectangularDuctPressureDrop3D(
       connectedComponents: mesh.connectedComponents, minimumCellQuality: mesh.minimumCellQuality,
       computedPressureDropPa, referencePressureDropPa: imposedPressureDropPa,
       volumetricFlowM3PerS, timeAveragedVolumetricFlowM3PerS, expectedVolumetricFlowM3PerS, flowRateRelativeError,
-      finalToMeanFlowRatio, sampledOutletFlowM3PerS, wallShearPa, referenceMeanWallShearPa,
+      finalToMeanFlowRatio, sampledOutletFlowM3PerS, sampleFlowConsistencyRelativeError, wallShearPa, referenceMeanWallShearPa,
       pressureDropRelativeError, wallShearRelativeError, massBalanceRelativeError,
     };
   });
@@ -334,6 +338,7 @@ export function validateTetraRectangularDuctPressureDrop3D(
     { name: 'Fixed-mesh time-step refinement remains within 0.5% of the finest-step result', passed: timeStepCountsIncrease && maximumTimeStepDifference <= 0.005, value: maximumTimeStepDifference, limit: 0.005 },
     { name: 'Full tetrahedral state converges within 0.5% of the finest time step', passed: maximumStateDifference <= 0.005, value: maximumStateDifference, limit: 0.005 },
     { name: 'Time-step study captures a non-trivial transient from the initial state', passed: minimumTransientStateChange > 1e-10, value: minimumTransientStateChange, limit: 1e-10 },
+    { name: 'Outlet-flow history includes all four exact sample times and agrees with the final-state flux', passed: meshRuns.every(run => run.sampledOutletFlowM3PerS.length === 4 && run.sampleFlowConsistencyRelativeError <= 1e-8), value: Math.max(...meshRuns.map(run => run.sampleFlowConsistencyRelativeError)), limit: 1e-8 },
   ];
   return { passed: checks.every(check=>check.passed), meshRuns, timeStepRuns, checks };
 }
