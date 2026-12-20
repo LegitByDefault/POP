@@ -98,6 +98,18 @@ export function solveTetraImplicitMomentumDiffusion3D(
           !name || !Array.isArray(velocity) || velocity.length !== 3 || !velocity.every(Number.isFinite)))) {
     throw new RangeError('Implicit momentum diffusion requires a valid mesh, finite velocity field, positive density/viscosity/time step, and explicit boundary conditions.');
   }
+  if (options.faceVolumeFluxM3PerS !== undefined && options.faceMassFlowKgPerS !== undefined) {
+    for (let face = 0; face < topology.faces.length; face++) {
+      const expectedMassFlow = rho * options.faceVolumeFluxM3PerS[face];
+      const suppliedMassFlow = options.faceMassFlowKgPerS[face];
+      const tolerance = Math.max(1e-12,
+        massFlowContinuityRelativeTolerance * Math.max(Math.abs(expectedMassFlow), Math.abs(suppliedMassFlow)));
+      if (Math.abs(expectedMassFlow - suppliedMassFlow) > tolerance) {
+        throw new Error('Momentum mass flow and projected volume flux disagree on face ' + face +
+          '; constant-density flux consistency is required.');
+      }
+    }
+  }
   const zero = new Set(zeroNames);
   for (const name of Object.keys(wall)) if (zero.has(name)) {
     throw new Error('Momentum boundary "' + name + '" has conflicting wall and zero-gradient conditions.');
@@ -411,6 +423,17 @@ export function validateTetraImplicitMomentumDiffusion3D(): {
       return false;
     } catch { return true; }
   })();
+  const inconsistentMassAndVolumeFluxRejected = (() => {
+    try {
+      solveTetraImplicitMomentumDiffusion3D(mesh, topology, initial, {
+        densityKgM3: 1, dynamicViscosityPaS: 0.01, timeStepS: 0.1,
+        wallVelocityByBoundaryNameMps: {}, zeroGradientBoundaryNames: ['wall'],
+        faceVolumeFluxM3PerS: [0, 0, 0, 0],
+        faceMassFlowKgPerS: [1, -1, 0, 0],
+      });
+      return false;
+    } catch { return true; }
+  })();
   const faceFluxDivergenceStencilRejected = (() => {
     try {
       solveTetraImplicitMomentumDiffusion3D(mesh, topology, initial, {
@@ -571,6 +594,7 @@ export function validateTetraImplicitMomentumDiffusion3D(): {
     { name: 'Cell mass-flow imbalance is rejected before momentum update', passed: unbalancedMassFlowRejected, value: unbalancedMassFlowRejected ? 0 : 1, limit: 0 },
     { name: 'Mass leakage through a stationary no-slip wall is rejected', passed: stationaryWallLeakRejected, value: stationaryWallLeakRejected ? 0 : 1, limit: 0 },
     { name: 'Boundary inflow without prescribed velocity is rejected', passed: missingInletRejected, value: missingInletRejected ? 0 : 1, limit: 0 },
+    { name: 'Momentum mass flow must match constant-density projected volume flux', passed: inconsistentMassAndVolumeFluxRejected, value: inconsistentMassAndVolumeFluxRejected ? 0 : 1, limit: 0 },
     { name: 'Projected face-flux divergence rejects rank-deficient gradient stencils', passed: faceFluxDivergenceStencilRejected, value: faceFluxDivergenceStencilRejected ? 0 : 1, limit: 0 },
     { name: 'Topology-derived divergence gradients reject insufficient neighbor stencils', passed: insufficientDivergenceStencilRejected, value: insufficientDivergenceStencilRejected ? 0 : 1, limit: 0 },
     { name: 'Velocity-derived divergence reconstruction rejects insufficient mesh stencils', passed: topologyVelocityDivergenceStencilRejected, value: topologyVelocityDivergenceStencilRejected ? 0 : 1, limit: 0 },
