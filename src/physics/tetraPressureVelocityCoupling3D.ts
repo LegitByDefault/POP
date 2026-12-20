@@ -426,6 +426,15 @@ export function validateTetraPressureVelocityCoupling3D(): {
     maximumIterations: 64, velocityRelativeTolerance: 1e-7,
     continuityAbsoluteToleranceM3PerS: 1e-12, maximumNonOrthogonality: 0.99,
   };
+  const ductGeometryProjection = projectTetraFaceFluxes3D(
+    ductMesh, ductTopology, new Float64Array(ductTopology.faces.length), {
+      densityKgM3: ductOptions.densityKgM3,
+      timeStepS: ductOptions.timeStepS,
+      fixedCorrectionNames: ductOptions.fixedCorrectionNames,
+      zeroGradientNames: ['wall'],
+      maximumNonOrthogonality: ductOptions.maximumNonOrthogonality,
+      continuityAbsoluteToleranceM3PerS: ductOptions.continuityAbsoluteToleranceM3PerS,
+    }, pcg);
   const ductResult = solveTetraPressureVelocityCoupling3D(ductMesh, ductTopology, ductOptions, pcg);
   const ductBoundaryFlow = (result: TetraPressureVelocityCouplingResult3D, name: string) =>
     ductTopology.faces.reduce((sum, face, index) =>
@@ -487,7 +496,7 @@ export function validateTetraPressureVelocityCoupling3D(): {
     { name: 'Two-cell coupling retains one finite shared internal-face flux', passed: internalFaceIndices.length === 1 && Number.isFinite(multiCellInternalFlux), value: internalFaceIndices.length, limit: 1 },
     { name: 'Two-cell pressure-driven projection preserves cell continuity', passed: multiCellResult.maximumAbsoluteContinuityResidualM3PerS <= 1e-12, value: multiCellResult.maximumAbsoluteContinuityResidualM3PerS, limit: 1e-12 },
     { name: 'One-hundred-twenty-cell refined 3D triangular duct fixture has the expected connected tetrahedral topology', passed: ductCrossSectionTriangles.length === 4 && ductTetrahedra.length === 120 && ductTopology.interiorFaceCount === 176 && ductBoundaryFaceCounts.inlet === 4 && ductBoundaryFaceCounts.outlet === 4 && ductBoundaryFaceCounts.wall === 120, value: ductTopology.interiorFaceCount, limit: 176 },
-    { name: 'Refined triangular duct face geometry satisfies the pressure-projection non-orthogonality limit', passed: Number.isFinite(ductMaximumNonOrthogonality) && ductMaximumNonOrthogonality <= ductOptions.maximumNonOrthogonality!, value: ductMaximumNonOrthogonality, limit: ductOptions.maximumNonOrthogonality! },
+    { name: 'Refined triangular duct face geometry satisfies the pressure-projection non-orthogonality limit', passed: Number.isFinite(ductMaximumNonOrthogonality) && ductMaximumNonOrthogonality <= ductOptions.maximumNonOrthogonality! && Math.abs(ductMaximumNonOrthogonality - ductGeometryProjection.maximumNonOrthogonality) <= 1e-12, value: ductGeometryProjection.maximumNonOrthogonality, limit: ductOptions.maximumNonOrthogonality! },
     { name: 'Refined triangular duct tetrahedra have positive volumes and reproduce the analytical prism volume', passed: ductVolumes.every(volume => Number.isFinite(volume) && volume > 0) && Math.abs(ductMesh.totalVolumeM3 - 0.5 * ductHeightM * ductHeightM * ductLengthM) <= 1e-15, value: ductMesh.totalVolumeM3, limit: 0.5 * ductHeightM * ductHeightM * ductLengthM },
     { name: 'One-hundred-twenty-cell pressure-driven duct coupling produces a finite state', passed: ductFinite, value: ductFinite ? 0 : 1, limit: 0 },
     { name: 'One-hundred-twenty-cell pressure difference drives positive outlet flow', passed: ductAxialFlow > 1e-12, value: ductAxialFlow, limit: 1e-12 },
