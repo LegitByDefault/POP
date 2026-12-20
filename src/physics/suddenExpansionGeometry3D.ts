@@ -220,6 +220,8 @@ export type SuddenExpansionSolverBenchmarkResult = {
   unsteadyAccelerationPressurePa: number;
   inletMeanVelocityMps: number;
   outletMeanVelocityMps: number;
+  upstreamReynoldsNumber: number;
+  downstreamReynoldsNumber: number;
   volumetricFlowM3PerS: number;
   measuredLossCoefficient: number;
   bordaCarnotReferenceCoefficient: number;
@@ -370,11 +372,18 @@ export function runSuddenExpansionSolverBenchmark3D(
       const velocity = left.velocityMps.map((value, axis) =>
         0.5 * (value + right.velocityMps[axis]));
       const pressure = 0.5 * (left.pressurePa + right.pressurePa);
-      const speedSquared = velocity.reduce((sum, value) => sum + value * value, 0);
+      const leftSpeedSquared = left.velocityMps.reduce((sum, value) => sum + value * value, 0);
+      const rightSpeedSquared = right.velocityMps.reduce((sum, value) => sum + value * value, 0);
+      // Average total pressure from the two cell states themselves. Applying
+      // kinetic energy to the averaged velocity would discard sub-face
+      // velocity variance (|mean(u)|² is not mean(|u|²)).
+      const meanAdjacentTotalPressure = pressure + 0.25 * (
+        left.densityKgM3 * leftSpeedSquared + right.densityKgM3 * rightSpeedSquared
+      );
       areaM2 += face.areaM2;
       massFlowKgPerS += Math.sign(face.outwardNormal[0]) * evaluateInternalFaceMassFlux3D(left, right, face.outwardNormal) * face.areaM2;
       staticPressureIntegral += pressure * face.areaM2;
-      totalPressureIntegral += (pressure + 0.5 * density * speedSquared) * face.areaM2;
+      totalPressureIntegral += meanAdjacentTotalPressure * face.areaM2;
       speedIntegral += Math.sqrt(speedSquared) * face.areaM2;
     }
     return {
@@ -450,6 +459,10 @@ export function runSuddenExpansionSolverBenchmark3D(
   const inletMeanVelocityMps = internalStationMassFlowKgPerS / (initialDensityKgM3 * inletAreaM2);
   const outletMeanVelocityMps = internalStationMassFlowKgPerS / (initialDensityKgM3 * outletAreaM2);
   const volumetricFlowM3PerS = internalStationMassFlowKgPerS / initialDensityKgM3;
+  const upstreamHydraulicDiameterM = 2 * 0.01 * 0.01 / (0.01 + 0.01);
+  const downstreamHydraulicDiameterM = 2 * 0.02 * 0.01 / (0.02 + 0.01);
+  const upstreamReynoldsNumber = initialDensityKgM3 * inletMeanVelocityMps * upstreamHydraulicDiameterM / viscosityPaS;
+  const downstreamReynoldsNumber = initialDensityKgM3 * outletMeanVelocityMps * downstreamHydraulicDiameterM / viscosityPaS;
   const flowConsistencyRelativeError = Math.max(
     Math.abs(pressureStations[0].massFlowKgPerS - pressureStations[1].massFlowKgPerS) /
       Math.max(Math.abs(pressureStations[0].massFlowKgPerS), Math.abs(pressureStations[1].massFlowKgPerS), 1e-12),
@@ -589,6 +602,8 @@ export function runSuddenExpansionSolverBenchmark3D(
     measuredTotalPressureLossPa,
     inletMeanVelocityMps,
     outletMeanVelocityMps,
+    upstreamReynoldsNumber,
+    downstreamReynoldsNumber,
     volumetricFlowM3PerS,
     measuredLossCoefficient,
     rawInternalTotalPressureDropPa,
