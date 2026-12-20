@@ -68,7 +68,7 @@ export function solveTetraImplicitMomentumDiffusion3D(
   if (!count || previousVelocityMps.length !== count ||
       topology.cellFaceIndices.length !== count || topology.cellFaceOrientations.length !== count ||
       topology.faces.length !== count * 4 - topology.interiorFaceCount ||
-      !Number.isFinite(rho) || rho <= 0 || !Number.isFinite(mu) || mu <= 0 ||
+      !Number.isFinite(rho) || rho <= 0 || !Number.isFinite(mu) || mu < 0 ||
       !Number.isFinite(dt) || dt <= 0 ||
       !Number.isFinite(maximumNonOrthogonality) || maximumNonOrthogonality < 0 || maximumNonOrthogonality >= 1 ||
       !Number.isFinite(massFlowContinuityRelativeTolerance) || massFlowContinuityRelativeTolerance < 0 || massFlowContinuityRelativeTolerance >= 1 ||
@@ -96,7 +96,7 @@ export function solveTetraImplicitMomentumDiffusion3D(
       (options.inletVelocityByBoundaryNameMps !== undefined &&
         Object.entries(options.inletVelocityByBoundaryNameMps).some(([name, velocity]) =>
           !name || !Array.isArray(velocity) || velocity.length !== 3 || !velocity.every(Number.isFinite)))) {
-    throw new RangeError('Implicit momentum diffusion requires a valid mesh, finite velocity field, positive density/viscosity/time step, and explicit boundary conditions.');
+    throw new RangeError('Implicit momentum diffusion requires a valid mesh, finite velocity field, positive density and time step, and non-negative viscosity, and explicit boundary conditions.');
   }
   if (options.faceVolumeFluxM3PerS !== undefined && options.faceMassFlowKgPerS !== undefined) {
     for (let face = 0; face < topology.faces.length; face++) {
@@ -493,6 +493,17 @@ export function validateTetraImplicitMomentumDiffusion3D(): {
   });
   const pressureExpected = [-0.05 / 1.2 * 12, -0.05 / 1.2 * -6, -0.05 / 1.2 * 3];
   const pressureSourceError = Math.hypot(...pressureForced.velocityMps[0].map((value, axis) => value - pressureExpected[axis]));
+  // The zero-viscosity limit is a valid inviscid momentum predictor: the
+  // transient and pressure-source terms remain well-defined while diffusion
+  // vanishes. This also keeps the predictor consistent with the coupling API,
+  // which permits non-negative dynamic viscosity.
+  const inviscidLimit = solveTetraImplicitMomentumDiffusion3D(mesh, topology, [[0, 0, 0]], {
+    densityKgM3: 1.2, dynamicViscosityPaS: 0, timeStepS: 0.05,
+    wallVelocityByBoundaryNameMps: {}, zeroGradientBoundaryNames: ['wall'],
+    pressureGradientPaPerM: [[12, -6, 3]],
+  });
+  const inviscidLimitError = Math.hypot(...inviscidLimit.velocityMps[0].map((value, axis) =>
+    value - pressureExpected[axis]));
   const stressCorrected = solveTetraImplicitMomentumDiffusion3D(mesh, topology, [[0, 0, 0]], {
     densityKgM3: 1.2, dynamicViscosityPaS: 0.01, timeStepS: 0.05,
     wallVelocityByBoundaryNameMps: {}, zeroGradientBoundaryNames: ['wall'],
@@ -588,6 +599,7 @@ export function validateTetraImplicitMomentumDiffusion3D(): {
   const checks = [
     { name: 'Zero-gradient boundaries preserve a uniform velocity field', passed: preservationError < 1e-10, value: preservationError, limit: 1e-10 },
     { name: 'Cell pressure-gradient source produces the analytical acceleration', passed: pressureSourceError < 1e-10, value: pressureSourceError, limit: 1e-10 },
+    { name: 'Zero-viscosity limit retains the analytical transient pressure acceleration', passed: inviscidLimitError < 1e-10 && inviscidLimit.linearSolves.every(solve => solve.converged), value: inviscidLimitError, limit: 1e-10 },
     { name: 'Constant-viscosity Newtonian stress divergence correction produces analytical acceleration', passed: stressCorrectionError < 1e-10, value: stressCorrectionError, limit: 1e-10 },
     { name: 'Conservative upwind convection preserves uniform velocity at balanced mass flux', passed: convectiveUniformError < 1e-10, value: convectiveUniformError, limit: 1e-10 },
     { name: 'Internal-face upwind flux is conservative across two tetrahedral cells', passed: twoCellConvectionError < 1e-10, value: twoCellConvectionError, limit: 1e-10 },
