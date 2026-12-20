@@ -48,12 +48,23 @@ export function projectTetraFaceFluxes3D(
   const faces = topology.faces;
   const density = options.densityKgM3;
   const dt = options.timeStepS;
+  if (!Array.isArray(options.fixedCorrectionNames) ||
+      options.fixedCorrectionNames.some(name => typeof name !== 'string' || !name) ||
+      new Set(options.fixedCorrectionNames).size !== options.fixedCorrectionNames.length) {
+    throw new RangeError('Fixed pressure-correction boundary names must be non-empty and unique.');
+  }
+  const zeroNames = options.zeroGradientNames ?? ['wall'];
+  if (!Array.isArray(zeroNames) || zeroNames.some(name => typeof name !== 'string' || !name) ||
+      new Set(zeroNames).size !== zeroNames.length) {
+    throw new RangeError('Zero-gradient pressure-correction boundary names must be non-empty and unique.');
+  }
   const fixed = new Set(options.fixedCorrectionNames);
-  const zero = new Set(options.zeroGradientNames ?? ['wall']);
+  const zero = new Set(zeroNames);
   const maxNonOrthogonality = options.maximumNonOrthogonality ?? 0.15;
   if (!count || topology.cellFaceIndices.length !== count ||
-      topology.cellFaceOrientations.length !== count || predictedFaceVolumeFluxM3PerS.length !== faces.length) {
-    throw new RangeError('Pressure projection requires one predicted flux per face and complete cell-face topology.');
+      topology.cellFaceOrientations.length !== count || predictedFaceVolumeFluxM3PerS.length !== faces.length ||
+      faces.length !== count * 4 - topology.interiorFaceCount) {
+    throw new RangeError('Pressure projection requires one predicted flux per face and complete tetrahedral cell-face topology.');
   }
   if (!(density > 0) || !(dt > 0) || !Number.isFinite(density + dt) ||
       !fixed.size || !Number.isFinite(maxNonOrthogonality) || maxNonOrthogonality < 0 || maxNonOrthogonality >= 1) {
@@ -72,7 +83,8 @@ export function projectTetraFaceFluxes3D(
   for (let cell = 0; cell < count; cell++) {
     const ids = topology.cellFaceIndices[cell];
     const signs = topology.cellFaceOrientations[cell];
-    if (ids.length !== 4 || signs.length !== 4 || new Set(ids).size !== 4) {
+    if (!Array.isArray(ids) || !Array.isArray(signs) || ids.length !== 4 ||
+        signs.length !== 4 || new Set(ids).size !== 4) {
       throw new Error('Every pressure-projection tetrahedron must have four distinct oriented faces.');
     }
     for (let k = 0; k < 4; k++) {
@@ -82,6 +94,31 @@ export function projectTetraFaceFluxes3D(
         throw new Error('Pressure projection found invalid cell-face incidence.');
       }
       incidence[faceIndex].set(cell, signs[k]);
+    }
+  }
+  for (let index = 0; index < faces.length; index++) {
+    const face = faces[index];
+    const expectedOwner = incidence[index].get(face.ownerCell);
+    const expectedNeighbor = face.neighborCell === null ? undefined : incidence[index].get(face.neighborCell);
+    if (!Number.isInteger(face.ownerCell) || face.ownerCell < 0 || face.ownerCell >= count ||
+        expectedOwner !== 1 ||
+        (face.neighborCell === null ? incidence[index].size !== 1 :
+          !Number.isInteger(face.neighborCell) || face.neighborCell < 0 ||
+          face.neighborCell >= count || face.neighborCell === face.ownerCell ||
+          expectedNeighbor !== -1 || incidence[index].size !== 2) ||
+        new Set(face.nodeIds).size !== 3 ||
+        face.nodeIds.some(nodeId => !Number.isInteger(nodeId)) ||
+        !face.centerM.every(Number.isFinite) || !face.outwardNormal.every(Number.isFinite) ||
+        Math.abs(Math.hypot(...face.outwardNormal) - 1) > 1e-8 ||
+        !(face.areaM2 > 0) || !Number.isFinite(face.areaM2)) {
+      throw new Error('Pressure projection found malformed face geometry or owner/neighbor incidence.');
+    }
+    const adjacent = face.neighborCell === null ? [face.ownerCell] : [face.ownerCell, face.neighborCell];
+    for (const cellIndex of adjacent) {
+      const nodes = new Set(mesh.tetrahedra[cellIndex].nodeIds);
+      if (face.nodeIds.some(nodeId => !nodes.has(nodeId))) {
+        throw new Error('Pressure projection face references a node outside an adjacent tetrahedron.');
+      }
     }
   }
   const rows = Array.from({ length: count }, () => new Map<number, number>());
@@ -134,6 +171,8 @@ export function projectTetraFaceFluxes3D(
         fixedFaceCount++;
       } else if (!zero.has(name)) {
         throw new Error('Pressure-correction boundary "' + name + '" has no declared boundary condition.');
+      } else if (Math.abs(flux) > 1e-14 * Math.max(1, Math.abs(flux))) {
+        throw new Error('Impermeable zero-gradient boundary "' + name + '" has a nonzero predicted face flux.');
       }
     }
   }
