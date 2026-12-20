@@ -249,6 +249,59 @@ export function validateTetraPressureVelocityCoupling3D(): {
   const drivenResult = solveTetraPressureVelocityCoupling3D(mesh, topology, {
     ...baseOptions, pressureBoundaryValuesPa: { inlet: 10, outlet: 0 },
   }, pcg);
+  // Two tetrahedra sharing one internal face exercise the composed coupling
+  // path beyond the single-cell fixture. The two pressure faces are opposed;
+  // the remaining exterior faces are impermeable stationary walls.
+  const multiCellMesh: MetricGmshFluidMesh = {
+    format: 'Gmsh 2.2 ASCII',
+    nodes: [
+      { id: 1, x: 0, y: 0, z: 0 }, { id: 2, x: 0, y: 1, z: 0 },
+      { id: 3, x: 0, y: 0, z: 1 }, { id: 4, x: -1, y: 0, z: 0 },
+      { id: 5, x: 1, y: 0, z: 0 },
+    ],
+    tetrahedra: [
+      { nodeIds: [1, 2, 3, 4], volumeM3: 1 / 6 },
+      { nodeIds: [1, 3, 2, 5], volumeM3: 1 / 6 },
+    ],
+    boundaryFaces: [
+      { nodeIds: [1, 2, 4], physicalTag: 3, physicalName: 'wall' },
+      { nodeIds: [2, 3, 4], physicalTag: 1, physicalName: 'inlet' },
+      { nodeIds: [3, 1, 4], physicalTag: 3, physicalName: 'wall' },
+      { nodeIds: [1, 3, 5], physicalTag: 3, physicalName: 'wall' },
+      { nodeIds: [3, 2, 5], physicalTag: 2, physicalName: 'outlet' },
+      { nodeIds: [2, 1, 5], physicalTag: 3, physicalName: 'wall' },
+    ],
+    physicalNames: new Map([['inlet', 1], ['outlet', 2], ['wall', 3]]),
+    boundaryFaceCounts: { inlet: 1, outlet: 1, wall: 4 },
+    totalVolumeM3: 1 / 3, minimumCellVolumeM3: 1 / 6,
+    maximumCellVolumeM3: 1 / 6, connectedComponents: 1,
+    minimumCellQuality: 0.5, metersPerNativeUnit: 1,
+  };
+  const multiCellTopology = buildGmshFiniteVolumeTopology(multiCellMesh);
+  const multiCellOptions: TetraPressureVelocityCouplingOptions3D = {
+    ...baseOptions,
+    initialVelocityMps: [[0, 0, 0], [0, 0, 0]],
+    initialCellPressurePa: [5, 5],
+    pressureBoundaryValuesPa: { inlet: 10, outlet: 0 },
+    maximumIterations: 8,
+    timeStepS: 1e-2,
+    maximumNonOrthogonality: 0.99,
+  };
+  const multiCellResult = solveTetraPressureVelocityCoupling3D(
+    multiCellMesh, multiCellTopology, multiCellOptions, pcg);
+  const internalFaceIndices = multiCellTopology.faces
+    .map((face, index) => face.neighborCell === null ? -1 : index)
+    .filter(index => index >= 0);
+  const multiCellInternalFlux = internalFaceIndices.length === 1
+    ? multiCellResult.faceVolumeFluxM3PerS[internalFaceIndices[0]] : Number.NaN;
+  const multiCellBoundaryFlux = multiCellTopology.faces.reduce((sum, face, index) =>
+    face.neighborCell === null && (face.boundaryName === 'inlet' || face.boundaryName === 'outlet')
+      ? sum + Math.abs(multiCellResult.faceVolumeFluxM3PerS[index]) : sum, 0);
+  const multiCellFinite = multiCellResult.velocityMps.length === 2 &&
+    multiCellResult.velocityMps.every(value => value.every(Number.isFinite)) &&
+    multiCellResult.cellPressurePa.length === 2 &&
+    multiCellResult.cellPressurePa.every(Number.isFinite) &&
+    Array.from(multiCellResult.faceVolumeFluxM3PerS).every(Number.isFinite);
   const rejectsInvalidOptions = (candidate: TetraPressureVelocityCouplingOptions3D): boolean => {
     try { solveTetraPressureVelocityCoupling3D(mesh, topology, candidate, pcg); return false; }
     catch { return true; }
@@ -271,6 +324,10 @@ export function validateTetraPressureVelocityCoupling3D(): {
     { name: 'A nonzero prescribed pressure difference drives a finite velocity response', passed: drivenMaximumSpeed > 1e-12 && Number.isFinite(drivenMaximumSpeed), value: drivenMaximumSpeed, limit: 1e-12 },
     { name: 'Driven pressure/velocity coupling preserves corrected cell continuity', passed: drivenResult.maximumAbsoluteContinuityResidualM3PerS <= 1e-12, value: drivenResult.maximumAbsoluteContinuityResidualM3PerS, limit: 1e-12 },
     { name: 'Coupled pressure correction preserves cell continuity', passed: result.maximumAbsoluteContinuityResidualM3PerS <= 1e-12, value: result.maximumAbsoluteContinuityResidualM3PerS, limit: 1e-12 },
+    { name: 'Two-cell pressure-driven coupling produces finite multi-cell fields', passed: multiCellFinite, value: multiCellFinite ? 0 : 1, limit: 0 },
+    { name: 'Two-cell pressure difference drives flow through the shared-face mesh', passed: multiCellBoundaryFlux > 1e-12, value: multiCellBoundaryFlux, limit: 1e-12 },
+    { name: 'Two-cell coupling retains one finite shared internal-face flux', passed: internalFaceIndices.length === 1 && Number.isFinite(multiCellInternalFlux), value: internalFaceIndices.length, limit: 1 },
+    { name: 'Two-cell pressure-driven projection preserves cell continuity', passed: multiCellResult.maximumAbsoluteContinuityResidualM3PerS <= 1e-12, value: multiCellResult.maximumAbsoluteContinuityResidualM3PerS, limit: 1e-12 },
     { name: 'Non-positive density and non-finite time step are rejected', passed: invalidDensityRejected && invalidTimeStepRejected, value: invalidDensityRejected && invalidTimeStepRejected ? 0 : 1, limit: 0 },
     { name: 'Duplicate pressure boundaries are rejected', passed: duplicatePressureBoundaryRejected, value: duplicatePressureBoundaryRejected ? 0 : 1, limit: 0 },
     { name: 'Unknown wall boundary names are rejected', passed: unknownWallBoundaryRejected, value: unknownWallBoundaryRejected ? 0 : 1, limit: 0 },
