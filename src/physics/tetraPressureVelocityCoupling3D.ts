@@ -477,6 +477,25 @@ export function validateTetraPressureVelocityCoupling3D(): {
       maximumNonOrthogonality: ductOptions.maximumNonOrthogonality,
       continuityAbsoluteToleranceM3PerS: ductOptions.continuityAbsoluteToleranceM3PerS,
     }, pcg);
+  const ductUniformVelocity: [number, number, number] = [0.25, 0, 0];
+  const ductUniformFaceFlux = Float64Array.from(ductTopology.faces, face =>
+    ductUniformVelocity.reduce((sum, component, axis) =>
+      sum + component * face.outwardNormal[axis], 0) * face.areaM2);
+  const ductUniformProjection = projectTetraFaceFluxes3D(
+    ductMesh, ductTopology, ductUniformFaceFlux, {
+      densityKgM3: ductOptions.densityKgM3,
+      timeStepS: ductOptions.timeStepS,
+      fixedCorrectionNames: ductOptions.fixedCorrectionNames,
+      zeroGradientNames: ['wall'],
+      maximumNonOrthogonality: ductOptions.maximumNonOrthogonality,
+      continuityAbsoluteToleranceM3PerS: ductOptions.continuityAbsoluteToleranceM3PerS,
+    }, pcg);
+  const ductUniformReconstruction = reconstructTetraCellVelocities3D(
+    ductMesh, ductTopology, ductUniformProjection.correctedFaceVolumeFluxM3PerS);
+  const ductUniformVelocityError = Math.max(...ductUniformReconstruction.velocityMps.map(velocity =>
+    Math.hypot(...velocity.map((component, axis) => component - ductUniformVelocity[axis]))));
+  const ductUniformFluxChange = Math.max(...Array.from(ductUniformProjection.correctedFaceVolumeFluxM3PerS,
+    (flux, index) => Math.abs(flux - ductUniformFaceFlux[index])));
   const ductResult = solveTetraPressureVelocityCoupling3D(ductMesh, ductTopology, ductOptions, pcg);
   const ductBoundaryFlow = (result: TetraPressureVelocityCouplingResult3D, name: string) =>
     ductTopology.faces.reduce((sum, face, index) =>
@@ -543,6 +562,8 @@ export function validateTetraPressureVelocityCoupling3D(): {
     { name: 'Triangular duct inlet and outlet boundary areas match the analytical cross-section', passed: Math.abs(ductBoundaryAreas.inlet - 0.5 * ductHeightM * ductHeightM) <= 1e-12 && Math.abs(ductBoundaryAreas.outlet - 0.5 * ductHeightM * ductHeightM) <= 1e-12, value: Math.max(Math.abs(ductBoundaryAreas.inlet - 0.5 * ductHeightM * ductHeightM), Math.abs(ductBoundaryAreas.outlet - 0.5 * ductHeightM * ductHeightM)), limit: 1e-12 },
     { name: 'Triangular duct wall boundary area matches the analytical prism perimeter', passed: Math.abs(ductBoundaryAreas.wall - (2 + Math.SQRT2) * ductHeightM * ductLengthM) <= 1e-12, value: ductBoundaryAreas.wall, limit: (2 + Math.SQRT2) * ductHeightM * ductLengthM },
     { name: 'Refined triangular duct tetrahedra have positive volumes and reproduce the analytical prism volume', passed: ductVolumes.every(volume => Number.isFinite(volume) && volume > 0) && Math.abs(ductMesh.totalVolumeM3 - 0.5 * ductHeightM * ductHeightM * ductLengthM) <= 1e-15, value: ductMesh.totalVolumeM3, limit: 0.5 * ductHeightM * ductHeightM * ductLengthM },
+    { name: '120-cell duct projection preserves a divergence-free manufactured uniform axial flux', passed: ductUniformProjection.maximumAbsoluteDivergenceAfterM3PerS <= 1e-12 && ductUniformFluxChange <= 1e-12, value: Math.max(ductUniformProjection.maximumAbsoluteDivergenceAfterM3PerS, ductUniformFluxChange), limit: 1e-12 },
+    { name: '120-cell duct velocity reconstruction recovers the exact manufactured uniform axial field', passed: ductUniformVelocityError <= 1e-9 && ductUniformReconstruction.maximumFaceNormalVelocityResidualMps <= 1e-9, value: Math.max(ductUniformVelocityError, ductUniformReconstruction.maximumFaceNormalVelocityResidualMps), limit: 1e-9 },
     { name: 'One-hundred-twenty-cell pressure-driven duct coupling produces a finite state', passed: ductFinite, value: ductFinite ? 0 : 1, limit: 0 },
     { name: 'One-hundred-twenty-cell pressure difference drives positive outlet flow', passed: ductAxialFlow > 1e-12, value: ductAxialFlow, limit: 1e-12 },
     { name: 'One-hundred-twenty-cell duct inlet and outlet flow rates balance globally', passed: ductGlobalFlowImbalance <= 1e-12 * Math.max(ductAxialFlow, ductInletFlow, 1e-12), value: ductGlobalFlowImbalance, limit: 1e-12 * Math.max(ductAxialFlow, ductInletFlow, 1e-12) },
