@@ -284,12 +284,29 @@ export function validateTetraPressurePoisson3D(): {
       return false;
     } catch { return true; }
   })();
+  const reversedWallRejected = (() => {
+    const malformed = {
+      ...topology,
+      faces: topology.faces.map((face, index) => index === 2
+        ? { ...face, outwardNormal: face.outwardNormal.map(value => -value) as [number, number, number] }
+        : face),
+    };
+    try {
+      assembleTetraPressurePoisson3D(mesh, malformed, {
+        pressurePa: { inlet: 110_000, outlet: 100_000 },
+        zeroGradientNames: ['wall'],
+        maximumNonOrthogonality: 1e-10,
+      });
+      return false;
+    } catch { return true; }
+  })();
   const checks = [
     { name: 'Orthogonal tetrahedron assembles two pressure and two wall faces', passed: solved.pressureBoundaryFaceCount === 2 && solved.zeroGradientBoundaryFaceCount === 2, value: solved.pressureBoundaryFaceCount + solved.zeroGradientBoundaryFaceCount, limit: 4 },
     { name: 'Manufactured equal-conductance pressure solution matches 105 kPa', passed: pressureErrorPa < 1e-7, value: pressureErrorPa, limit: 1e-7 },
     { name: 'Pressure Poisson PCG residual converges to tolerance', passed: residualPass, value: solved.linearSolve.residualNorm, limit: Math.max(1e-12, solved.linearSolve.initialResidualNorm * 1e-12) },
     { name: 'Malformed cell-face incidence is rejected', passed: incidenceRejected, value: incidenceRejected ? 0 : 1, limit: 0 },
     { name: 'Unknown prescribed-pressure boundary is rejected', passed: missingBoundaryRejected, value: missingBoundaryRejected ? 0 : 1, limit: 0 },
+    { name: 'Reversed zero-gradient wall face is rejected', passed: reversedWallRejected, value: reversedWallRejected ? 0 : 1, limit: 0 },
   ];
   return { passed: checks.every(check => check.passed), checks };
 }
