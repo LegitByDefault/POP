@@ -155,7 +155,7 @@ export default function FluidVolumeSolverPanel({ ambientPressureKPa }: { ambient
     setSuddenExpansionResult(null);
     setSuddenExpansionProgress({ phase: 'Loading versioned 30 ms worker', timeS: 0, finalTimeS: 0.03, steps: 0, maximumSteps: 200000 });
     setSuddenExpansionRunning(true);
-    const worker = new Worker(new URL('./workers/suddenExpansionBenchmark.0763e8e.worker.ts', import.meta.url), { type: 'module', name: 'pop-sudden-expansion-0763e8e-30ms' });
+    const worker = new Worker(new URL('./workers/suddenExpansionBenchmark.5ed2635.worker.ts', import.meta.url), { type: 'module', name: 'pop-sudden-expansion-5ed2635-reservoir-inlet-30ms' });
     expansionWorkerRef.current = worker;
     const finish = () => {
       worker.terminate();
@@ -163,7 +163,7 @@ export default function FluidVolumeSolverPanel({ ambientPressureKPa }: { ambient
       setSuddenExpansionRunning(false);
     };
     let verifiedWorkerHandshake = false;
-    const expectedWorkerBuildId = '0763e8e-30ms-accel-corrected';
+    const expectedWorkerBuildId = '5ed2635-reservoir-inlet-30ms';
     worker.onmessage = (event: MessageEvent) => {
       const message = event.data as { type: string; buildId?: string; finalTimeS?: number; progress?: SuddenExpansionProgress; result?: SuddenExpansionSolverBenchmarkResult; message?: string };
       if (message.type === 'ready') {
@@ -366,8 +366,8 @@ export default function FluidVolumeSolverPanel({ ambientPressureKPa }: { ambient
       {suddenExpansionGeometry.checks.map((check, index) => <div className="metric" key={'sudden-expansion-geometry-' + index}><span>{check.name}</span><b>{check.passed ? 'PASS' : 'FAIL'} · {format(check.value, 9)} / {format(check.expected, 9)}</b></div>)}
       <p className="subtle">This checks the conforming tetrahedral geometry, 2:1 aperture-area ratio, volume, and explicit step-shoulder wall tagging. It is a geometry/topology check only; it does not yet validate simulated expansion pressure loss.</p>
     </>}
-    <div className="metric"><span>Sudden-expansion benchmark worker expected by this panel</span><b>0763e8e-30ms-accel-corrected</b></div>
-    <button onClick={runSuddenExpansionSolver} disabled={suddenExpansionRunning}>Run 3D tetrahedral sudden-expansion flow benchmark · worker 0763e8e</button>
+    <div className="metric"><span>Sudden-expansion benchmark worker expected by this panel</span><b>5ed2635-reservoir-inlet-30ms</b></div>
+    <button onClick={runSuddenExpansionSolver} disabled={suddenExpansionRunning}>Run 3D tetrahedral sudden-expansion flow benchmark · worker 5ed2635</button>
     {suddenExpansionRunning && suddenExpansionProgress && <>
       <div className="metric"><span>Expansion benchmark phase</span><b>{suddenExpansionProgress.phase}</b></div>
       <div className="metric"><span>Solver steps</span><b>{format(suddenExpansionProgress.steps, 0)} · max {format(suddenExpansionProgress.maximumSteps, 0)}</b></div>
