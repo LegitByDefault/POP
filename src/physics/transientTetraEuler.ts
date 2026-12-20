@@ -931,6 +931,9 @@ export function validateTransientTetraEuler(): { passed: boolean; checks: { name
   );
   const viscousEquilibrium = solveTransientTetraEuler(mesh, topology, [initial], {
     finalTimeS: 1e-5,
+    // Explicit zero-gradient samples on the open faces complete this
+    // one-cell fixture's 3D least-squares stencil alongside the wall ghosts.
+    viscousWallOptions: { zeroGradientBoundaryNames: ['inlet', 'outlet'] },
     viscousTransport: { dynamicViscosityPaS: 1.8e-5, thermalConductivityWPerMK: 0.026 },
   });
   const equilibriumWallShear = viscousEquilibrium.boundaryWallShearPa?.wall;
@@ -975,6 +978,9 @@ export function validateTransientTetraEuler(): { passed: boolean; checks: { name
   const viscousCoupled = solveTransientTetraEuler(twoCellMesh, twoCellTopology, twoCellInitial, {
     finalTimeS: 1e-5,
     boundaryModes: { inlet: 'slip-wall', outlet: 'slip-wall', wall: 'slip-wall' },
+    // Open faces receive explicit zero-gradient samples; wall faces retain
+    // their no-slip ghosts. Together these complete each cell's stencil.
+    viscousWallOptions: { zeroGradientBoundaryNames: ['inlet', 'outlet'] },
     viscousTransport: { dynamicViscosityPaS: 1.8e-5, thermalConductivityWPerMK: 0.026 },
   });
   const viscousPressureChange = Math.max(...viscousCoupled.cellStates.map((state, cell) =>
