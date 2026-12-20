@@ -1,0 +1,228 @@
+import { buildGmshFiniteVolumeTopology, type MetricGmshFluidMesh, type GmshFiniteVolumeTopology } from './gmshFluidMesh';
+import { solveCsrPcg3D, type CsrMatrix3D, type PcgOptions3D, type PcgResult3D } from './sparseLinearSolver3D';
+
+export type TetraMomentumDiffusionOptions3D = {
+  densityKgM3: number;
+  dynamicViscosityPaS: number;
+  timeStepS: number;
+  /** Prescribed velocity on no-slip Dirichlet boundaries, keyed by physical name. */
+  wallVelocityByBoundaryNameMps: Record<string, [number, number, number]>;
+  /** Exterior boundaries with zero normal diffusive gradient, such as open faces. */
+  zeroGradientBoundaryNames?: string[];
+  maximumNonOrthogonality?: number;
+};
+
+export type TetraMomentumDiffusionResult3D = {
+  matrix: CsrMatrix3D;
+  velocityMps: [number, number, number][];
+  linearSolves: [PcgResult3D, PcgResult3D, PcgResult3D];
+  maximumNonOrthogonality: number;
+};
+
+/**
+ * Backward-Euler implicit viscous-diffusion predictor for the three velocity
+ * components on a tetrahedral cell-centred finite-volume mesh:
+ *   (rho V/dt) u_new - div(mu grad(u_new)) = (rho V/dt) u_old.
+ *
+ * This is deliberately only the transient diffusion part of a momentum
+ * predictor. It omits convection, pressure gradient, and the vector
+ * div(tau) cross-component correction; it is not a Navier–Stokes solver.
+ * Orthogonal two-point face diffusion is used and non-orthogonal meshes are
+ * rejected rather than silently receiving an inconsistent correction.
+ */
+export function solveTetraImplicitMomentumDiffusion3D(
+  mesh: MetricGmshFluidMesh,
+  topology: GmshFiniteVolumeTopology,
+  previousVelocityMps: [number, number, number][],
+  options: TetraMomentumDiffusionOptions3D,
+  pcgOptions: PcgOptions3D = {},
+): TetraMomentumDiffusionResult3D {
+  const count = mesh.tetrahedra.length;
+  const rho = options.densityKgM3;
+  const mu = options.dynamicViscosityPaS;
+  const dt = options.timeStepS;
+  const wall = options.wallVelocityByBoundaryNameMps;
+  const zeroNames = options.zeroGradientBoundaryNames ?? ['inlet', 'outlet'];
+  const maximumNonOrthogonality = options.maximumNonOrthogonality ?? 0.15;
+  if (!count || previousVelocityMps.length !== count ||
+      topology.cellFaceIndices.length !== count || topology.cellFaceOrientations.length !== count ||
+      topology.faces.length !== count * 4 - topology.interiorFaceCount ||
+      !Number.isFinite(rho) || rho <= 0 || !Number.isFinite(mu) || mu <= 0 ||
+      !Number.isFinite(dt) || dt <= 0 ||
+      !Number.isFinite(maximumNonOrthogonality) || maximumNonOrthogonality < 0 || maximumNonOrthogonality >= 1 ||
+      !wall || Object.entries(wall).some(([name, velocity]) =>
+        !name || !Array.isArray(velocity) || velocity.length !== 3 || !velocity.every(Number.isFinite)) ||
+      !Array.isArray(zeroNames) || zeroNames.some(name => typeof name !== 'string' || !name) ||
+      new Set(zeroNames).size !== zeroNames.length ||
+      previousVelocityMps.some(velocity => !Array.isArray(velocity) || velocity.length !== 3 || !velocity.every(Number.isFinite))) {
+    throw new RangeError('Implicit momentum diffusion requires a valid mesh, finite velocity field, positive density/viscosity/time step, and explicit boundary conditions.');
+  }
+  const zero = new Set(zeroNames);
+  for (const name of Object.keys(wall)) if (zero.has(name)) {
+    throw new Error('Momentum boundary "' + name + '" has conflicting wall and zero-gradient conditions.');
+  }
+
+  const nodeById = new Map(mesh.nodes.map(node => [node.id, node]));
+  if (nodeById.size !== mesh.nodes.length || mesh.nodes.some(node =>
+    !Number.isInteger(node.id) || !Number.isFinite(node.x + node.y + node.z))) {
+    throw new Error('Momentum diffusion requires unique finite mesh nodes.');
+  }
+  const centers = mesh.tetrahedra.map(cell => {
+    if (cell.nodeIds.length !== 4 || new Set(cell.nodeIds).size !== 4 ||
+        !Number.isFinite(cell.volumeM3) || cell.volumeM3 <= 0) {
+      throw new Error('Momentum diffusion requires four distinct vertices and positive cell volume.');
+    }
+    const points = cell.nodeIds.map(id => nodeById.get(id));
+    if (points.some(point => !point)) throw new Error('Momentum diffusion found a cell with a missing mesh node.');
+    return [0, 1, 2].map(axis => points.reduce((sum, point) =>
+      sum + (axis === 0 ? point!.x : axis === 1 ? point!.y : point!.z), 0) / 4) as [number, number, number];
+  });
+
+  const rows = Array.from({ length: count }, () => new Map<number, number>());
+  const rhs = [new Float64Array(count), new Float64Array(count), new Float64Array(count)];
+  const add = (row: number, column: number, value: number) =>
+    rows[row].set(column, (rows[row].get(column) ?? 0) + value);
+  for (let cell = 0; cell < count; cell++) {
+    const transient = rho * mesh.tetrahedra[cell].volumeM3 / dt;
+    if (!Number.isFinite(transient) || transient <= 0) throw new Error('Momentum transient coefficient is invalid.');
+    add(cell, cell, transient);
+    for (let axis = 0; axis < 3; axis++) rhs[axis][cell] = transient * previousVelocityMps[cell][axis];
+  }
+
+  let observedNonOrthogonality = 0;
+  const seenBoundaryNames = new Set<string>();
+  for (const face of topology.faces) {
+    const owner = face.ownerCell;
+    if (!Number.isInteger(owner) || owner < 0 || owner >= count ||
+        !Number.isFinite(face.areaM2) || face.areaM2 <= 0 ||
+        !Array.isArray(face.centerM) || !face.centerM.every(Number.isFinite) ||
+        !Array.isArray(face.outwardNormal) || !face.outwardNormal.every(Number.isFinite) ||
+        Math.abs(Math.hypot(...face.outwardNormal) - 1) > 1e-8) {
+      throw new Error('Momentum diffusion found invalid face geometry or owner-cell index.');
+    }
+    if (face.neighborCell !== null) {
+      const neighbor = face.neighborCell;
+      if (!Number.isInteger(neighbor) || neighbor < 0 || neighbor >= count || neighbor === owner) {
+        throw new Error('Momentum diffusion found an invalid interior-face neighbor.');
+      }
+      const delta = centers[neighbor].map((value, axis) => value - centers[owner][axis]);
+      const distance = Math.hypot(...delta);
+      const normalDistance = delta.reduce((sum, value, axis) => sum + value * face.outwardNormal[axis], 0);
+      if (!(normalDistance > 0) || !Number.isFinite(distance + normalDistance)) {
+        throw new Error('Momentum diffusion found reversed or invalid interior-face geometry.');
+      }
+      const nonOrthogonality = Math.sqrt(Math.max(0, distance * distance - normalDistance * normalDistance)) / normalDistance;
+      observedNonOrthogonality = Math.max(observedNonOrthogonality, nonOrthogonality);
+      if (nonOrthogonality > maximumNonOrthogonality) {
+        throw new Error('Momentum diffusion TPFA non-orthogonality limit exceeded; a non-orthogonal correction is required.');
+      }
+      const conductance = mu * face.areaM2 / normalDistance;
+      add(owner, owner, conductance);
+      add(owner, neighbor, -conductance);
+      add(neighbor, neighbor, conductance);
+      add(neighbor, owner, -conductance);
+    } else {
+      const name = face.boundaryName;
+      if (!name) throw new Error('Momentum diffusion boundary face has no physical name.');
+      seenBoundaryNames.add(name);
+      const wallVelocity = wall[name];
+      if (wallVelocity) {
+        const delta = face.centerM.map((value, axis) => value - centers[owner][axis]);
+        const distance = Math.abs(delta.reduce((sum, value, axis) => sum + value * face.outwardNormal[axis], 0));
+        if (!(distance > 0) || !Number.isFinite(distance)) {
+          throw new Error('Momentum wall face has invalid centroid-to-face distance.');
+        }
+        const conductance = mu * face.areaM2 / distance;
+        add(owner, owner, conductance);
+        for (let axis = 0; axis < 3; axis++) rhs[axis][owner] += conductance * wallVelocity[axis];
+      } else if (!zero.has(name)) {
+        throw new Error('Momentum boundary "' + name + '" has no declared wall or zero-gradient condition.');
+      }
+    }
+  }
+  for (const name of [...Object.keys(wall), ...zero]) {
+    if (!seenBoundaryNames.has(name)) throw new Error('Momentum boundary "' + name + '" does not exist in the mesh.');
+  }
+
+  const rowOffsets = new Int32Array(count + 1);
+  const columns: number[] = [];
+  const values: number[] = [];
+  for (let row = 0; row < count; row++) {
+    const entries = [...rows[row].entries()].sort((a, b) => a[0] - b[0]);
+    if (!(rows[row].get(row)! > 0)) throw new Error('Momentum diffusion matrix has a non-positive diagonal.');
+    for (const [column, value] of entries) {
+      columns.push(column);
+      values.push(value);
+    }
+    rowOffsets[row + 1] = columns.length;
+  }
+  const matrix: CsrMatrix3D = {
+    size: count, rowOffsets,
+    columnIndices: Int32Array.from(columns), values: Float64Array.from(values),
+  };
+  const linearSolves = [0, 1, 2].map(axis => solveCsrPcg3D(matrix, rhs[axis], pcgOptions)) as
+    [PcgResult3D, PcgResult3D, PcgResult3D];
+  if (linearSolves.some(solve => !solve.converged)) {
+    throw new Error('Implicit momentum diffusion PCG failed to converge; velocity update was not accepted.');
+  }
+  const velocityMps = mesh.tetrahedra.map((_, cell) =>
+    [0, 1, 2].map(axis => linearSolves[axis].solution[cell]) as [number, number, number]);
+  if (velocityMps.some(velocity => !velocity.every(Number.isFinite))) {
+    throw new Error('Implicit momentum diffusion produced a non-finite velocity.');
+  }
+  return { matrix, velocityMps, linearSolves, maximumNonOrthogonality: observedNonOrthogonality };
+}
+
+/** One-cell tetrahedron checks for exact constant preservation and implicit wall damping. */
+export function validateTetraImplicitMomentumDiffusion3D(): {
+  passed: boolean;
+  checks: { name: string; passed: boolean; value: number; limit: number }[];
+} {
+  const mesh: MetricGmshFluidMesh = {
+    format: 'Gmsh 2.2 ASCII',
+    nodes: [
+      { id: 1, x: 0, y: 0, z: 0 }, { id: 2, x: 1, y: 0, z: 0 },
+      { id: 3, x: 0.5, y: Math.sqrt(3) / 2, z: 0 },
+      { id: 4, x: 0.5, y: Math.sqrt(3) / 6, z: Math.sqrt(2 / 3) },
+    ],
+    tetrahedra: [{ nodeIds: [1, 2, 3, 4], volumeM3: Math.sqrt(2) / 12 }],
+    boundaryFaces: [
+      { nodeIds: [1, 2, 3], physicalTag: 1, physicalName: 'wall' },
+      { nodeIds: [1, 2, 4], physicalTag: 1, physicalName: 'wall' },
+      { nodeIds: [2, 3, 4], physicalTag: 1, physicalName: 'wall' },
+      { nodeIds: [3, 1, 4], physicalTag: 1, physicalName: 'wall' },
+    ],
+    physicalNames: new Map([['wall', 1]]), boundaryFaceCounts: { wall: 4 },
+    totalVolumeM3: Math.sqrt(2) / 12, minimumCellVolumeM3: Math.sqrt(2) / 12,
+    maximumCellVolumeM3: Math.sqrt(2) / 12, connectedComponents: 1,
+    minimumCellQuality: 1, metersPerNativeUnit: 1,
+  };
+  const topology = buildGmshFiniteVolumeTopology(mesh);
+  const initial: [number, number, number][] = [[0.8, -0.4, 0.2]];
+  const preserved = solveTetraImplicitMomentumDiffusion3D(mesh, topology, initial, {
+    densityKgM3: 1, dynamicViscosityPaS: 0.01, timeStepS: 0.1,
+    wallVelocityByBoundaryNameMps: {}, zeroGradientBoundaryNames: ['wall'],
+  });
+  const preservationError = Math.hypot(...preserved.velocityMps[0].map((value, axis) => value - initial[0][axis]));
+  const damped = solveTetraImplicitMomentumDiffusion3D(mesh, topology, initial, {
+    densityKgM3: 1, dynamicViscosityPaS: 0.01, timeStepS: 0.1,
+    wallVelocityByBoundaryNameMps: { wall: [0, 0, 0] }, zeroGradientBoundaryNames: [],
+  });
+  const volume = mesh.tetrahedra[0].volumeM3;
+  const transient = volume / 0.1;
+  const wallConductance = 0.01 * topology.faces.reduce((sum, face) => {
+    const center = [0.25, 0.25, Math.sqrt(2 / 3) / 4];
+    const distance = Math.abs(face.centerM.reduce((value, coordinate, axis) =>
+      value + (coordinate - center[axis]) * face.outwardNormal[axis], 0));
+    return sum + face.areaM2 / distance;
+  }, 0);
+  const expectedFactor = transient / (transient + wallConductance);
+  const dampingError = Math.hypot(...damped.velocityMps[0].map((value, axis) =>
+    value - initial[0][axis] * expectedFactor));
+  const checks = [
+    { name: 'Zero-gradient boundaries preserve a uniform velocity field', passed: preservationError < 1e-10, value: preservationError, limit: 1e-10 },
+    { name: 'Implicit no-slip wall diffusion matches the one-cell analytical update', passed: dampingError < 1e-10, value: dampingError, limit: 1e-10 },
+    { name: 'All three component linear systems converge', passed: damped.linearSolves.every(solve => solve.converged), value: Math.max(...damped.linearSolves.map(solve => solve.residualNorm)), limit: 1e-10 },
+  ];
+  return { passed: checks.every(check => check.passed), checks };
+}
