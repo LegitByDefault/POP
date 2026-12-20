@@ -78,6 +78,43 @@ export function solveTetraImplicitMomentumDiffusion3D(
       sum + (axis === 0 ? point!.x : axis === 1 ? point!.y : point!.z), 0) / 4) as [number, number, number];
   });
 
+  const incidence = topology.faces.map(() => new Map<number, number>());
+  for (let cell = 0; cell < count; cell++) {
+    const faceIds = topology.cellFaceIndices[cell];
+    const signs = topology.cellFaceOrientations[cell];
+    if (!Array.isArray(faceIds) || !Array.isArray(signs) || faceIds.length !== 4 ||
+        signs.length !== 4 || new Set(faceIds).size !== 4) {
+      throw new Error('Momentum diffusion requires four distinct oriented faces per tetrahedron.');
+    }
+    for (let local = 0; local < 4; local++) {
+      const faceIndex = faceIds[local];
+      if (!Number.isInteger(faceIndex) || faceIndex < 0 || faceIndex >= topology.faces.length ||
+          (signs[local] !== 1 && signs[local] !== -1) || incidence[faceIndex].has(cell)) {
+        throw new Error('Momentum diffusion found invalid cell-face incidence.');
+      }
+      incidence[faceIndex].set(cell, signs[local]);
+    }
+  }
+  for (let index = 0; index < topology.faces.length; index++) {
+    const face = topology.faces[index];
+    if (!Number.isInteger(face.ownerCell) || incidence[index].get(face.ownerCell) !== 1 ||
+        (face.neighborCell === null ? incidence[index].size !== 1 :
+          !Number.isInteger(face.neighborCell) || incidence[index].get(face.neighborCell) !== -1 ||
+          incidence[index].size !== 2) ||
+        !Array.isArray(face.nodeIds) || face.nodeIds.length !== 3 ||
+        new Set(face.nodeIds).size !== 3 ||
+        face.nodeIds.some(nodeId => !Number.isInteger(nodeId))) {
+      throw new Error('Momentum diffusion found malformed face connectivity or orientation.');
+    }
+    const adjacent = face.neighborCell === null ? [face.ownerCell] : [face.ownerCell, face.neighborCell];
+    for (const cellIndex of adjacent) {
+      const nodes = new Set(mesh.tetrahedra[cellIndex].nodeIds);
+      if (face.nodeIds.some(nodeId => !nodes.has(nodeId))) {
+        throw new Error('Momentum diffusion face references a node outside an adjacent tetrahedron.');
+      }
+    }
+  }
+
   const rows = Array.from({ length: count }, () => new Map<number, number>());
   const rhs = [new Float64Array(count), new Float64Array(count), new Float64Array(count)];
   const add = (row: number, column: number, value: number) =>
