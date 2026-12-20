@@ -405,7 +405,7 @@ export function validateTetraImplicitMomentumDiffusion3D(): {
     {
       densityKgM3: 1.2, dynamicViscosityPaS: 0.01, timeStepS: 0.05,
       wallVelocityByBoundaryNameMps: {}, zeroGradientBoundaryNames: ['wall', 'inlet', 'outlet'],
-      faceMassFlowKgPerS: twoCellMassFlows,
+      faceMassFlowKgPerS: Array.from(twoCellMassFlows),
       inletVelocityByBoundaryNameMps: { inlet: twoCellUniformVelocity },
       maximumNonOrthogonality: 1e-10,
     },
