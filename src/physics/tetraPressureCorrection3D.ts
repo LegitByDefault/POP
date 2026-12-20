@@ -24,6 +24,7 @@ export type TetraPressureCorrectionResult3D = {
   correctedFaceVolumeFluxM3PerS: Float64Array;
   cellDivergenceBeforeM3PerS: Float64Array;
   cellDivergenceAfterM3PerS: Float64Array;
+  maximumAbsoluteDivergenceAfterM3PerS: number;
   maximumNonOrthogonality: number;
   linearSolve: PcgResult3D;
 };
@@ -264,11 +265,21 @@ export function projectTetraFaceFluxes3D(
     after[face.ownerCell] += corrected[index];
     if (face.neighborCell !== null) after[face.neighborCell] -= corrected[index];
   }
+  const maximumAbsoluteDivergenceAfter = Math.max(0, ...after.map(Math.abs));
+  const maximumAbsoluteDivergenceBefore = Math.max(0, ...divergence.map(Math.abs));
+  // A converged algebraic solve is not sufficient if the reconstructed
+  // shared-face fluxes fail continuity. Audit the actual returned flux field.
+  const continuityLimit = Math.max(1e-14, 1e-8 * maximumAbsoluteDivergenceBefore);
+  if (!Number.isFinite(maximumAbsoluteDivergenceAfter) ||
+      maximumAbsoluteDivergenceAfter > continuityLimit) {
+    throw new Error('Pressure projection failed its corrected face-flux continuity audit.');
+  }
   return {
     matrix, rightHandSide: rhs, pressureCorrectionPa: linearSolve.solution,
     predictedFaceVolumeFluxM3PerS: Float64Array.from(predictedFaceVolumeFluxM3PerS),
     correctedFaceVolumeFluxM3PerS: corrected,
     cellDivergenceBeforeM3PerS: divergence, cellDivergenceAfterM3PerS: after,
+    maximumAbsoluteDivergenceAfterM3PerS: maximumAbsoluteDivergenceAfter,
     maximumNonOrthogonality: observedNonOrthogonality, linearSolve,
   };
 }
