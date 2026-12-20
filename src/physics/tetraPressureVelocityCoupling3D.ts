@@ -56,24 +56,43 @@ export function solveTetraPressureVelocityCoupling3D(
   const velocityTolerance = options.velocityRelativeTolerance ?? 1e-7;
   const continuityTolerance = options.continuityAbsoluteToleranceM3PerS ?? 1e-12;
   const maximumNonOrthogonality = options.maximumNonOrthogonality ?? 0.15;
-  if (!count || options.initialVelocityMps.length !== count ||
+  if (!count || !Number.isFinite(options.densityKgM3) || options.densityKgM3 <= 0 ||
+      !Number.isFinite(options.dynamicViscosityPaS) || options.dynamicViscosityPaS < 0 ||
+      !Number.isFinite(options.timeStepS) || options.timeStepS <= 0 ||
+      options.initialVelocityMps.length !== count ||
       options.initialVelocityMps.some(value => !Array.isArray(value) || value.length !== 3 || !value.every(Number.isFinite)) ||
       options.initialCellPressurePa.length !== count ||
       !options.initialCellPressurePa.every(Number.isFinite) ||
+      !Array.isArray(options.fixedCorrectionNames) ||
       !Number.isInteger(maximumIterations) || maximumIterations < 1 || maximumIterations > 10000 ||
       !Number.isFinite(velocityTolerance) || velocityTolerance <= 0 ||
       !Number.isFinite(continuityTolerance) || continuityTolerance < 0 ||
       !Number.isFinite(maximumNonOrthogonality) || maximumNonOrthogonality < 0 || maximumNonOrthogonality >= 1) {
-    throw new RangeError('Pressure/velocity coupling requires complete finite initial fields and valid iteration tolerances.');
+    throw new RangeError('Pressure/velocity coupling requires positive density and time step, non-negative viscosity, complete finite initial fields, and valid iteration tolerances.');
   }
-  if (!options.pressureBoundaryValuesPa ||
-      Object.keys(options.pressureBoundaryValuesPa).some(name => !options.fixedCorrectionNames.includes(name)) ||
+  const boundaryNames = new Set(topology.faces
+    .filter(face => face.neighborCell === null)
+    .map(face => face.boundaryName ?? ''));
+  if (boundaryNames.has('') || !options.pressureBoundaryValuesPa ||
+      options.fixedCorrectionNames.some(name => typeof name !== 'string' || !name) ||
+      new Set(options.fixedCorrectionNames).size !== options.fixedCorrectionNames.length ||
+      Object.keys(options.pressureBoundaryValuesPa).some(name =>
+        !options.fixedCorrectionNames.includes(name) || !Number.isFinite(options.pressureBoundaryValuesPa[name])) ||
       options.fixedCorrectionNames.some(name =>
         !Object.prototype.hasOwnProperty.call(options.pressureBoundaryValuesPa, name) ||
-        !Number.isFinite(options.pressureBoundaryValuesPa[name]))) {
-    throw new RangeError('Every fixed pressure-correction boundary requires a finite prescribed static pressure.');
+        !Number.isFinite(options.pressureBoundaryValuesPa[name]) || !boundaryNames.has(name))) {
+    throw new RangeError('Fixed pressure-correction boundaries must be unique, present on the mesh, and have matching finite prescribed static pressures.');
   }
   const wall = options.wallVelocityByBoundaryNameMps;
+  if (!wall || Object.keys(wall).some(name => !boundaryNames.has(name))) {
+    throw new RangeError('Every prescribed wall velocity must refer to a named boundary present on the mesh.');
+  }
+  const inletVelocities = options.inletVelocityByBoundaryNameMps;
+  if (!inletVelocities || Object.keys(inletVelocities).some(name =>
+      !boundaryNames.has(name) || !Array.isArray(inletVelocities[name]) ||
+      inletVelocities[name].length !== 3 || !inletVelocities[name].every(Number.isFinite))) {
+    throw new RangeError('Every prescribed inlet velocity must be a finite 3-vector on a named mesh boundary.');
+  }
   const pressureNames = new Set(options.fixedCorrectionNames);
   for (const [name, velocity] of Object.entries(wall)) {
     if (!name || !Array.isArray(velocity) || velocity.length !== 3 || !velocity.every(Number.isFinite)) {
