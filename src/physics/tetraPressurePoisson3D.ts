@@ -50,8 +50,12 @@ export function assembleTetraPressurePoisson3D(
     if (!name || !Number.isFinite(value) || value <= 0) throw new RangeError('Prescribed pressure boundaries require non-empty names and positive finite absolute pressures.');
   }
   const zeroGradient = new Set(boundaries.zeroGradientNames ?? ['wall']);
+  for (const name of zeroGradient) {
+    if (Object.prototype.hasOwnProperty.call(pressureValues, name)) throw new Error('Boundary "' + name + '" cannot be both prescribed-pressure and zero-gradient.');
+  }
+  const nodeById = new Map(mesh.nodes.map(node => [node.id, node]));
   const centers = mesh.tetrahedra.map(cell => {
-    const points = cell.nodeIds.map(id => mesh.nodes.find(node => node.id === id));
+    const points = cell.nodeIds.map(id => nodeById.get(id));
     if (points.some(point => !point)) throw new Error('Pressure assembly found a tetrahedron with a missing node.');
     return [0, 1, 2].map(axis => points.reduce((sum, point) => sum + (axis === 0 ? point!.x : axis === 1 ? point!.y : point!.z), 0) / 4) as [number, number, number];
   });
@@ -87,6 +91,13 @@ export function assembleTetraPressurePoisson3D(
   };
 
   for (const face of topology.faces) {
+    if (!Number.isInteger(face.ownerCell) || face.ownerCell < 0 || face.ownerCell >= count ||
+        (face.neighborCell !== null && (!Number.isInteger(face.neighborCell) || face.neighborCell < 0 || face.neighborCell >= count || face.neighborCell === face.ownerCell)) ||
+        !Number.isFinite(face.areaM2) || face.areaM2 <= 0 ||
+        !face.centerM.every(Number.isFinite) || !face.outwardNormal.every(Number.isFinite) ||
+        Math.abs(Math.hypot(...face.outwardNormal) - 1) > 1e-8) {
+      throw new RangeError('Pressure assembly received invalid finite-volume face geometry or cell indices.');
+    }
     const ownerCenter = centers[face.ownerCell];
     if (!ownerCenter) throw new Error('Pressure face owner cell is out of range.');
     if (face.neighborCell !== null) {
