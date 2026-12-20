@@ -377,9 +377,18 @@ export function validateTetraPressureVelocityCoupling3D(): {
     continuityAbsoluteToleranceM3PerS: 1e-12, maximumNonOrthogonality: 0.99,
   };
   const ductResult = solveTetraPressureVelocityCoupling3D(ductMesh, ductTopology, ductOptions, pcg);
-  const ductAxialFlow = ductTopology.faces.reduce((sum, face, index) =>
-    face.neighborCell === null && face.boundaryName === 'outlet'
-      ? sum + ductResult.faceVolumeFluxM3PerS[index] : sum, 0);
+  const ductBoundaryFlow = (result: TetraPressureVelocityCouplingResult3D, name: string) =>
+    ductTopology.faces.reduce((sum, face, index) =>
+      face.neighborCell === null && face.boundaryName === name
+        ? sum + result.faceVolumeFluxM3PerS[index] : sum, 0);
+  const ductAxialFlow = ductBoundaryFlow(ductResult, 'outlet');
+  const ductInletFlow = -ductBoundaryFlow(ductResult, 'inlet');
+  const doubledDropResult = solveTetraPressureVelocityCoupling3D(ductMesh, ductTopology, {
+    ...ductOptions, pressureBoundaryValuesPa: { inlet: 101327, outlet: 101325 },
+    initialCellPressurePa: ductTetrahedra.map(() => 101326),
+  }, pcg);
+  const doubledDropFlow = ductBoundaryFlow(doubledDropResult, 'outlet');
+  const ductGlobalFlowImbalance = Math.abs(ductAxialFlow - ductInletFlow);
   const ductWallLeak = ductTopology.faces.reduce((maximum, face, index) =>
     face.neighborCell === null && face.boundaryName === 'wall'
       ? Math.max(maximum, Math.abs(ductResult.faceVolumeFluxM3PerS[index])) : maximum, 0);
@@ -430,6 +439,8 @@ export function validateTetraPressureVelocityCoupling3D(): {
     { name: 'Twelve-cell 3D triangular duct fixture has the expected connected tetrahedral topology', passed: ductTetrahedra.length === 12 && ductTopology.interiorFaceCount === 11 && ductBoundaryFaceCounts.inlet === 1 && ductBoundaryFaceCounts.outlet === 1, value: ductTopology.interiorFaceCount, limit: 11 },
     { name: 'Twelve-cell pressure-driven duct coupling produces a finite state', passed: ductFinite, value: ductFinite ? 0 : 1, limit: 0 },
     { name: 'Twelve-cell pressure difference drives positive outlet flow', passed: ductAxialFlow > 1e-12, value: ductAxialFlow, limit: 1e-12 },
+    { name: 'Twelve-cell duct inlet and outlet flow rates balance globally', passed: ductGlobalFlowImbalance <= 1e-12 * Math.max(ductAxialFlow, ductInletFlow, 1e-12), value: ductGlobalFlowImbalance, limit: 1e-12 * Math.max(ductAxialFlow, ductInletFlow, 1e-12) },
+    { name: 'Doubling the duct pressure drop increases the driven outlet flow', passed: doubledDropResult.converged && doubledDropFlow > ductAxialFlow && Number.isFinite(doubledDropFlow), value: doubledDropFlow - ductAxialFlow, limit: 0 },
     { name: 'Twelve-cell pressure-driven duct coupling converges and conserves continuity', passed: ductResult.converged && ductResult.maximumAbsoluteContinuityResidualM3PerS <= ductOptions.continuityAbsoluteToleranceM3PerS!, value: Math.max(ductResult.maximumRelativeVelocityChange / ductOptions.velocityRelativeTolerance!, ductResult.maximumAbsoluteContinuityResidualM3PerS / ductOptions.continuityAbsoluteToleranceM3PerS!), limit: 1 },
     { name: 'Twelve-cell duct stationary walls remain impermeable', passed: ductWallLeak <= 1e-14, value: ductWallLeak, limit: 1e-14 },
     { name: 'Non-positive density and non-finite time step are rejected', passed: invalidDensityRejected && invalidTimeStepRejected, value: invalidDensityRejected && invalidTimeStepRejected ? 0 : 1, limit: 0 },
