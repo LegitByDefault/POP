@@ -368,9 +368,9 @@ export function runSuddenExpansionSolverBenchmark3D(
     for (const face of station.faces) {
       const left = states[face.ownerCell];
       const right = states[face.neighborCell!];
-      const density = 0.5 * (left.densityKgM3 + right.densityKgM3);
       const velocity = left.velocityMps.map((value, axis) =>
         0.5 * (value + right.velocityMps[axis]));
+      const speedSquared = velocity.reduce((sum, value) => sum + value * value, 0);
       const pressure = 0.5 * (left.pressurePa + right.pressurePa);
       const leftSpeedSquared = left.velocityMps.reduce((sum, value) => sum + value * value, 0);
       const rightSpeedSquared = right.velocityMps.reduce((sum, value) => sum + value * value, 0);
