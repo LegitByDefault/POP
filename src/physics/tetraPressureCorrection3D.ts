@@ -316,11 +316,11 @@ export function validateTetraPressureCorrection3D(): {
   try {
     projectTetraFaceFluxes3D(mesh, topology, predicted, {
       densityKgM3: 1.2, timeStepS: 1e-3,
-      fixedCorrectionNames: ['inlet'], zeroGradientNames: ['wall', 'outlet'],
+      fixedCorrectionNames: [], zeroGradientNames: ['wall'],
       maximumNonOrthogonality: 0.99,
     }, { relativeTolerance: 1e-12, absoluteTolerance: 1e-16, maximumIterations: 20 });
   } catch (error) {
-    missingAnchorRejected = error instanceof Error && error.message.includes('no fixed-correction boundary');
+    missingAnchorRejected = error instanceof Error && error.message.includes('pressure reference');
   }
   const checks = [
     { name: 'Two-cell pressure-correction system converges', passed: solved.linearSolve.converged, value: solved.linearSolve.residualNorm, limit: 1e-12 },
@@ -328,7 +328,7 @@ export function validateTetraPressureCorrection3D(): {
     { name: 'Corrected cell-by-cell volume divergence is near zero', passed: after < 1e-12, value: after, limit: 1e-12 },
     { name: 'Internal face correction remains a single conservative shared flux', passed: solved.correctedFaceVolumeFluxM3PerS.length === topology.faces.length && Number.isFinite(solved.correctedFaceVolumeFluxM3PerS[sharedIndex]), value: solved.correctedFaceVolumeFluxM3PerS[sharedIndex], limit: Number.MAX_VALUE },
     { name: 'Nonzero predicted flow through an impermeable wall is rejected', passed: nonzeroWallRejected, value: nonzeroWallRejected ? 1 : 0, limit: 1 },
-    { name: 'A pressure projection without a fixed-pressure anchor is rejected', passed: missingAnchorRejected, value: missingAnchorRejected ? 1 : 0, limit: 1 },
+    { name: 'An empty pressure-reference boundary set is rejected', passed: missingAnchorRejected, value: missingAnchorRejected ? 1 : 0, limit: 1 },
   ];
   return { passed: checks.every(check => check.passed), checks };
 }
