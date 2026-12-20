@@ -67,6 +67,7 @@ export function solveTetraPressureVelocityCoupling3D(
     throw new RangeError('Pressure/velocity coupling requires complete finite initial fields and valid iteration tolerances.');
   }
   if (!options.pressureBoundaryValuesPa ||
+      Object.keys(options.pressureBoundaryValuesPa).some(name => !options.fixedCorrectionNames.includes(name)) ||
       options.fixedCorrectionNames.some(name =>
         !Object.prototype.hasOwnProperty.call(options.pressureBoundaryValuesPa, name) ||
         !Number.isFinite(options.pressureBoundaryValuesPa[name]))) {
