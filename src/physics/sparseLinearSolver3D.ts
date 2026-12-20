@@ -107,7 +107,7 @@ export function solveCsrPcg3D(
     }
     for (const [column, value] of positions[row]) {
       const reverse = positions[column].get(row);
-      const scale = Math.max(1, Math.abs(value), Math.abs(reverse ?? 0));
+      const scale = Math.max(Number.MIN_VALUE, Math.abs(value), Math.abs(reverse ?? 0));
       if (reverse === undefined || Math.abs(value - reverse) > 1e-12 * scale) {
         throw new RangeError('PCG requires a structurally symmetric matrix with matching coefficients.');
       }
@@ -180,7 +180,7 @@ export function validateCsrPcg3D(): {
   })();
   const indefiniteRejected = (() => {
     try {
-      solveCsrPcg3D({ size: 2, rowOffsets: Int32Array.from([0, 2, 4]), columnIndices: Int32Array.from([0, 1, 0, 1]), values: Float64Array.from([1, 2, 2, 1]) }, [1, 1]);
+      solveCsrPcg3D({ size: 2, rowOffsets: Int32Array.from([0, 2, 4]), columnIndices: Int32Array.from([0, 1, 0, 1]), values: Float64Array.from([1, 2, 2, 1]) }, [1, -1]);
       return false;
     } catch { return true; }
   })();
