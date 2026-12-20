@@ -72,7 +72,8 @@ function makeDuctMesh(cells: number): MetricGmshFluidMesh {
   };
 }
 
-function fitPressureDropPa(mesh: MetricGmshFluidMesh, states: EulerPrimitive3D[]): number {
+function fitPressureDropPa(mesh: MetricGmshFluidMesh, states: EulerPrimitive3D[], lengthM: number): number {
+  if (!Number.isFinite(lengthM) || lengthM <= 0) throw new RangeError('Duct pressure fit requires a positive finite length.');
   const points = mesh.tetrahedra.map((cell,index) => ({
     x: cell.nodeIds.reduce((sum,id)=>sum+mesh.nodes[id-1].x,0)/4,
     p: states[index].pressurePa,
@@ -82,7 +83,7 @@ function fitPressureDropPa(mesh: MetricGmshFluidMesh, states: EulerPrimitive3D[]
   const numerator = points.reduce((sum,p)=>sum+(p.x-meanX)*(p.p-meanP),0);
   const denominator = points.reduce((sum,p)=>sum+(p.x-meanX)**2,0);
   if (!(denominator > 0)) throw new Error('Duct pressure regression has no axial extent.');
-  return -numerator / denominator * 0.05;
+  return -numerator / denominator * lengthM;
 }
 
 export type DuctBenchmarkProgress = {
@@ -146,7 +147,7 @@ export function validateTetraRectangularDuctPressureDrop3D(
         thermalBoundary: { mode: 'adiabatic' },
       },
     });
-    const computedPressureDropPa = fitPressureDropPa(mesh, result.cellStates);
+    const computedPressureDropPa = fitPressureDropPa(mesh, result.cellStates, lengthM);
     const outletFlow = result.boundaryMassFlow.outlet?.averageMassFlowKgPerS ?? 0;
     const timeAveragedVolumetricFlowM3PerS = Math.abs(outletFlow) / outletDensity;
     const finalOutletMassFlowKgPerS = topology.faces.reduce((sum, face) => {
@@ -209,7 +210,7 @@ export function validateTetraRectangularDuctPressureDrop3D(
         thermalBoundary: { mode: 'adiabatic' },
       },
     });
-    const pressureDropPa = fitPressureDropPa(timeStepMesh, result.cellStates);
+    const pressureDropPa = fitPressureDropPa(timeStepMesh, result.cellStates, lengthM);
     const wallShearPa = result.boundaryWallShearPa?.wall?.areaWeightedMeanPa ?? Number.NaN;
     const outletDensity = outletPressurePa / (gasConstant * temperatureK);
     const finalMassFlow = timeStepTopology.faces.reduce((sum, face) => {
