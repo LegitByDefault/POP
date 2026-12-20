@@ -398,6 +398,27 @@ export function validateTetraImplicitMomentumDiffusion3D(): {
       return false;
     } catch { return true; }
   })();
+  const insufficientDivergenceStencilRejected = (() => {
+    try {
+      solveTetraImplicitMomentumDiffusion3D(mesh, topology, initial, {
+        densityKgM3: 1, dynamicViscosityPaS: 0.01, timeStepS: 0.1,
+        wallVelocityByBoundaryNameMps: {}, zeroGradientBoundaryNames: ['wall'],
+        velocityDivergencePerS: [0],
+      });
+      return false;
+    } catch { return true; }
+  })();
+  const conflictingDivergenceInputsRejected = (() => {
+    try {
+      solveTetraImplicitMomentumDiffusion3D(mesh, topology, initial, {
+        densityKgM3: 1, dynamicViscosityPaS: 0.01, timeStepS: 0.1,
+        wallVelocityByBoundaryNameMps: {}, zeroGradientBoundaryNames: ['wall'],
+        velocityDivergencePerS: [0],
+        velocityDivergenceGradientPerMpsM: [[0, 0, 0]],
+      });
+      return false;
+    } catch { return true; }
+  })();
   const pressureForced = solveTetraImplicitMomentumDiffusion3D(mesh, topology, [[0, 0, 0]], {
     densityKgM3: 1.2, dynamicViscosityPaS: 0.01, timeStepS: 0.05,
     wallVelocityByBoundaryNameMps: {}, zeroGradientBoundaryNames: ['wall'],
@@ -506,6 +527,8 @@ export function validateTetraImplicitMomentumDiffusion3D(): {
     { name: 'Cell mass-flow imbalance is rejected before momentum update', passed: unbalancedMassFlowRejected, value: unbalancedMassFlowRejected ? 0 : 1, limit: 0 },
     { name: 'Mass leakage through a stationary no-slip wall is rejected', passed: stationaryWallLeakRejected, value: stationaryWallLeakRejected ? 0 : 1, limit: 0 },
     { name: 'Boundary inflow without prescribed velocity is rejected', passed: missingInletRejected, value: missingInletRejected ? 0 : 1, limit: 0 },
+    { name: 'Topology-derived divergence gradients reject insufficient neighbor stencils', passed: insufficientDivergenceStencilRejected, value: insufficientDivergenceStencilRejected ? 0 : 1, limit: 0 },
+    { name: 'Conflicting supplied divergence and divergence-gradient inputs are rejected', passed: conflictingDivergenceInputsRejected, value: conflictingDivergenceInputsRejected ? 0 : 1, limit: 0 },
     { name: 'Inconsistent tetrahedral face orientation is rejected', passed: badOrientationRejected, value: badOrientationRejected ? 0 : 1, limit: 0 },
     { name: 'Unspecified momentum boundary conditions are rejected', passed: undeclaredBoundaryRejected, value: undeclaredBoundaryRejected ? 0 : 1, limit: 0 },
     { name: 'Implicit no-slip wall diffusion matches the one-cell analytical update', passed: dampingError < 1e-10, value: dampingError, limit: 1e-10 },
