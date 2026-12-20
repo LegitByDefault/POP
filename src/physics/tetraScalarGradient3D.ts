@@ -130,10 +130,15 @@ export function reconstructTetraVelocityDivergenceGradient3D(
       'velocity component ' + component,
       cellVelocityMps.map(velocity => velocity[component]),
     ));
-  const divergencePerS = componentGradients.map((gradient, cell) =>
-    gradient.gradientsPerM[cell][0] +
-    gradient.gradientsPerM[cell][1] +
-    gradient.gradientsPerM[cell][2]);
+  // Divergence is the trace of the velocity-gradient tensor at each cell:
+  // du_x/dx + du_y/dy + du_z/dz. The componentGradients array has three
+  // entries (components), while each entry contains one gradient per cell;
+  // mapping over components here incorrectly produced only three divergence
+  // samples and summed each component's three spatial derivatives.
+  const divergencePerS = Array.from({ length: count }, (_, cell) =>
+    componentGradients[0].gradientsPerM[cell][0] +
+    componentGradients[1].gradientsPerM[cell][1] +
+    componentGradients[2].gradientsPerM[cell][2]);
   const divergenceGradient = reconstructNamedScalar('cell-divergence gradient', divergencePerS);
   return {
     divergencePerS,
