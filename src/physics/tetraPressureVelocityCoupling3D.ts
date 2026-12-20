@@ -297,7 +297,7 @@ export function validateTetraPressureVelocityCoupling3D(): {
   };
   const multiCellResult = solveTetraPressureVelocityCoupling3D(
     multiCellMesh, multiCellTopology, multiCellOptions, pcg);
-  // A four-segment triangular prism duct with a subdivided cross-section
+  // An axially segmented triangular prism duct with a subdivided cross-section
   // exercises a connected 3D channel with multiple cells across its width
   // and height. It is still an algorithmic flow/conservation regression,
   // not an analytical accuracy benchmark or a mesh-convergence study.
@@ -394,6 +394,26 @@ export function validateTetraPressureVelocityCoupling3D(): {
     connectedComponents: 1, minimumCellQuality: 0.1, metersPerNativeUnit: 1,
   };
   const ductTopology = buildGmshFiniteVolumeTopology(ductMesh);
+  // Match the pressure-projection operator's exact cell-centre/face-normal
+  // non-orthogonality metric so this fixture cannot silently drift outside
+  // the configured TPFA acceptance limit.
+  const ductNodeById = new Map(ductNodes.map(node => [node.id, node]));
+  const ductCellCenters = ductTetrahedra.map(cell => {
+    const points = cell.nodeIds.map(id => ductNodeById.get(id)!);
+    return [0, 1, 2].map(axis => points.reduce((sum, point) =>
+      sum + (axis === 0 ? point.x : axis === 1 ? point.y : point.z), 0) / 4);
+  });
+  const ductMaximumNonOrthogonality = ductTopology.faces.reduce((maximum, face) => {
+    const owner = ductCellCenters[face.ownerCell];
+    const other = face.neighborCell === null ? face.centerM : ductCellCenters[face.neighborCell];
+    const delta = other.map((value, axis) => value - owner[axis]);
+    const distance = Math.hypot(...delta);
+    const normalDistance = delta.reduce((sum, value, axis) =>
+      sum + value * face.outwardNormal[axis], 0);
+    const metric = Math.sqrt(Math.max(0, distance * distance - normalDistance * normalDistance)) /
+      normalDistance;
+    return Math.max(maximum, metric);
+  }, 0);
   const ductOptions: TetraPressureVelocityCouplingOptions3D = {
     ...baseOptions,
     densityKgM3: 1, dynamicViscosityPaS: 1e-3, timeStepS: 1e-4,
@@ -467,13 +487,14 @@ export function validateTetraPressureVelocityCoupling3D(): {
     { name: 'Two-cell coupling retains one finite shared internal-face flux', passed: internalFaceIndices.length === 1 && Number.isFinite(multiCellInternalFlux), value: internalFaceIndices.length, limit: 1 },
     { name: 'Two-cell pressure-driven projection preserves cell continuity', passed: multiCellResult.maximumAbsoluteContinuityResidualM3PerS <= 1e-12, value: multiCellResult.maximumAbsoluteContinuityResidualM3PerS, limit: 1e-12 },
     { name: 'One-hundred-twenty-cell refined 3D triangular duct fixture has the expected connected tetrahedral topology', passed: ductCrossSectionTriangles.length === 4 && ductTetrahedra.length === 120 && ductTopology.interiorFaceCount === 176 && ductBoundaryFaceCounts.inlet === 4 && ductBoundaryFaceCounts.outlet === 4 && ductBoundaryFaceCounts.wall === 120, value: ductTopology.interiorFaceCount, limit: 176 },
+    { name: 'Refined triangular duct face geometry satisfies the pressure-projection non-orthogonality limit', passed: Number.isFinite(ductMaximumNonOrthogonality) && ductMaximumNonOrthogonality <= ductOptions.maximumNonOrthogonality!, value: ductMaximumNonOrthogonality, limit: ductOptions.maximumNonOrthogonality! },
     { name: 'Refined triangular duct tetrahedra have positive volumes and reproduce the analytical prism volume', passed: ductVolumes.every(volume => Number.isFinite(volume) && volume > 0) && Math.abs(ductMesh.totalVolumeM3 - 0.5 * ductHeightM * ductHeightM * ductLengthM) <= 1e-15, value: ductMesh.totalVolumeM3, limit: 0.5 * ductHeightM * ductHeightM * ductLengthM },
     { name: 'One-hundred-twenty-cell pressure-driven duct coupling produces a finite state', passed: ductFinite, value: ductFinite ? 0 : 1, limit: 0 },
-    { name: 'Forty-eight-cell pressure difference drives positive outlet flow', passed: ductAxialFlow > 1e-12, value: ductAxialFlow, limit: 1e-12 },
-    { name: 'Forty-eight-cell duct inlet and outlet flow rates balance globally', passed: ductGlobalFlowImbalance <= 1e-12 * Math.max(ductAxialFlow, ductInletFlow, 1e-12), value: ductGlobalFlowImbalance, limit: 1e-12 * Math.max(ductAxialFlow, ductInletFlow, 1e-12) },
+    { name: 'One-hundred-twenty-cell pressure difference drives positive outlet flow', passed: ductAxialFlow > 1e-12, value: ductAxialFlow, limit: 1e-12 },
+    { name: 'One-hundred-twenty-cell duct inlet and outlet flow rates balance globally', passed: ductGlobalFlowImbalance <= 1e-12 * Math.max(ductAxialFlow, ductInletFlow, 1e-12), value: ductGlobalFlowImbalance, limit: 1e-12 * Math.max(ductAxialFlow, ductInletFlow, 1e-12) },
     { name: 'Doubling the duct pressure drop increases the driven outlet flow', passed: doubledDropResult.converged && doubledDropFlow > ductAxialFlow && Number.isFinite(doubledDropFlow), value: doubledDropFlow - ductAxialFlow, limit: 0 },
-    { name: 'Twelve-cell pressure-driven duct coupling converges and conserves continuity', passed: ductResult.converged && ductResult.maximumAbsoluteContinuityResidualM3PerS <= ductOptions.continuityAbsoluteToleranceM3PerS!, value: Math.max(ductResult.maximumRelativeVelocityChange / ductOptions.velocityRelativeTolerance!, ductResult.maximumAbsoluteContinuityResidualM3PerS / ductOptions.continuityAbsoluteToleranceM3PerS!), limit: 1 },
-    { name: 'Forty-eight-cell duct stationary walls remain impermeable', passed: ductWallLeak <= 1e-14, value: ductWallLeak, limit: 1e-14 },
+    { name: 'One-hundred-twenty-cell pressure-driven duct coupling converges and conserves continuity', passed: ductResult.converged && ductResult.maximumAbsoluteContinuityResidualM3PerS <= ductOptions.continuityAbsoluteToleranceM3PerS!, value: Math.max(ductResult.maximumRelativeVelocityChange / ductOptions.velocityRelativeTolerance!, ductResult.maximumAbsoluteContinuityResidualM3PerS / ductOptions.continuityAbsoluteToleranceM3PerS!), limit: 1 },
+    { name: 'One-hundred-twenty-cell duct stationary walls remain impermeable', passed: ductWallLeak <= 1e-14, value: ductWallLeak, limit: 1e-14 },
     { name: 'Non-positive density and non-finite time step are rejected', passed: invalidDensityRejected && invalidTimeStepRejected, value: invalidDensityRejected && invalidTimeStepRejected ? 0 : 1, limit: 0 },
     { name: 'Duplicate pressure boundaries are rejected', passed: duplicatePressureBoundaryRejected, value: duplicatePressureBoundaryRejected ? 0 : 1, limit: 0 },
     { name: 'Unknown wall boundary names are rejected', passed: unknownWallBoundaryRejected, value: unknownWallBoundaryRejected ? 0 : 1, limit: 0 },
