@@ -1,4 +1,4 @@
-import type { MetricGmshFluidMesh, GmshFiniteVolumeTopology } from './gmshFluidMesh';
+import { buildGmshFiniteVolumeTopology, type MetricGmshFluidMesh, type GmshFiniteVolumeTopology } from './gmshFluidMesh';
 import { solveCsrPcg3D, type CsrMatrix3D, type PcgOptions3D, type PcgResult3D } from './sparseLinearSolver3D';
 
 export type TetraPressureBoundaryValues3D = {
@@ -211,4 +211,85 @@ export function solveTetraPressurePoisson3D(
 ): TetraPressureSolveResult3D {
   const system = assembleTetraPressurePoisson3D(mesh, topology, boundaries);
   return { ...system, linearSolve: solveCsrPcg3D(system.matrix, system.rightHandSide, options) };
+}
+
+/**
+ * Manufactured pressure-operator fixture on a regular tetrahedron. Its cell
+ * centroid-to-face-centroid vectors are exactly normal to the faces, so TPFA
+ * is geometrically admissible. Equal inlet/outlet face conductances make the
+ * exact one-cell pressure the arithmetic mean of the two Dirichlet values.
+ */
+export function validateTetraPressurePoisson3D(): {
+  passed: boolean;
+  checks: { name: string; passed: boolean; value: number; limit: number }[];
+} {
+  const height = Math.sqrt(2 / 3);
+  const nodes = [
+    { id: 1, x: 0, y: 0, z: 0 },
+    { id: 2, x: 1, y: 0, z: 0 },
+    { id: 3, x: 0.5, y: Math.sqrt(3) / 2, z: 0 },
+    { id: 4, x: 0.5, y: Math.sqrt(3) / 6, z: height },
+  ];
+  const faces = [
+    { nodeIds: [1, 2, 3] as [number, number, number], physicalTag: 1, physicalName: 'inlet' },
+    { nodeIds: [1, 2, 4] as [number, number, number], physicalTag: 2, physicalName: 'outlet' },
+    { nodeIds: [2, 3, 4] as [number, number, number], physicalTag: 3, physicalName: 'wall' },
+    { nodeIds: [3, 1, 4] as [number, number, number], physicalTag: 3, physicalName: 'wall' },
+  ];
+  const mesh: MetricGmshFluidMesh = {
+    format: 'Gmsh 2.2 ASCII',
+    nodes,
+    tetrahedra: [{ nodeIds: [1, 2, 3, 4], volumeM3: Math.sqrt(2) / 12 }],
+    boundaryFaces: faces,
+    physicalNames: new Map([['inlet', 1], ['outlet', 2], ['wall', 3]]),
+    boundaryFaceCounts: { inlet: 1, outlet: 1, wall: 2 },
+    totalVolumeM3: Math.sqrt(2) / 12,
+    minimumCellVolumeM3: Math.sqrt(2) / 12,
+    maximumCellVolumeM3: Math.sqrt(2) / 12,
+    connectedComponents: 1,
+    minimumCellQuality: 1,
+    metersPerNativeUnit: 1,
+  };
+  const topology = buildGmshFiniteVolumeTopology(mesh);
+  const solved = solveTetraPressurePoisson3D(mesh, topology, {
+    pressurePa: { inlet: 110_000, outlet: 100_000 },
+    zeroGradientNames: ['wall'],
+    maximumNonOrthogonality: 1e-10,
+  }, { relativeTolerance: 1e-12, absoluteTolerance: 1e-12, maximumIterations: 10 });
+  const expectedPressurePa = 105_000;
+  const pressureErrorPa = Math.abs(solved.linearSolve.solution[0] - expectedPressurePa);
+  const residualPass = solved.linearSolve.converged &&
+    solved.linearSolve.residualNorm <= Math.max(1e-12, solved.linearSolve.initialResidualNorm * 1e-12);
+  const incidenceRejected = (() => {
+    const malformed = {
+      ...topology,
+      cellFaceOrientations: [topology.cellFaceOrientations[0].slice(1)],
+    };
+    try {
+      assembleTetraPressurePoisson3D(mesh, malformed, {
+        pressurePa: { inlet: 110_000, outlet: 100_000 },
+        zeroGradientNames: ['wall'],
+        maximumNonOrthogonality: 1e-10,
+      });
+      return false;
+    } catch { return true; }
+  })();
+  const missingBoundaryRejected = (() => {
+    try {
+      assembleTetraPressurePoisson3D(mesh, topology, {
+        pressurePa: { inlet: 110_000, outlet: 100_000, missing: 105_000 },
+        zeroGradientNames: ['wall'],
+        maximumNonOrthogonality: 1e-10,
+      });
+      return false;
+    } catch { return true; }
+  })();
+  const checks = [
+    { name: 'Orthogonal tetrahedron assembles two pressure and two wall faces', passed: solved.pressureBoundaryFaceCount === 2 && solved.zeroGradientBoundaryFaceCount === 2, value: solved.pressureBoundaryFaceCount + solved.zeroGradientBoundaryFaceCount, limit: 4 },
+    { name: 'Manufactured equal-conductance pressure solution matches 105 kPa', passed: pressureErrorPa < 1e-7, value: pressureErrorPa, limit: 1e-7 },
+    { name: 'Pressure Poisson PCG residual converges to tolerance', passed: residualPass, value: solved.linearSolve.residualNorm, limit: Math.max(1e-12, solved.linearSolve.initialResidualNorm * 1e-12) },
+    { name: 'Malformed cell-face incidence is rejected', passed: incidenceRejected, value: incidenceRejected ? 0 : 1, limit: 0 },
+    { name: 'Unknown prescribed-pressure boundary is rejected', passed: missingBoundaryRejected, value: missingBoundaryRejected ? 0 : 1, limit: 0 },
+  ];
+  return { passed: checks.every(check => check.passed), checks };
 }
