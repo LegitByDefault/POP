@@ -492,6 +492,16 @@ export function validateTetraCellScalarGradient3D(): {
       return false;
     } catch { return true; }
   })();
+  const neighborStencilCountMismatchRejected = (() => {
+    try {
+      reconstructTetraVelocityDivergenceGradient3D(
+        centers, centers.map((): Vector3M => [0, 0, 0]), neighbors.slice(1));
+      return false;
+    } catch (cause) {
+      return cause instanceof RangeError &&
+        cause.message.includes('centers=5, neighborStencils=4');
+    }
+  })();
   const isolatedMesh: MetricGmshFluidMesh = {
     format: 'Gmsh 2.2 ASCII',
     nodes: [
@@ -612,6 +622,7 @@ export function validateTetraCellScalarGradient3D(): {
     { name: 'Affine manufactured velocity field recovers analytical cell divergence', passed: divergenceError < 1e-10, value: divergenceError, limit: 1e-10 },
     { name: 'Affine manufactured velocity field recovers zero divergence gradient', passed: divergenceGradientError < 1e-10, value: divergenceGradientError, limit: 1e-10 },
     { name: 'Rank-deficient scalar-gradient stencils are rejected', passed: rankDeficientRejected, value: rankDeficientRejected ? 0 : 1, limit: 0 },
+    { name: 'Velocity-divergence reconstruction identifies a missing per-cell neighbor stencil', passed: neighborStencilCountMismatchRejected, value: neighborStencilCountMismatchRejected ? 0 : 1, limit: 0 },
     { name: 'Scalar-gradient reconstruction reports finite conditioning', passed: Number.isFinite(recovered.maximumConditionPivotRatio), value: recovered.maximumConditionPivotRatio, limit: Number.MAX_VALUE },
   ];
   return { passed: checks.every(check => check.passed), checks };
