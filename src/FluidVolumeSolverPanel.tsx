@@ -355,7 +355,7 @@ export default function FluidVolumeSolverPanel({ ambientPressureKPa }: { ambient
     <button onClick={runSolverValidation}>Run 3D solver self-validation</button>
     {solverValidation && <>
       <div className="metric"><span>3D solver regression suite</span><b>{solverValidation.passed ? 'PASS' : 'FAIL'} · {solverValidation.checks.filter(check => check.passed).length}/{solverValidation.checks.length} checks</b></div>
-      {solverValidation.checks.map((check, index) => <div className="metric" key={'solver-check-' + index}><span>{check.name}</span><b>{check.passed ? 'PASS' : 'FAIL'}</b></div>)}
+      {solverValidation.checks.map((check, index) => <div className="metric" key={'solver-check-' + index}><span>{check.name}</span><b>{check.passed ? 'PASS' : `FAIL · ${format(check.value, 8)} / ${format(check.limit, 8)}`}</b></div>)}
     </>}
     <button onClick={runCouetteValidation}>Run analytical Couette and refinement benchmark</button>
     {couetteValidation && <>
