@@ -510,6 +510,12 @@ export function validateTetraImplicitMomentumDiffusion3D(): {
   });
   const inviscidLimitError = Math.hypot(...inviscidLimit.velocityMps[0].map((value, axis) =>
     value - pressureExpected[axis]));
+  const fixedTransientReference = solveTetraImplicitMomentumDiffusion3D(mesh, topology, [[0.8, -0.4, 0.2]], {
+    densityKgM3: 1.2, dynamicViscosityPaS: 0, timeStepS: 0.05,
+    transientVelocityMps: [[0, 0, 0]],
+    wallVelocityByBoundaryNameMps: {}, zeroGradientBoundaryNames: ['wall'],
+  });
+  const fixedTransientReferenceError = Math.hypot(...fixedTransientReference.velocityMps[0]);
   const stressCorrected = solveTetraImplicitMomentumDiffusion3D(mesh, topology, [[0, 0, 0]], {
     densityKgM3: 1.2, dynamicViscosityPaS: 0.01, timeStepS: 0.05,
     wallVelocityByBoundaryNameMps: {}, zeroGradientBoundaryNames: ['wall'],
@@ -606,6 +612,7 @@ export function validateTetraImplicitMomentumDiffusion3D(): {
     { name: 'Zero-gradient boundaries preserve a uniform velocity field', passed: preservationError < 1e-10, value: preservationError, limit: 1e-10 },
     { name: 'Cell pressure-gradient source produces the analytical acceleration', passed: pressureSourceError < 1e-10, value: pressureSourceError, limit: 1e-10 },
     { name: 'Zero-viscosity limit retains the analytical transient pressure acceleration', passed: inviscidLimitError < 1e-10 && inviscidLimit.linearSolves.every(solve => solve.converged), value: inviscidLimitError, limit: 1e-10 },
+    { name: 'Momentum corrector can hold the physical time-level velocity fixed', passed: fixedTransientReferenceError < 1e-10, value: fixedTransientReferenceError, limit: 1e-10 },
     { name: 'Constant-viscosity Newtonian stress divergence correction produces analytical acceleration', passed: stressCorrectionError < 1e-10, value: stressCorrectionError, limit: 1e-10 },
     { name: 'Conservative upwind convection preserves uniform velocity at balanced mass flux', passed: convectiveUniformError < 1e-10, value: convectiveUniformError, limit: 1e-10 },
     { name: 'Internal-face upwind flux is conservative across two tetrahedral cells', passed: twoCellConvectionError < 1e-10, value: twoCellConvectionError, limit: 1e-10 },
