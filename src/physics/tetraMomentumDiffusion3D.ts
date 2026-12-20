@@ -11,6 +11,8 @@ export type TetraMomentumDiffusionOptions3D = {
   zeroGradientBoundaryNames?: string[];
   /** Cell-centred pressure gradients in Pa/m; contributes -V grad(p) to momentum RHS. */
   pressureGradientPaPerM?: [number, number, number][];
+  /** Gradient of velocity divergence, ∇(∇·u), in 1/(m·s); explicit constant-viscosity stress correction. */
+  velocityDivergenceGradientPerMpsM?: [number, number, number][];
   /** Oriented face mass flow in kg/s, positive out of each face's owner cell. */
   faceMassFlowKgPerS?: number[];
   /** Velocity prescribed only on boundary faces with negative (inflow) mass flow. */
@@ -71,6 +73,9 @@ export function solveTetraImplicitMomentumDiffusion3D(
       (options.pressureGradientPaPerM !== undefined &&
         (options.pressureGradientPaPerM.length !== count ||
          options.pressureGradientPaPerM.some(gradient => !Array.isArray(gradient) || gradient.length !== 3 || !gradient.every(Number.isFinite)))) ||
+      (options.velocityDivergenceGradientPerMpsM !== undefined &&
+        (options.velocityDivergenceGradientPerMpsM.length !== count ||
+         options.velocityDivergenceGradientPerMpsM.some(gradient => !Array.isArray(gradient) || gradient.length !== 3 || !gradient.every(Number.isFinite)))) ||
       (options.faceMassFlowKgPerS !== undefined &&
         (options.faceMassFlowKgPerS.length !== topology.faces.length || !options.faceMassFlowKgPerS.every(Number.isFinite))) ||
       (options.inletVelocityByBoundaryNameMps !== undefined &&
@@ -182,8 +187,10 @@ export function solveTetraImplicitMomentumDiffusion3D(
     add(cell, cell, transient);
     for (let axis = 0; axis < 3; axis++) {
       const pressureGradient = options.pressureGradientPaPerM?.[cell][axis] ?? 0;
+      const divergenceGradient = options.velocityDivergenceGradientPerMpsM?.[cell][axis] ?? 0;
       rhs[axis][cell] = transient * previousVelocityMps[cell][axis] -
-        mesh.tetrahedra[cell].volumeM3 * pressureGradient;
+        mesh.tetrahedra[cell].volumeM3 * pressureGradient +
+        mesh.tetrahedra[cell].volumeM3 * (mu / 3) * divergenceGradient;
     }
   }
 
@@ -389,6 +396,15 @@ export function validateTetraImplicitMomentumDiffusion3D(): {
   });
   const pressureExpected = [-0.05 / 1.2 * 12, -0.05 / 1.2 * -6, -0.05 / 1.2 * 3];
   const pressureSourceError = Math.hypot(...pressureForced.velocityMps[0].map((value, axis) => value - pressureExpected[axis]));
+  const stressCorrected = solveTetraImplicitMomentumDiffusion3D(mesh, topology, [[0, 0, 0]], {
+    densityKgM3: 1.2, dynamicViscosityPaS: 0.01, timeStepS: 0.05,
+    wallVelocityByBoundaryNameMps: {}, zeroGradientBoundaryNames: ['wall'],
+    velocityDivergenceGradientPerMpsM: [[3, -6, 9]],
+  });
+  const stressCorrectionExpected = [0.05 / 1.2 * 0.01 / 3 * 3,
+    0.05 / 1.2 * 0.01 / 3 * -6, 0.05 / 1.2 * 0.01 / 3 * 9];
+  const stressCorrectionError = Math.hypot(...stressCorrected.velocityMps[0].map((value, axis) =>
+    value - stressCorrectionExpected[axis]));
   const badOrientationRejected = (() => {
     try {
       const badTopology = {
@@ -475,6 +491,7 @@ export function validateTetraImplicitMomentumDiffusion3D(): {
   const checks = [
     { name: 'Zero-gradient boundaries preserve a uniform velocity field', passed: preservationError < 1e-10, value: preservationError, limit: 1e-10 },
     { name: 'Cell pressure-gradient source produces the analytical acceleration', passed: pressureSourceError < 1e-10, value: pressureSourceError, limit: 1e-10 },
+    { name: 'Constant-viscosity Newtonian stress divergence correction produces analytical acceleration', passed: stressCorrectionError < 1e-10, value: stressCorrectionError, limit: 1e-10 },
     { name: 'Conservative upwind convection preserves uniform velocity at balanced mass flux', passed: convectiveUniformError < 1e-10, value: convectiveUniformError, limit: 1e-10 },
     { name: 'Internal-face upwind flux is conservative across two tetrahedral cells', passed: twoCellConvectionError < 1e-10, value: twoCellConvectionError, limit: 1e-10 },
     { name: 'Cell mass-flow imbalance is rejected before momentum update', passed: unbalancedMassFlowRejected, value: unbalancedMassFlowRejected ? 0 : 1, limit: 0 },
