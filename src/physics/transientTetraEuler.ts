@@ -572,6 +572,20 @@ export function solveTransientTetraEuler(
     if (!Number.isFinite(pressure) || pressure <= 0) throw new Error(`Boundary pressure for \"${name}\" must be finite and positive.`);
     if (input.boundaryStates?.[name]) throw new Error(`Use either a full boundary state or pressure-only condition for \"${name}\", not both.`);
   }
+  for (const [name, reservoir] of Object.entries(input.boundaryReservoirs ?? {})) {
+    if (!boundaryNames.has(name)) throw new Error(`Boundary reservoir references unknown boundary group "${name}".`);
+    if ((input.boundaryModes?.[name] ?? (name === 'wall' || name === 'piston' ? 'slip-wall' : 'transmissive')) !== 'transmissive') {
+      throw new Error(`A prescribed reservoir cannot be combined with slip-wall mode for "${name}".`);
+    }
+    if (input.boundaryPressuresPa?.[name] !== undefined || input.boundaryStates?.[name] !== undefined) {
+      throw new Error(`Use only one boundary condition type for "${name}"; reservoir, static pressure, and full state are mutually exclusive.`);
+    }
+    const gasConstant = reservoir.gasConstantJPerKgK ?? 287.05;
+    if (![reservoir.totalPressurePa, reservoir.totalTemperatureK, gasConstant].every(Number.isFinite) ||
+        reservoir.totalPressurePa <= 0 || reservoir.totalTemperatureK <= 0 || gasConstant <= 0) {
+      throw new Error(`Boundary reservoir for "${name}" must have positive finite total pressure, temperature, and gas constant.`);
+    }
+  }
   for (const [name, state] of Object.entries(input.boundaryStates ?? {})) {
     if (!boundaryNames.has(name)) throw new Error(`Boundary state references unknown boundary group "${name}".`);
     if ((input.boundaryModes?.[name] ?? (name === 'wall' || name === 'piston' ? 'slip-wall' : 'transmissive')) !== 'transmissive') {
@@ -650,7 +664,8 @@ export function solveTransientTetraEuler(
   let minimumViscousTimeStepS = Number.POSITIVE_INFINITY;
   const residualOptions = {
     gamma, boundaryModes: input.boundaryModes, boundaryStates: input.boundaryStates,
-    boundaryPressuresPa: input.boundaryPressuresPa, viscousTransport: input.viscousTransport,
+    boundaryPressuresPa: input.boundaryPressuresPa, boundaryReservoirs: input.boundaryReservoirs,
+    viscousTransport: input.viscousTransport,
     viscousWallOptions: { ...input.viscousWallOptions, cellCentersM },
   };
 
