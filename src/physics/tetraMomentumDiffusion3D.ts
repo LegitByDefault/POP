@@ -404,6 +404,27 @@ export function validateTetraImplicitMomentumDiffusion3D(): {
       return false;
     } catch { return true; }
   })();
+  const topologyVelocityDivergenceStencilRejected = (() => {
+    try {
+      solveTetraImplicitMomentumDiffusion3D(mesh, topology, initial, {
+        densityKgM3: 1, dynamicViscosityPaS: 0.01, timeStepS: 0.1,
+        wallVelocityByBoundaryNameMps: {}, zeroGradientBoundaryNames: ['wall'],
+        reconstructVelocityDivergenceGradientFromVelocity: true,
+      });
+      return false;
+    } catch { return true; }
+  })();
+  const conflictingVelocityDivergenceModeRejected = (() => {
+    try {
+      solveTetraImplicitMomentumDiffusion3D(mesh, topology, initial, {
+        densityKgM3: 1, dynamicViscosityPaS: 0.01, timeStepS: 0.1,
+        wallVelocityByBoundaryNameMps: {}, zeroGradientBoundaryNames: ['wall'],
+        reconstructVelocityDivergenceGradientFromVelocity: true,
+        velocityDivergenceGradientPerMpsM: [[0, 0, 0]],
+      });
+      return false;
+    } catch { return true; }
+  })();
   const insufficientDivergenceStencilRejected = (() => {
     try {
       solveTetraImplicitMomentumDiffusion3D(mesh, topology, initial, {
@@ -534,6 +555,8 @@ export function validateTetraImplicitMomentumDiffusion3D(): {
     { name: 'Mass leakage through a stationary no-slip wall is rejected', passed: stationaryWallLeakRejected, value: stationaryWallLeakRejected ? 0 : 1, limit: 0 },
     { name: 'Boundary inflow without prescribed velocity is rejected', passed: missingInletRejected, value: missingInletRejected ? 0 : 1, limit: 0 },
     { name: 'Topology-derived divergence gradients reject insufficient neighbor stencils', passed: insufficientDivergenceStencilRejected, value: insufficientDivergenceStencilRejected ? 0 : 1, limit: 0 },
+    { name: 'Velocity-derived divergence reconstruction rejects insufficient mesh stencils', passed: topologyVelocityDivergenceStencilRejected, value: topologyVelocityDivergenceStencilRejected ? 0 : 1, limit: 0 },
+    { name: 'Velocity-derived divergence mode rejects conflicting explicit gradient input', passed: conflictingVelocityDivergenceModeRejected, value: conflictingVelocityDivergenceModeRejected ? 0 : 1, limit: 0 },
     { name: 'Conflicting supplied divergence and divergence-gradient inputs are rejected', passed: conflictingDivergenceInputsRejected, value: conflictingDivergenceInputsRejected ? 0 : 1, limit: 0 },
     { name: 'Inconsistent tetrahedral face orientation is rejected', passed: badOrientationRejected, value: badOrientationRejected ? 0 : 1, limit: 0 },
     { name: 'Unspecified momentum boundary conditions are rejected', passed: undeclaredBoundaryRejected, value: undeclaredBoundaryRejected ? 0 : 1, limit: 0 },
