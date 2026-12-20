@@ -351,10 +351,72 @@ export function validateTetraImplicitMomentumDiffusion3D(): {
       return false;
     } catch { return true; }
   })();
+  // Two-cell bipyramid fixture: a shared-face flux must enter one cell and
+  // leave its neighbor with exactly opposite residual contributions.
+  const bipyramidHeight = Math.sqrt(2 / 3);
+  const twoCellMesh: MetricGmshFluidMesh = {
+    format: 'Gmsh 2.2 ASCII',
+    nodes: [
+      { id: 1, x: 0, y: 0, z: 0 }, { id: 2, x: 1, y: 0, z: 0 },
+      { id: 3, x: 0.5, y: Math.sqrt(3) / 2, z: 0 },
+      { id: 4, x: 0.5, y: Math.sqrt(3) / 6, z: bipyramidHeight },
+      { id: 5, x: 0.5, y: Math.sqrt(3) / 6, z: -bipyramidHeight },
+    ],
+    tetrahedra: [
+      { nodeIds: [1, 2, 3, 4], volumeM3: Math.sqrt(2) / 12 },
+      { nodeIds: [1, 3, 2, 5], volumeM3: Math.sqrt(2) / 12 },
+    ],
+    boundaryFaces: [
+      { nodeIds: [1, 2, 4], physicalTag: 1, physicalName: 'inlet' },
+      { nodeIds: [1, 3, 4], physicalTag: 3, physicalName: 'wall' },
+      { nodeIds: [2, 3, 4], physicalTag: 3, physicalName: 'wall' },
+      { nodeIds: [1, 2, 5], physicalTag: 2, physicalName: 'outlet' },
+      { nodeIds: [1, 3, 5], physicalTag: 3, physicalName: 'wall' },
+      { nodeIds: [2, 3, 5], physicalTag: 3, physicalName: 'wall' },
+    ],
+    physicalNames: new Map([['inlet', 1], ['outlet', 2], ['wall', 3]]),
+    boundaryFaceCounts: { inlet: 1, outlet: 1, wall: 4 },
+    totalVolumeM3: Math.sqrt(2) / 6,
+    minimumCellVolumeM3: Math.sqrt(2) / 12,
+    maximumCellVolumeM3: Math.sqrt(2) / 12,
+    connectedComponents: 1,
+    minimumCellQuality: 1,
+    metersPerNativeUnit: 1,
+  };
+  const twoCellTopology = buildGmshFiniteVolumeTopology(twoCellMesh);
+  const sharedFaceIndex = twoCellTopology.faces.findIndex(face => face.neighborCell !== null);
+  const sharedFace = twoCellTopology.faces[sharedFaceIndex];
+  const twoCellMassFlows = new Float64Array(twoCellTopology.faces.length);
+  const inletFaceIndex = twoCellTopology.faces.findIndex(face => face.boundaryName === 'inlet');
+  const outletFaceIndex = twoCellTopology.faces.findIndex(face => face.boundaryName === 'outlet');
+  // The internal face is oriented outward from its owner. Match the inlet to
+  // that owner and the outlet to its neighbor to form a balanced serial path.
+  const inletIsOwner = twoCellTopology.faces[inletFaceIndex].ownerCell === sharedFace.ownerCell;
+  if (!inletIsOwner || twoCellTopology.faces[outletFaceIndex].ownerCell !== sharedFace.neighborCell) {
+    throw new Error('Two-cell momentum fixture did not preserve its expected inlet/internal/outlet orientation.');
+  }
+  twoCellMassFlows[inletFaceIndex] = -1;
+  twoCellMassFlows[sharedFaceIndex] = 1;
+  twoCellMassFlows[outletFaceIndex] = 1;
+  const twoCellUniformVelocity: [number, number, number] = [0.7, -0.2, 0.1];
+  const twoCellConvection = solveTetraImplicitMomentumDiffusion3D(
+    twoCellMesh, twoCellTopology,
+    [twoCellUniformVelocity, twoCellUniformVelocity],
+    {
+      densityKgM3: 1.2, dynamicViscosityPaS: 0.01, timeStepS: 0.05,
+      wallVelocityByBoundaryNameMps: {}, zeroGradientBoundaryNames: ['wall', 'inlet', 'outlet'],
+      faceMassFlowKgPerS: twoCellMassFlows,
+      inletVelocityByBoundaryNameMps: { inlet: twoCellUniformVelocity },
+      maximumNonOrthogonality: 1e-10,
+    },
+  );
+  const twoCellConvectionError = Math.max(...twoCellConvection.velocityMps.map(velocity =>
+    Math.hypot(...velocity.map((value, axis) => value - twoCellUniformVelocity[axis]))));
   const checks = [
     { name: 'Zero-gradient boundaries preserve a uniform velocity field', passed: preservationError < 1e-10, value: preservationError, limit: 1e-10 },
     { name: 'Cell pressure-gradient source produces the analytical acceleration', passed: pressureSourceError < 1e-10, value: pressureSourceError, limit: 1e-10 },
     { name: 'Conservative upwind convection preserves uniform velocity at balanced mass flux', passed: convectiveUniformError < 1e-10, value: convectiveUniformError, limit: 1e-10 },
+    { name: 'Internal-face upwind flux is conservative across two tetrahedral cells', passed: twoCellConvectionError < 1e-10, value: twoCellConvectionError, limit: 1e-10 },
     { name: 'Boundary inflow without prescribed velocity is rejected', passed: missingInletRejected, value: missingInletRejected ? 0 : 1, limit: 0 },
     { name: 'Inconsistent tetrahedral face orientation is rejected', passed: badOrientationRejected, value: badOrientationRejected ? 0 : 1, limit: 0 },
     { name: 'Unspecified momentum boundary conditions are rejected', passed: undeclaredBoundaryRejected, value: undeclaredBoundaryRejected ? 0 : 1, limit: 0 },
