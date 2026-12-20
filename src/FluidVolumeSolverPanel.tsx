@@ -367,7 +367,7 @@ export default function FluidVolumeSolverPanel({ ambientPressureKPa }: { ambient
       <p className="subtle">This checks the conforming tetrahedral geometry, 2:1 aperture-area ratio, volume, and explicit step-shoulder wall tagging. It is a geometry/topology check only; it does not yet validate simulated expansion pressure loss.</p>
     </>}
     <div className="metric"><span>Sudden-expansion benchmark worker expected by this panel</span><b>787b1d7-face-total-pressure-reynolds</b></div>
-    <button onClick={runSuddenExpansionSolver} disabled={suddenExpansionRunning}>Run 3D tetrahedral sudden-expansion flow benchmark · worker 5ed2635</button>
+    <button onClick={runSuddenExpansionSolver} disabled={suddenExpansionRunning}>Run 3D tetrahedral sudden-expansion flow benchmark · worker 787b1d7</button>
     {suddenExpansionRunning && suddenExpansionProgress && <>
       <div className="metric"><span>Expansion benchmark phase</span><b>{suddenExpansionProgress.phase}</b></div>
       <div className="metric"><span>Solver steps</span><b>{format(suddenExpansionProgress.steps, 0)} · max {format(suddenExpansionProgress.maximumSteps, 0)}</b></div>
