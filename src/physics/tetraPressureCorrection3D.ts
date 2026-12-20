@@ -406,7 +406,7 @@ export function validateTetraPressureCorrection3D(): {
   const checks = [
     { name: 'Two-cell pressure-correction system converges', passed: solved.linearSolve.converged, value: solved.linearSolve.residualNorm, limit: 1e-12 },
     { name: 'Predicted internal face flux is equal-and-opposite in cell balances', passed: before > 0, value: before, limit: Number.MIN_VALUE },
-    { name: 'Pressure correction feeds the corrected face flux into cell-velocity reconstruction', passed: reconstructedVelocityFinite, value: coupledProjection.velocityReconstruction.maximumFaceNormalVelocityResidualMps, limit: 1e-10 },
+    { name: 'Pressure correction feeds corrected flux into finite, face-consistent cell velocities', passed: reconstructedVelocityFinite && coupledProjection.velocityReconstruction.maximumFaceNormalVelocityResidualMps < 1e-10, value: coupledProjection.velocityReconstruction.maximumFaceNormalVelocityResidualMps, limit: 1e-10 },
     { name: 'Corrected cell-by-cell volume divergence is near zero', passed: after < 1e-12, value: after, limit: 1e-12 },
     { name: 'Internal face correction remains a single conservative shared flux', passed: solved.correctedFaceVolumeFluxM3PerS.length === topology.faces.length && Number.isFinite(solved.correctedFaceVolumeFluxM3PerS[sharedIndex]), value: solved.correctedFaceVolumeFluxM3PerS[sharedIndex], limit: Number.MAX_VALUE },
     { name: 'Nonzero predicted flow through an impermeable wall is rejected', passed: nonzeroWallRejected, value: nonzeroWallRejected ? 1 : 0, limit: 1 },
