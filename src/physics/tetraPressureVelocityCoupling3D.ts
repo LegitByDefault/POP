@@ -210,8 +210,8 @@ export function validateTetraPressureVelocityCoupling3D(): {
   const topology = buildGmshFiniteVolumeTopology(mesh);
   const result = solveTetraPressureVelocityCoupling3D(mesh, topology, {
     densityKgM3: 1.2, dynamicViscosityPaS: 1.8e-5, timeStepS: 1e-3,
-    initialVelocityMps: [[0, 0, 0]], initialCellPressurePa: [101325],
-    pressureBoundaryValuesPa: { inlet: 101325, outlet: 101325 },
+    initialVelocityMps: [[0, 0, 0]], initialCellPressurePa: [0],
+    pressureBoundaryValuesPa: { inlet: 0, outlet: 0 },
     fixedCorrectionNames: ['inlet', 'outlet'],
     wallVelocityByBoundaryNameMps: { wall: [0, 0, 0] },
     inletVelocityByBoundaryNameMps: { inlet: [0, 0, 0], outlet: [0, 0, 0] },
