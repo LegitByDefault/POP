@@ -174,7 +174,7 @@ export function validateCsrPcg3D(): {
   const zero = solveCsrPcg3D(matrix, [0, 0, 0]);
   const nonsymmetricRejected = (() => {
     try {
-      solveCsrPcg3D({ size: 2, rowOffsets: Int32Array.from([0, 2, 3]), columnIndices: Int32Array.from([0, 1, 1]), values: Float64Array.from([2, -1, 2]) }, [1, 1]);
+      solveCsrPcg3D({ size: 2, rowOffsets: Int32Array.from([0, 2, 3]), columnIndices: Int32Array.from([0, 1, 1]), values: Float64Array.from([2, -1, 2]) }, [1, -1]);
       return false;
     } catch { return true; }
   })();
