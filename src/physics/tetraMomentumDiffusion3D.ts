@@ -9,6 +9,8 @@ export type TetraMomentumDiffusionOptions3D = {
   wallVelocityByBoundaryNameMps: Record<string, [number, number, number]>;
   /** Exterior boundaries with zero normal diffusive gradient, such as open faces. */
   zeroGradientBoundaryNames?: string[];
+  /** Cell-centred pressure gradients in Pa/m; contributes -V grad(p) to momentum RHS. */
+  pressureGradientPaPerM?: [number, number, number][];
   maximumNonOrthogonality?: number;
 };
 
@@ -22,11 +24,12 @@ export type TetraMomentumDiffusionResult3D = {
 /**
  * Backward-Euler implicit viscous-diffusion predictor for the three velocity
  * components on a tetrahedral cell-centred finite-volume mesh:
- *   (rho V/dt) u_new - div(mu grad(u_new)) = (rho V/dt) u_old.
+ *   (rho V/dt) u_new - div(mu grad(u_new)) = (rho V/dt) u_old - V grad(p).
  *
  * This is deliberately only the transient diffusion part of a momentum
- * predictor. It omits convection, pressure gradient, and the vector
- * div(tau) cross-component correction; it is not a Navier–Stokes solver.
+ * predictor. A supplied cell-centred pressure gradient is included as an
+ * explicit momentum source. It omits convection and the vector div(tau)
+ * cross-component correction; it is not a Navier–Stokes solver.
  * Orthogonal two-point face diffusion is used and non-orthogonal meshes are
  * rejected rather than silently receiving an inconsistent correction.
  */
@@ -54,7 +57,10 @@ export function solveTetraImplicitMomentumDiffusion3D(
         !name || !Array.isArray(velocity) || velocity.length !== 3 || !velocity.every(Number.isFinite)) ||
       !Array.isArray(zeroNames) || zeroNames.some(name => typeof name !== 'string' || !name) ||
       new Set(zeroNames).size !== zeroNames.length ||
-      previousVelocityMps.some(velocity => !Array.isArray(velocity) || velocity.length !== 3 || !velocity.every(Number.isFinite))) {
+      previousVelocityMps.some(velocity => !Array.isArray(velocity) || velocity.length !== 3 || !velocity.every(Number.isFinite)) ||
+      (options.pressureGradientPaPerM !== undefined &&
+        (options.pressureGradientPaPerM.length !== count ||
+         options.pressureGradientPaPerM.some(gradient => !Array.isArray(gradient) || gradient.length !== 3 || !gradient.every(Number.isFinite))))) {
     throw new RangeError('Implicit momentum diffusion requires a valid mesh, finite velocity field, positive density/viscosity/time step, and explicit boundary conditions.');
   }
   const zero = new Set(zeroNames);
@@ -123,7 +129,11 @@ export function solveTetraImplicitMomentumDiffusion3D(
     const transient = rho * mesh.tetrahedra[cell].volumeM3 / dt;
     if (!Number.isFinite(transient) || transient <= 0) throw new Error('Momentum transient coefficient is invalid.');
     add(cell, cell, transient);
-    for (let axis = 0; axis < 3; axis++) rhs[axis][cell] = transient * previousVelocityMps[cell][axis];
+    for (let axis = 0; axis < 3; axis++) {
+      const pressureGradient = options.pressureGradientPaPerM?.[cell][axis] ?? 0;
+      rhs[axis][cell] = transient * previousVelocityMps[cell][axis] -
+        mesh.tetrahedra[cell].volumeM3 * pressureGradient;
+    }
   }
 
   let observedNonOrthogonality = 0;
@@ -256,6 +266,13 @@ export function validateTetraImplicitMomentumDiffusion3D(): {
   const expectedFactor = transient / (transient + wallConductance);
   const dampingError = Math.hypot(...damped.velocityMps[0].map((value, axis) =>
     value - initial[0][axis] * expectedFactor));
+  const pressureForced = solveTetraImplicitMomentumDiffusion3D(mesh, topology, [[0, 0, 0]], {
+    densityKgM3: 1.2, dynamicViscosityPaS: 0.01, timeStepS: 0.05,
+    wallVelocityByBoundaryNameMps: {}, zeroGradientBoundaryNames: ['wall'],
+    pressureGradientPaPerM: [[12, -6, 3]],
+  });
+  const pressureExpected = [-0.05 / 1.2 * 12, -0.05 / 1.2 * -6, -0.05 / 1.2 * 3];
+  const pressureSourceError = Math.hypot(...pressureForced.velocityMps[0].map((value, axis) => value - pressureExpected[axis]));
   const badOrientationRejected = (() => {
     try {
       const badTopology = {
@@ -280,6 +297,7 @@ export function validateTetraImplicitMomentumDiffusion3D(): {
   })();
   const checks = [
     { name: 'Zero-gradient boundaries preserve a uniform velocity field', passed: preservationError < 1e-10, value: preservationError, limit: 1e-10 },
+    { name: 'Cell pressure-gradient source produces the analytical acceleration', passed: pressureSourceError < 1e-10, value: pressureSourceError, limit: 1e-10 },
     { name: 'Inconsistent tetrahedral face orientation is rejected', passed: badOrientationRejected, value: badOrientationRejected ? 0 : 1, limit: 0 },
     { name: 'Unspecified momentum boundary conditions are rejected', passed: undeclaredBoundaryRejected, value: undeclaredBoundaryRejected ? 0 : 1, limit: 0 },
     { name: 'Implicit no-slip wall diffusion matches the one-cell analytical update', passed: dampingError < 1e-10, value: dampingError, limit: 1e-10 },
