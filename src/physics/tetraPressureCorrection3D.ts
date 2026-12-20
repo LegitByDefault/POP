@@ -14,6 +14,10 @@ export type TetraPressureCorrectionOptions3D = {
   /** Impermeable/zero-correction-gradient boundaries (normally solid walls). */
   zeroGradientNames?: string[];
   maximumNonOrthogonality?: number;
+  /** Maximum accepted cell-divergence relative to the largest predicted cell divergence. */
+  continuityRelativeTolerance?: number;
+  /** Absolute cell-divergence floor in m³/s for the corrected shared-face flux audit. */
+  continuityAbsoluteToleranceM3PerS?: number;
 };
 
 export type TetraPressureCorrectionResult3D = {
@@ -62,13 +66,17 @@ export function projectTetraFaceFluxes3D(
   const fixed = new Set(options.fixedCorrectionNames);
   const zero = new Set(zeroNames);
   const maxNonOrthogonality = options.maximumNonOrthogonality ?? 0.15;
+  const continuityRelativeTolerance = options.continuityRelativeTolerance ?? pcgOptions.relativeTolerance ?? 1e-10;
+  const continuityAbsoluteTolerance = options.continuityAbsoluteToleranceM3PerS ?? pcgOptions.absoluteTolerance ?? 1e-14;
   if (!count || topology.cellFaceIndices.length !== count ||
       topology.cellFaceOrientations.length !== count || predictedFaceVolumeFluxM3PerS.length !== faces.length ||
       faces.length !== count * 4 - topology.interiorFaceCount) {
     throw new RangeError('Pressure projection requires one predicted flux per face and complete tetrahedral cell-face topology.');
   }
   if (!(density > 0) || !(dt > 0) || !Number.isFinite(density + dt) ||
-      !fixed.size || !Number.isFinite(maxNonOrthogonality) || maxNonOrthogonality < 0 || maxNonOrthogonality >= 1) {
+      !fixed.size || !Number.isFinite(maxNonOrthogonality) || maxNonOrthogonality < 0 || maxNonOrthogonality >= 1 ||
+      !Number.isFinite(continuityRelativeTolerance) || continuityRelativeTolerance <= 0 ||
+      !Number.isFinite(continuityAbsoluteTolerance) || continuityAbsoluteTolerance < 0) {
     throw new RangeError('Pressure projection requires positive density/time step, a pressure reference, and a valid orthogonality limit.');
   }
   for (const name of fixed) if (!name || zero.has(name)) {
@@ -273,7 +281,12 @@ export function projectTetraFaceFluxes3D(
   }
   // A converged algebraic solve is not sufficient if the reconstructed
   // shared-face fluxes fail continuity. Audit the actual returned flux field.
-  const continuityLimit = Math.max(1e-14, 1e-8 * maximumAbsoluteDivergenceBefore);
+  // The cell-wise maximum residual cannot exceed the global L2 residual
+  // accepted by PCG. Keep the physical-flux audit consistent with the
+  // configured linear-solver accuracy, while allowing an explicit stricter
+  // continuity target when a caller requires one.
+  const continuityLimit = Math.max(continuityAbsoluteTolerance,
+    continuityRelativeTolerance * maximumAbsoluteDivergenceBefore);
   if (!Number.isFinite(maximumAbsoluteDivergenceAfter) ||
       maximumAbsoluteDivergenceAfter > continuityLimit) {
     throw new Error('Pressure projection failed its corrected face-flux continuity audit.');
@@ -329,8 +342,12 @@ export function validateTetraPressureCorrection3D(): {
     fixedCorrectionNames: ['inlet', 'outlet'], zeroGradientNames: ['wall'],
     maximumNonOrthogonality: 0.99,
   }, { relativeTolerance: 1e-12, absoluteTolerance: 1e-16, maximumIterations: 20 });
-  const before = Math.max(...solved.cellDivergenceBeforeM3PerS.map(Math.abs));
-  const after = Math.max(...solved.cellDivergenceAfterM3PerS.map(Math.abs));
+  let before = 0;
+  let after = 0;
+  for (let cell = 0; cell < solved.cellDivergenceBeforeM3PerS.length; cell++) {
+    before = Math.max(before, Math.abs(solved.cellDivergenceBeforeM3PerS[cell]));
+    after = Math.max(after, Math.abs(solved.cellDivergenceAfterM3PerS[cell]));
+  }
   const wallIndex = topology.faces.findIndex(face => face.neighborCell === null && face.boundaryName === 'wall');
   const nonzeroWallFlux = Float64Array.from(predicted);
   nonzeroWallFlux[wallIndex] = 1e-9;
