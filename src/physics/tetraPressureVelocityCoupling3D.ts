@@ -101,8 +101,14 @@ export function solveTetraPressureVelocityCoupling3D(
     const flux = new Float64Array(topology.faces.length);
     for (let index = 0; index < topology.faces.length; index++) {
       const face = topology.faces[index];
+      if (face.neighborCell === null && wall[face.boundaryName ?? '']) {
+        // Impermeable wall flux is exactly zero; tangential wall motion is
+        // represented in the no-slip momentum boundary, not by leakage.
+        flux[index] = 0;
+        continue;
+      }
       const value = face.neighborCell === null
-        ? (wall[face.boundaryName ?? ''] ?? cellVelocity[face.ownerCell])
+        ? cellVelocity[face.ownerCell]
         : cellVelocity[face.ownerCell].map((component, axis) =>
             0.5 * (component + cellVelocity[face.neighborCell!][axis])) as [number, number, number];
       flux[index] = face.areaM2 * value.reduce(
