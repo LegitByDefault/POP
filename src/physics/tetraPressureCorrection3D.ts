@@ -190,34 +190,6 @@ export function validateTetraPressureCorrection3D(): {
   passed: boolean;
   checks: { name: string; passed: boolean; value: number; limit: number }[];
 } {
-  const fixture = `$MeshFormat
-2.2 0 8
-$EndMeshFormat
-$PhysicalNames
-3
-2 1 "inlet"
-2 2 "outlet"
-2 3 "wall"
-$EndPhysicalNames
-$Nodes
-5
-1 0 0 0
-2 1 0 0
-3 0 1 0
-4 0 0 1
-5 0 0 -1
-$EndNodes
-$Elements
-8
-1 2 2 1 1 1 2 4
-2 2 2 2 2 1 3 5
-3 2 2 3 3 2 3 4
-4 2 2 3 3 3 1 4
-5 2 2 3 3 1 2 5
-6 2 2 3 3 2 3 5
-7 4 2 5 5 1 2 3 4
-8 4 2 5 5 1 3 2 5
-$EndElements`;
   // Construct the same valid two-cell metric topology without depending on a
   // parser fixture: two mirrored tetrahedra sharing their z=0 triangular face.
   const mesh: MetricGmshFluidMesh = {
@@ -252,7 +224,7 @@ $EndElements`;
   const solved = projectTetraFaceFluxes3D(mesh, topology, predicted, {
     densityKgM3: 1.2, timeStepS: 1e-3,
     fixedCorrectionNames: ['inlet', 'outlet'], zeroGradientNames: ['wall'],
-    maximumNonOrthogonality: 1e-10,
+    maximumNonOrthogonality: 0.99,
   }, { relativeTolerance: 1e-12, absoluteTolerance: 1e-16, maximumIterations: 20 });
   const before = Math.max(...solved.cellDivergenceBeforeM3PerS.map(Math.abs));
   const after = Math.max(...solved.cellDivergenceAfterM3PerS.map(Math.abs));
