@@ -1,6 +1,6 @@
 export type Vector3M = [number, number, number];
 
-import type { MetricGmshFluidMesh, GmshFiniteVolumeTopology } from './gmshFluidMesh';
+import { buildGmshFiniteVolumeTopology, type MetricGmshFluidMesh, type GmshFiniteVolumeTopology } from './gmshFluidMesh';
 
 /**
  * Reconstruct scalar gradients directly from an SI tetrahedral mesh and its
@@ -437,6 +437,42 @@ export function validateTetraCellScalarGradient3D(): {
   const singleCellNonzeroFluxDivergence = computeTetraFaceFluxDivergence3D(
     isolatedMesh, isolatedTopology, [1, 0, 0, 0]);
   const singleCellNonzeroFluxDivergenceError = Math.abs(singleCellNonzeroFluxDivergence[0] - 6);
+  const twoCellMesh: MetricGmshFluidMesh = {
+    format: 'Gmsh 2.2 ASCII',
+    nodes: [
+      { id: 1, x: 0, y: 0, z: 0 }, { id: 2, x: 1, y: 0, z: 0 },
+      { id: 3, x: 0, y: 1, z: 0 }, { id: 4, x: 0, y: 0, z: 1 },
+      { id: 5, x: 0, y: 0, z: -1 },
+    ],
+    tetrahedra: [
+      { nodeIds: [1, 2, 3, 4], volumeM3: 1 / 6 },
+      { nodeIds: [1, 3, 2, 5], volumeM3: 1 / 6 },
+    ],
+    boundaryFaces: [
+      { nodeIds: [1, 2, 4], physicalTag: 1, physicalName: 'inlet' },
+      { nodeIds: [1, 3, 5], physicalTag: 2, physicalName: 'outlet' },
+      { nodeIds: [2, 3, 4], physicalTag: 3, physicalName: 'wall' },
+      { nodeIds: [3, 1, 4], physicalTag: 3, physicalName: 'wall' },
+      { nodeIds: [1, 2, 5], physicalTag: 3, physicalName: 'wall' },
+      { nodeIds: [2, 3, 5], physicalTag: 3, physicalName: 'wall' },
+    ],
+    physicalNames: new Map([['inlet', 1], ['outlet', 2], ['wall', 3]]),
+    boundaryFaceCounts: { inlet: 1, outlet: 1, wall: 4 },
+    totalVolumeM3: 1 / 3, minimumCellVolumeM3: 1 / 6,
+    maximumCellVolumeM3: 1 / 6, connectedComponents: 1,
+    minimumCellQuality: 1, metersPerNativeUnit: 1,
+  };
+  const twoCellTopology = buildGmshFiniteVolumeTopology(twoCellMesh);
+  const sharedFaceIndex = twoCellTopology.faces.findIndex(face => face.neighborCell !== null);
+  const sharedFaceFlux = new Float64Array(twoCellTopology.faces.length);
+  sharedFaceFlux[sharedFaceIndex] = 2e-5;
+  const twoCellDivergence = computeTetraFaceFluxDivergence3D(twoCellMesh, twoCellTopology, sharedFaceFlux);
+  const twoCellConservationError = Math.abs(
+    twoCellMesh.tetrahedra.reduce((sum, cell, index) => sum + cell.volumeM3 * twoCellDivergence[index], 0));
+  const expectedTwoCellDivergence = 2e-5 / (1 / 6);
+  const twoCellDivergenceError = Math.max(
+    Math.abs(twoCellDivergence[twoCellTopology.faces[sharedFaceIndex].ownerCell] - expectedTwoCellDivergence),
+    Math.abs(twoCellDivergence[twoCellTopology.faces[sharedFaceIndex].neighborCell!] + expectedTwoCellDivergence));
   const manufacturedCenters: Vector3M[] = [];
   for (const x of [-1, 0, 1]) for (const y of [-1, 0, 1]) for (const z of [-1, 0, 1]) {
     manufacturedCenters.push([x, y, z]);
@@ -454,6 +490,8 @@ export function validateTetraCellScalarGradient3D(): {
   const checks = [
     { name: 'Affine scalar gradients are exactly recovered on full-rank cell stencils', passed: error < 1e-10, value: error, limit: 1e-10 },
     { name: 'Topology-derived boundary stencils without enough neighbors are rejected', passed: topologyStencilRejected, value: topologyStencilRejected ? 0 : 1, limit: 0 },
+    { name: 'Internal face flux contributes equal and opposite cell divergence', passed: twoCellDivergenceError < 1e-12, value: twoCellDivergenceError, limit: 1e-12 },
+    { name: 'Internal face transfer conserves volume across the two-cell mesh', passed: twoCellConservationError < 1e-14, value: twoCellConservationError, limit: 1e-14 },
     { name: 'Shared-face finite-volume fluxes produce the exact cell divergence', passed: singleCellFluxDivergenceError < 1e-12, value: singleCellFluxDivergenceError, limit: 1e-12 },
     { name: 'Cell divergence is net outward volume flux divided by cell volume', passed: singleCellNonzeroFluxDivergenceError < 1e-12, value: singleCellNonzeroFluxDivergenceError, limit: 1e-12 },
     { name: 'Affine manufactured velocity field recovers analytical cell divergence', passed: divergenceError < 1e-10, value: divergenceError, limit: 1e-10 },
