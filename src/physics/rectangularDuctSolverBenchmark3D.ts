@@ -108,7 +108,7 @@ export function validateTetraRectangularDuctPressureDrop3D(
   meshRuns: {
     cellsPerAxis: number; tetrahedra: number; timeS: number; steps: number;
     computedPressureDropPa: number; referencePressureDropPa: number;
-    volumetricFlowM3PerS: number; timeAveragedVolumetricFlowM3PerS: number; finalToMeanFlowRatio: number; wallShearPa: number; referenceMeanWallShearPa: number;
+    volumetricFlowM3PerS: number; timeAveragedVolumetricFlowM3PerS: number; expectedVolumetricFlowM3PerS: number; flowRateRelativeError: number; finalToMeanFlowRatio: number; wallShearPa: number; referenceMeanWallShearPa: number;
     pressureDropRelativeError: number; wallShearRelativeError: number;
     massBalanceRelativeError: number;
   }[];
@@ -161,19 +161,27 @@ export function validateTetraRectangularDuctPressureDrop3D(
     if (!(volumetricFlowM3PerS > 0) || !Number.isFinite(volumetricFlowM3PerS)) {
       throw new Error('Pressure-driven tetrahedral duct produced no finite positive outlet flow.');
     }
-    const reference = calculateRectangularDuctPressureDrop({
-      lengthM, widthM, heightM, dynamicViscosityPaS: viscosityPaS, volumetricFlowM3PerS,
+    // Evaluate the independent analytical resistance at unit flow, then invert
+    // it using the imposed pressure difference. Do not feed the computed flow
+    // back into the reference and compare two pressure drops derived from it:
+    // that would make the pressure-drop agreement check circular.
+    const unitFlowResistance = calculateRectangularDuctPressureDrop({
+      lengthM, widthM, heightM, dynamicViscosityPaS: viscosityPaS, volumetricFlowM3PerS: 1,
     });
+    const expectedVolumetricFlowM3PerS = imposedPressureDropPa / unitFlowResistance.pressureDropPa;
+    const flowRateRelativeError = Math.abs(timeAveragedVolumetricFlowM3PerS - expectedVolumetricFlowM3PerS) /
+      expectedVolumetricFlowM3PerS;
     const wallShearPa = result.boundaryWallShearPa?.wall?.areaWeightedMeanPa ?? Number.NaN;
     const referenceMeanWallShearPa = imposedPressureDropPa * widthM * heightM /
       (2 * (widthM + heightM) * lengthM);
-    const pressureDropRelativeError = Math.abs(computedPressureDropPa - reference.pressureDropPa) / reference.pressureDropPa;
+    const pressureDropRelativeError = Math.abs(computedPressureDropPa - imposedPressureDropPa) / imposedPressureDropPa;
     const wallShearRelativeError = Math.abs(wallShearPa - referenceMeanWallShearPa) / referenceMeanWallShearPa;
     const massBalanceRelativeError = Math.abs(result.massBalanceErrorKg) / Math.max(result.initialMassKg, 1e-30);
     return {
       cellsPerAxis, tetrahedra: mesh.tetrahedra.length, timeS: result.timeS, steps: result.steps,
-      computedPressureDropPa, referencePressureDropPa: reference.pressureDropPa,
-      volumetricFlowM3PerS, timeAveragedVolumetricFlowM3PerS, finalToMeanFlowRatio, wallShearPa, referenceMeanWallShearPa,
+      computedPressureDropPa, referencePressureDropPa: imposedPressureDropPa,
+      volumetricFlowM3PerS, timeAveragedVolumetricFlowM3PerS, expectedVolumetricFlowM3PerS, flowRateRelativeError,
+      finalToMeanFlowRatio, wallShearPa, referenceMeanWallShearPa,
       pressureDropRelativeError, wallShearRelativeError, massBalanceRelativeError,
     };
   });
@@ -264,7 +272,8 @@ export function validateTetraRectangularDuctPressureDrop3D(
   );
   const checks = [
     { name: 'Pressure-driven 3D tetrahedral solver produces finite positive flow and pressure drop on every mesh', passed: meshRuns.every(run => run.volumetricFlowM3PerS > 0 && run.computedPressureDropPa > 0 && Number.isFinite(run.computedPressureDropPa)), value: meshRuns.reduce((sum,run)=>sum+run.volumetricFlowM3PerS,0), limit: 0 },
-    { name: 'Computed pressure drop agrees with analytical rectangular-duct resistance', passed: finest.pressureDropRelativeError < 0.35, value: finest.pressureDropRelativeError, limit: 0.35 },
+    { name: 'Computed axial pressure drop agrees with the independently imposed pressure difference', passed: finest.pressureDropRelativeError < 0.35, value: finest.pressureDropRelativeError, limit: 0.35 },
+    { name: 'Time-averaged flow agrees with the independently inverted analytical rectangular-duct resistance', passed: finest.flowRateRelativeError < 0.35, value: finest.flowRateRelativeError, limit: 0.35 },
     { name: 'Area-averaged 3D wall shear agrees with pressure-force momentum balance', passed: finest.wallShearRelativeError < 0.35, value: finest.wallShearRelativeError, limit: 0.35 },
     { name: 'Global mass balance remains small during the transient', passed: meshRuns.every(run => run.massBalanceRelativeError < 0.02), value: Math.max(...meshRuns.map(run=>run.massBalanceRelativeError)), limit: 0.02 },
     { name: 'Pressure-drop error decreases at every mesh-refinement level', passed: meshErrorsDecrease, value: finest.pressureDropRelativeError, limit: meshRuns[0].pressureDropRelativeError },
