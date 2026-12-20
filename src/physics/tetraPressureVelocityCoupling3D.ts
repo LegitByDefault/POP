@@ -146,6 +146,10 @@ export function solveTetraPressureVelocityCoupling3D(
   }, pcgOptions);
   faceFlux.set(initialProjection.correctedFaceVolumeFluxM3PerS);
   velocity = reconstructTetraCellVelocities3D(mesh, topology, faceFlux).velocityMps;
+  // Freeze the projected state at the start of this physical time step. The
+  // pressure/velocity corrector may iterate, but must not repeatedly advance
+  // the transient term as though every corrector were another time step.
+  const transientVelocity = velocity.map(value => [...value] as [number, number, number]);
   for (let cell = 0; cell < count; cell++) pressure[cell] += initialProjection.pressureCorrectionPa[cell];
 
   let maximumRelativeVelocityChange = Number.POSITIVE_INFINITY;
@@ -162,6 +166,7 @@ export function solveTetraPressureVelocityCoupling3D(
       densityKgM3: options.densityKgM3,
       dynamicViscosityPaS: options.dynamicViscosityPaS,
       timeStepS: options.timeStepS,
+      transientVelocityMps: transientVelocity,
       wallVelocityByBoundaryNameMps: wall,
       zeroGradientBoundaryNames: Object.keys(options.pressureBoundaryValuesPa),
       pressureGradientPaPerM: pressureGradient,
