@@ -146,7 +146,7 @@ export function validateTetraRectangularDuctPressureDrop3D(
     cellsPerAxis: number; tetrahedra: number; timeS: number; steps: number;
     connectedComponents: number; minimumCellQuality: number;
     computedPressureDropPa: number; referencePressureDropPa: number;
-    volumetricFlowM3PerS: number; timeAveragedVolumetricFlowM3PerS: number; expectedVolumetricFlowM3PerS: number; flowRateRelativeError: number; finalToMeanFlowRatio: number; wallShearPa: number; referenceMeanWallShearPa: number;
+    volumetricFlowM3PerS: number; timeAveragedVolumetricFlowM3PerS: number; expectedVolumetricFlowM3PerS: number; flowRateRelativeError: number; finalToMeanFlowRatio: number; sampledOutletFlowM3PerS: { timeMs: number; flowM3PerS: number }[]; wallShearPa: number; referenceMeanWallShearPa: number;
     pressureDropRelativeError: number; wallShearRelativeError: number;
     massBalanceRelativeError: number;
   }[];
@@ -172,8 +172,21 @@ export function validateTetraRectangularDuctPressureDrop3D(
       densityKgM3: initialDensity, pressurePa: initialPressure, velocityMps: [0,0,0],
     }));
     const outletDensity = outletPressurePa / (gasConstant * temperatureK);
+    const sampledOutletFlowM3PerS: { timeMs: number; flowM3PerS: number }[] = [];
+    const flowFromSample = (sampleStates: EulerPrimitive3D[]) => Math.abs(topology.faces.reduce((sum, face) => {
+      if (face.neighborCell !== null || face.boundaryName !== 'outlet') return sum;
+      const left = sampleStates[face.ownerCell];
+      const right = subsonicPressureBoundaryState3D(left, face.outwardNormal, outletPressurePa, gamma);
+      return sum + slau2EulerFlux3D(left, right, face.outwardNormal, gamma).flux[0] * face.areaM2;
+    }, 0)) / outletDensity;
+    const sampleTimesS = [0.0005, 0.001, 0.0015, simulationDurationS];
     const result = solveTransientTetraEuler(mesh, topology, initial, {
       finalTimeS: simulationDurationS, cfl: 0.18, viscousCfl: 0.18, gamma, maximumSteps: 200000,
+      sampleTimesS,
+      onStateSample: sample => sampledOutletFlowM3PerS.push({
+        timeMs: sample.timeS * 1000,
+        flowM3PerS: flowFromSample(sample.cellStates),
+      }),
       onProgress: progress => onProgress?.({ ...progress, phase: `Mesh ${cellsPerAxis * 2}×${cellsPerAxis}×${cellsPerAxis} blocks` }),
       boundaryModes: { inlet: 'transmissive', outlet: 'transmissive', wall: 'slip-wall' },
       boundaryPressuresPa: { inlet: inletPressurePa, outlet: outletPressurePa },
@@ -220,7 +233,7 @@ export function validateTetraRectangularDuctPressureDrop3D(
       connectedComponents: mesh.connectedComponents, minimumCellQuality: mesh.minimumCellQuality,
       computedPressureDropPa, referencePressureDropPa: imposedPressureDropPa,
       volumetricFlowM3PerS, timeAveragedVolumetricFlowM3PerS, expectedVolumetricFlowM3PerS, flowRateRelativeError,
-      finalToMeanFlowRatio, wallShearPa, referenceMeanWallShearPa,
+      finalToMeanFlowRatio, sampledOutletFlowM3PerS, wallShearPa, referenceMeanWallShearPa,
       pressureDropRelativeError, wallShearRelativeError, massBalanceRelativeError,
     };
   });
