@@ -420,6 +420,11 @@ export function buildGmshFiniteVolumeTopology(mesh: MetricGmshFluidMesh): GmshFi
     if (face.boundaryName) boundaryAreasM2[face.boundaryName] = (boundaryAreasM2[face.boundaryName] ?? 0) + face.areaM2;
     else interiorFaceCount++;
   }
-  for (const required of ['inlet', 'outlet', 'wall']) if (!(boundaryAreasM2[required] > 0)) throw new Error('Boundary group ' + required + ' has no positive metric area.');
+  // Topology is also used by kernel fixtures and subdomains that intentionally
+  // contain only walls or a subset of physical boundary groups. The Gmsh
+  // application-import validator enforces the required inlet/outlet/wall
+  // groups; this geometry builder must only require that each supplied
+  // exterior face is named and has already passed the positive-area check.
+  if (!Object.keys(boundaryAreasM2).length) throw new Error('Finite-volume topology requires at least one named exterior boundary group.');
   return { faces: faceRecords, cellFaceIndices, cellFaceOrientations, interiorFaceCount, boundaryFaceCount: faceRecords.length - interiorFaceCount, boundaryAreasM2 };
 }
