@@ -473,7 +473,7 @@ export default function FluidVolumeSolverPanel({ ambientPressureKPa }: { ambient
     {ductSolver3DValidation && <>
       <div className="metric"><span>Pressure-driven 3D tetrahedral duct benchmark</span><b>{ductSolver3DValidation.passed ? 'PASS' : 'FAIL'} · {ductSolver3DValidation.checks.filter(check => check.passed).length}/{ductSolver3DValidation.checks.length} checks</b></div>
       {ductSolver3DValidation.meshRuns.map(run => <div className="metric" key={'duct-3d-mesh-' + run.cellsPerAxis}>
-        <span>{run.cellsPerAxis*2}×{run.cellsPerAxis}×{run.cellsPerAxis} blocks · {format(run.tetrahedra,0)} tets · {format(run.steps,0)} steps</span>
+        <span>{run.cellsPerAxis*2}×{run.cellsPerAxis}×{run.cellsPerAxis} blocks · {format(run.tetrahedra,0)} tets · {format(run.steps,0)} steps · {run.connectedComponents} component · min quality {format(run.minimumCellQuality,4)}</span>
         <b>Δp {format(run.computedPressureDropPa,5)} / imposed {format(run.referencePressureDropPa,5)} Pa · Q final {format(run.volumetricFlowM3PerS,8)} m³/s · Q avg/ref {format(run.timeAveragedVolumetricFlowM3PerS,8)} / {format(run.expectedVolumetricFlowM3PerS,8)} m³/s · shear {format(run.wallShearPa,5)} / {format(run.referenceMeanWallShearPa,5)} Pa · final/mean Q {format(run.finalToMeanFlowRatio,3)} · Δp err {format(run.pressureDropRelativeError*100,2)}% · Q err {format(run.flowRateRelativeError*100,2)}%</b>
       </div>)}
       <p className="subtle"><strong>Fixed-mesh time-step refinement · coarsest tetrahedral mesh</strong></p>
