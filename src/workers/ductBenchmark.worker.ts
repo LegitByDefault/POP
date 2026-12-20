@@ -1,6 +1,6 @@
 import { validateTetraRectangularDuctPressureDrop3D } from '../physics/rectangularDuctSolverBenchmark3D';
 
-const WORKER_BUILD_ID = 'd7a58b4-rectangular-duct-independent-reference';
+const WORKER_BUILD_ID = '0c87f7f-rectangular-duct-flow-history';
 const FINAL_TIME_S = 0.002;
 
 const workerScope = self as unknown as {
