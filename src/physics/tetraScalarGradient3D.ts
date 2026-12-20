@@ -15,8 +15,8 @@ export function reconstructTetraCellScalarGradientsFromTopology3D(
   scalarValues: number[],
 ): TetraScalarGradientResult3D {
   const count = mesh.tetrahedra.length;
-  if (!count || scalarValues.length !== count ||
-      topology.cellFaceIndices.length !== count ||
+  if (!count || !Number.isFinite(mesh.metersPerNativeUnit) || mesh.metersPerNativeUnit <= 0 ||
+      scalarValues.length !== count || topology.cellFaceIndices.length !== count ||
       topology.cellFaceOrientations.length !== count) {
     throw new RangeError('Topology-based scalar gradients require one scalar and valid face incidence per tetrahedron.');
   }
@@ -32,7 +32,8 @@ export function reconstructTetraCellScalarGradientsFromTopology3D(
       throw new Error('Topology-based scalar gradients found missing or non-finite cell nodes.');
     }
     return [0, 1, 2].map(axis => points.reduce((sum, point) =>
-      sum + (axis === 0 ? point!.x : axis === 1 ? point!.y : point!.z), 0) / 4) as Vector3M;
+      sum + (axis === 0 ? point!.x : axis === 1 ? point!.y : point!.z), 0) *
+      mesh.metersPerNativeUnit / 4) as Vector3M;
   });
   const neighbors = Array.from({ length: count }, () => new Set<number>());
   for (const face of topology.faces) {
