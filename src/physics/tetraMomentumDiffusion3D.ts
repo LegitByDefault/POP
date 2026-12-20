@@ -1,6 +1,6 @@
 import { buildGmshFiniteVolumeTopology, type MetricGmshFluidMesh, type GmshFiniteVolumeTopology } from './gmshFluidMesh';
 import { solveCsrPcg3D, type CsrMatrix3D, type PcgOptions3D, type PcgResult3D } from './sparseLinearSolver3D';
-import { reconstructTetraCellScalarGradientsFromTopology3D } from './tetraScalarGradient3D';
+import { reconstructTetraCellScalarGradientsFromTopology3D, reconstructTetraVelocityDivergenceGradientFromTopology3D } from './tetraScalarGradient3D';
 
 export type TetraMomentumDiffusionOptions3D = {
   densityKgM3: number;
@@ -14,6 +14,8 @@ export type TetraMomentumDiffusionOptions3D = {
   pressureGradientPaPerM?: [number, number, number][];
   /** Cell-centred velocity divergence, ∇·u, in 1/s. Its gradient is reconstructed from mesh topology when supplied. */
   velocityDivergencePerS?: number[];
+  /** Reconstruct ∇(∇·u) directly from previousVelocityMps using two face-connected neighbor rings. */
+  reconstructVelocityDivergenceGradientFromVelocity?: boolean;
   /** Explicit gradient of velocity divergence, ∇(∇·u), in 1/(m·s); mutually exclusive with velocityDivergencePerS. */
   velocityDivergenceGradientPerMpsM?: [number, number, number][];
   /** Oriented face mass flow in kg/s, positive out of each face's owner cell. */
@@ -82,6 +84,8 @@ export function solveTetraImplicitMomentumDiffusion3D(
       (options.velocityDivergencePerS !== undefined &&
         (options.velocityDivergencePerS.length !== count || !options.velocityDivergencePerS.every(Number.isFinite))) ||
       (options.velocityDivergencePerS !== undefined && options.velocityDivergenceGradientPerMpsM !== undefined) ||
+      (options.reconstructVelocityDivergenceGradientFromVelocity === true &&
+        (options.velocityDivergencePerS !== undefined || options.velocityDivergenceGradientPerMpsM !== undefined)) ||
       (options.faceMassFlowKgPerS !== undefined &&
         (options.faceMassFlowKgPerS.length !== topology.faces.length || !options.faceMassFlowKgPerS.every(Number.isFinite))) ||
       (options.inletVelocityByBoundaryNameMps !== undefined &&
@@ -183,8 +187,10 @@ export function solveTetraImplicitMomentumDiffusion3D(
     }
   }
 
-  const reconstructedDivergenceGradient = options.velocityDivergencePerS === undefined ? undefined :
-    reconstructTetraCellScalarGradientsFromTopology3D(mesh, topology, options.velocityDivergencePerS).gradientsPerM;
+  const reconstructedDivergenceGradient = options.velocityDivergencePerS !== undefined ?
+    reconstructTetraCellScalarGradientsFromTopology3D(mesh, topology, options.velocityDivergencePerS).gradientsPerM :
+    options.reconstructVelocityDivergenceGradientFromVelocity === true ?
+      reconstructTetraVelocityDivergenceGradientFromTopology3D(mesh, topology, previousVelocityMps).divergenceGradientPerMpsM : undefined;
 
   const rows = Array.from({ length: count }, () => new Map<number, number>());
   const rhs = [new Float64Array(count), new Float64Array(count), new Float64Array(count)];
