@@ -11,6 +11,10 @@ export type TetraMomentumDiffusionOptions3D = {
   zeroGradientBoundaryNames?: string[];
   /** Cell-centred pressure gradients in Pa/m; contributes -V grad(p) to momentum RHS. */
   pressureGradientPaPerM?: [number, number, number][];
+  /** Oriented face mass flow in kg/s, positive out of each face's owner cell. */
+  faceMassFlowKgPerS?: number[];
+  /** Velocity prescribed only on boundary faces with negative (inflow) mass flow. */
+  inletVelocityByBoundaryNameMps?: Record<string, [number, number, number]>;
   maximumNonOrthogonality?: number;
 };
 
@@ -28,8 +32,10 @@ export type TetraMomentumDiffusionResult3D = {
  *
  * This is deliberately only the transient diffusion part of a momentum
  * predictor. A supplied cell-centred pressure gradient is included as an
- * explicit momentum source. It omits convection and the vector div(tau)
- * cross-component correction; it is not a Navier–Stokes solver.
+ * explicit momentum source and an optional conservative first-order upwind
+ * convective flux from supplied face mass flows. It omits implicit convection
+ * linearization and the vector div(tau) cross-component correction; it is not
+ * a Navier–Stokes solver.
  * Orthogonal two-point face diffusion is used and non-orthogonal meshes are
  * rejected rather than silently receiving an inconsistent correction.
  */
@@ -60,7 +66,12 @@ export function solveTetraImplicitMomentumDiffusion3D(
       previousVelocityMps.some(velocity => !Array.isArray(velocity) || velocity.length !== 3 || !velocity.every(Number.isFinite)) ||
       (options.pressureGradientPaPerM !== undefined &&
         (options.pressureGradientPaPerM.length !== count ||
-         options.pressureGradientPaPerM.some(gradient => !Array.isArray(gradient) || gradient.length !== 3 || !gradient.every(Number.isFinite))))) {
+         options.pressureGradientPaPerM.some(gradient => !Array.isArray(gradient) || gradient.length !== 3 || !gradient.every(Number.isFinite)))) ||
+      (options.faceMassFlowKgPerS !== undefined &&
+        (options.faceMassFlowKgPerS.length !== topology.faces.length || !options.faceMassFlowKgPerS.every(Number.isFinite))) ||
+      (options.inletVelocityByBoundaryNameMps !== undefined &&
+        Object.entries(options.inletVelocityByBoundaryNameMps).some(([name, velocity]) =>
+          !name || !Array.isArray(velocity) || velocity.length !== 3 || !velocity.every(Number.isFinite)))) {
     throw new RangeError('Implicit momentum diffusion requires a valid mesh, finite velocity field, positive density/viscosity/time step, and explicit boundary conditions.');
   }
   const zero = new Set(zeroNames);
@@ -134,6 +145,34 @@ export function solveTetraImplicitMomentumDiffusion3D(
       rhs[axis][cell] = transient * previousVelocityMps[cell][axis] -
         mesh.tetrahedra[cell].volumeM3 * pressureGradient;
     }
+  }
+
+  const convectiveResidual = Array.from({ length: count }, () => [0, 0, 0] as [number, number, number]);
+  const inletVelocities = options.inletVelocityByBoundaryNameMps ?? {};
+  for (let faceIndex = 0; faceIndex < topology.faces.length; faceIndex++) {
+    const face = topology.faces[faceIndex];
+    const massFlow = options.faceMassFlowKgPerS?.[faceIndex] ?? 0;
+    if (face.neighborCell === null && massFlow < 0) {
+      const inletVelocity = inletVelocities[face.boundaryName ?? ''];
+      if (!inletVelocity) {
+        throw new Error('Momentum inflow face "' + (face.boundaryName ?? 'unnamed') + '" requires a prescribed inlet velocity.');
+      }
+      for (let axis = 0; axis < 3; axis++) {
+        convectiveResidual[face.ownerCell][axis] += massFlow * inletVelocity[axis];
+      }
+    } else {
+      const upwindCell = massFlow >= 0 || face.neighborCell === null ? face.ownerCell : face.neighborCell;
+      const upwindVelocity = previousVelocityMps[upwindCell];
+      for (let axis = 0; axis < 3; axis++) {
+        convectiveResidual[face.ownerCell][axis] += massFlow * upwindVelocity[axis];
+        if (face.neighborCell !== null) {
+          convectiveResidual[face.neighborCell][axis] -= massFlow * upwindVelocity[axis];
+        }
+      }
+    }
+  }
+  for (let cell = 0; cell < count; cell++) {
+    for (let axis = 0; axis < 3; axis++) rhs[axis][cell] -= convectiveResidual[cell][axis];
   }
 
   let observedNonOrthogonality = 0;
@@ -266,6 +305,23 @@ export function validateTetraImplicitMomentumDiffusion3D(): {
   const expectedFactor = transient / (transient + wallConductance);
   const dampingError = Math.hypot(...damped.velocityMps[0].map((value, axis) =>
     value - initial[0][axis] * expectedFactor));
+  const convectiveUniform = solveTetraImplicitMomentumDiffusion3D(mesh, topology, [[0.7, -0.2, 0.1]], {
+    densityKgM3: 1.2, dynamicViscosityPaS: 0.01, timeStepS: 0.05,
+    wallVelocityByBoundaryNameMps: {}, zeroGradientBoundaryNames: ['wall'],
+    faceMassFlowKgPerS: [1, -1, 0, 0],
+    inletVelocityByBoundaryNameMps: { wall: [0.7, -0.2, 0.1] },
+  });
+  const convectiveUniformError = Math.hypot(...convectiveUniform.velocityMps[0].map((value, axis) => value - [0.7, -0.2, 0.1][axis]));
+  const missingInletRejected = (() => {
+    try {
+      solveTetraImplicitMomentumDiffusion3D(mesh, topology, initial, {
+        densityKgM3: 1, dynamicViscosityPaS: 0.01, timeStepS: 0.1,
+        wallVelocityByBoundaryNameMps: {}, zeroGradientBoundaryNames: ['wall'],
+        faceMassFlowKgPerS: [0, -1, 0, 0],
+      });
+      return false;
+    } catch { return true; }
+  })();
   const pressureForced = solveTetraImplicitMomentumDiffusion3D(mesh, topology, [[0, 0, 0]], {
     densityKgM3: 1.2, dynamicViscosityPaS: 0.01, timeStepS: 0.05,
     wallVelocityByBoundaryNameMps: {}, zeroGradientBoundaryNames: ['wall'],
@@ -298,6 +354,8 @@ export function validateTetraImplicitMomentumDiffusion3D(): {
   const checks = [
     { name: 'Zero-gradient boundaries preserve a uniform velocity field', passed: preservationError < 1e-10, value: preservationError, limit: 1e-10 },
     { name: 'Cell pressure-gradient source produces the analytical acceleration', passed: pressureSourceError < 1e-10, value: pressureSourceError, limit: 1e-10 },
+    { name: 'Conservative upwind convection preserves uniform velocity at balanced mass flux', passed: convectiveUniformError < 1e-10, value: convectiveUniformError, limit: 1e-10 },
+    { name: 'Boundary inflow without prescribed velocity is rejected', passed: missingInletRejected, value: missingInletRejected ? 0 : 1, limit: 0 },
     { name: 'Inconsistent tetrahedral face orientation is rejected', passed: badOrientationRejected, value: badOrientationRejected ? 0 : 1, limit: 0 },
     { name: 'Unspecified momentum boundary conditions are rejected', passed: undeclaredBoundaryRejected, value: undeclaredBoundaryRejected ? 0 : 1, limit: 0 },
     { name: 'Implicit no-slip wall diffusion matches the one-cell analytical update', passed: dampingError < 1e-10, value: dampingError, limit: 1e-10 },
