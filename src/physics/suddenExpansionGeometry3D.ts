@@ -304,7 +304,17 @@ export function runSuddenExpansionSolverBenchmark3D(
       boundaryModes: { inlet: 'transmissive', outlet: 'transmissive', wall: 'slip-wall' },
       // Prescribed static pressures drive the low-Mach flow through the
       // characteristic pressure-boundary reconstruction.
-      boundaryPressuresPa: { inlet: inletPressurePa, outlet: outletPressurePa },
+      // Model the upstream plenum as a stagnation-pressure reservoir and the
+      // downstream plenum as a prescribed static-pressure outlet. This avoids
+      // treating the inlet reservoir as a second static-pressure face.
+      boundaryReservoirs: {
+        inlet: {
+          totalPressurePa: inletPressurePa,
+          totalTemperatureK: temperatureK,
+          gasConstantJPerKgK: gasConstant,
+        },
+      },
+      boundaryPressuresPa: { outlet: outletPressurePa },
       viscousTransport: { dynamicViscosityPaS: viscosityPaS, thermalConductivityWPerMK: 0 },
       viscousWallOptions: {
         wallBoundaryNames: ['wall'],
