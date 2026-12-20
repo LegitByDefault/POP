@@ -218,12 +218,25 @@ export function validateTetraPressureVelocityCoupling3D(): {
     maximumIterations: 2, velocityRelativeTolerance: 1e-8,
     continuityAbsoluteToleranceM3PerS: 1e-12, maximumNonOrthogonality: 0.99,
   }, { relativeTolerance: 1e-12, absoluteTolerance: 1e-16, maximumIterations: 50 });
+  const drivenResult = solveTetraPressureVelocityCoupling3D(mesh, topology, {
+    densityKgM3: 1.2, dynamicViscosityPaS: 1.8e-5, timeStepS: 1e-3,
+    initialVelocityMps: [[0, 0, 0]], initialCellPressurePa: [0],
+    pressureBoundaryValuesPa: { inlet: 10, outlet: 0 },
+    fixedCorrectionNames: ['inlet', 'outlet'],
+    wallVelocityByBoundaryNameMps: { wall: [0, 0, 0] },
+    inletVelocityByBoundaryNameMps: { inlet: [0, 0, 0], outlet: [0, 0, 0] },
+    maximumIterations: 2, velocityRelativeTolerance: 1e-8,
+    continuityAbsoluteToleranceM3PerS: 1e-12, maximumNonOrthogonality: 0.99,
+  }, { relativeTolerance: 1e-12, absoluteTolerance: 1e-16, maximumIterations: 50 });
+  const drivenMaximumSpeed = Math.max(...drivenResult.velocityMps.map(value => Math.hypot(...value)));
   const finite = result.velocityMps.every(value => value.every(Number.isFinite)) &&
     result.cellPressurePa.every(Number.isFinite) &&
     Array.from(result.faceVolumeFluxM3PerS).every(Number.isFinite);
   const checks = [
     { name: 'Zero-flow pressure/velocity coupling converges', passed: result.converged, value: result.maximumRelativeVelocityChange, limit: 1e-8 },
     { name: 'Coupled velocity, pressure, and shared face fluxes remain finite', passed: finite, value: finite ? 0 : 1, limit: 0 },
+    { name: 'A nonzero prescribed pressure difference drives a finite velocity response', passed: drivenMaximumSpeed > 1e-12 && Number.isFinite(drivenMaximumSpeed), value: drivenMaximumSpeed, limit: 1e-12 },
+    { name: 'Driven pressure/velocity coupling preserves corrected cell continuity', passed: drivenResult.maximumAbsoluteContinuityResidualM3PerS <= 1e-12, value: drivenResult.maximumAbsoluteContinuityResidualM3PerS, limit: 1e-12 },
     { name: 'Coupled pressure correction preserves cell continuity', passed: result.maximumAbsoluteContinuityResidualM3PerS <= 1e-12, value: result.maximumAbsoluteContinuityResidualM3PerS, limit: 1e-12 },
   ];
   return { passed: checks.every(check => check.passed), checks };
