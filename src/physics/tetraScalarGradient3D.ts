@@ -48,15 +48,33 @@ export function reconstructTetraCellScalarGradientsFromTopology3D(
       neighbors[face.neighborCell].add(face.ownerCell);
     }
   }
+  const incidenceByFace = topology.faces.map(() => new Map<number, number>());
   for (let cell = 0; cell < count; cell++) {
     const incidence = topology.cellFaceIndices[cell];
     const signs = topology.cellFaceOrientations[cell];
     if (!Array.isArray(incidence) || incidence.length !== 4 ||
         !Array.isArray(signs) || signs.length !== 4 ||
+        new Set(incidence).size !== 4 ||
         incidence.some((faceIndex, local) => !Number.isInteger(faceIndex) ||
           faceIndex < 0 || faceIndex >= topology.faces.length ||
           (signs[local] !== 1 && signs[local] !== -1))) {
       throw new Error('Topology-based scalar gradients found malformed cell-face incidence for cell ' + cell + '.');
+    }
+    for (let local = 0; local < 4; local++) {
+      const faceIndex = incidence[local];
+      if (incidenceByFace[faceIndex].has(cell)) {
+        throw new Error('Topology-based scalar gradients found duplicate face incidence.');
+      }
+      incidenceByFace[faceIndex].set(cell, signs[local]);
+    }
+  }
+  for (let faceIndex = 0; faceIndex < topology.faces.length; faceIndex++) {
+    const face = topology.faces[faceIndex];
+    const incidence = incidenceByFace[faceIndex];
+    if (incidence.get(face.ownerCell) !== 1 ||
+        (face.neighborCell === null ? incidence.size !== 1 :
+          incidence.get(face.neighborCell) !== -1 || incidence.size !== 2)) {
+      throw new Error('Topology-based scalar gradients found inconsistent owner/neighbor face orientation.');
     }
   }
   return reconstructTetraCellScalarGradients3D(centers, scalarValues,
