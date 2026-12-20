@@ -73,8 +73,22 @@ export function projectTetraFaceFluxes3D(
   for (const name of fixed) if (!name || zero.has(name)) {
     throw new Error('Pressure-correction boundary "' + name + '" is empty or assigned conflicting boundary roles.');
   }
+  // Build a node index once. Repeated Array.find calls here made projection
+  // setup O(number-of-cells × number-of-nodes), which is prohibitive for
+  // realistic imported meshes.
+  const nodeById = new Map<number, MetricGmshFluidMesh['nodes'][number]>();
+  for (const node of mesh.nodes) {
+    if (!Number.isInteger(node.id) || !Number.isFinite(node.x + node.y + node.z) ||
+        nodeById.has(node.id)) {
+      throw new Error('Pressure projection requires unique node IDs and finite SI coordinates.');
+    }
+    nodeById.set(node.id, node);
+  }
   const centers = mesh.tetrahedra.map(cell => {
-    const points = cell.nodeIds.map(id => mesh.nodes.find(node => node.id === id));
+    if (cell.nodeIds.length !== 4 || new Set(cell.nodeIds).size !== 4) {
+      throw new Error('Pressure projection requires four distinct nodes per tetrahedron.');
+    }
+    const points = cell.nodeIds.map(id => nodeById.get(id));
     if (points.some(point => !point)) throw new Error('Pressure projection found a tetrahedron with a missing node.');
     return [0, 1, 2].map(axis => points.reduce((sum, point) =>
       sum + (axis === 0 ? point!.x : axis === 1 ? point!.y : point!.z), 0) / 4) as [number, number, number];
@@ -106,8 +120,11 @@ export function projectTetraFaceFluxes3D(
           !Number.isInteger(face.neighborCell) || face.neighborCell < 0 ||
           face.neighborCell >= count || face.neighborCell === face.ownerCell ||
           expectedNeighbor !== -1 || incidence[index].size !== 2) ||
+        !Array.isArray(face.nodeIds) || face.nodeIds.length !== 3 ||
         new Set(face.nodeIds).size !== 3 ||
         face.nodeIds.some(nodeId => !Number.isInteger(nodeId)) ||
+        !Array.isArray(face.centerM) || face.centerM.length !== 3 ||
+        !Array.isArray(face.outwardNormal) || face.outwardNormal.length !== 3 ||
         !face.centerM.every(Number.isFinite) || !face.outwardNormal.every(Number.isFinite) ||
         Math.abs(Math.hypot(...face.outwardNormal) - 1) > 1e-8 ||
         !(face.areaM2 > 0) || !Number.isFinite(face.areaM2)) {
