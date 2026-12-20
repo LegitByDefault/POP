@@ -20,6 +20,7 @@ function makeDuctMesh(cells: number): MetricGmshFluidMesh {
     nodes.push({ id: nodeId(i, j, k), x: length * i / nx, y: height * j / ny, z: width * k / nz });
   }
   const tetrahedra: MetricGmshFluidMesh['tetrahedra'] = [];
+  const tetrahedronQualities: number[] = [];
   const owners = new Map<string, number[]>();
   for (let k = 0; k < nz; k++) for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
     const v000 = nodeId(i,j,k), v100 = nodeId(i+1,j,k), v010 = nodeId(i,j+1,k), v110 = nodeId(i+1,j+1,k);
@@ -44,7 +45,8 @@ function makeDuctMesh(cells: number): MetricGmshFluidMesh {
       if (!Number.isFinite(volume) || volume <= 0 || !Number.isFinite(quality) || quality <= 0) {
         throw new Error('Rectangular-duct fixture contains an invalid tetrahedron.');
       }
-      tetrahedra.push({ nodeIds: ids, volumeM3: volume, quality } as MetricGmshFluidMesh['tetrahedra'][number]);
+      tetrahedra.push({ nodeIds: ids, volumeM3: volume });
+      tetrahedronQualities.push(quality);
       const cellIndex = tetrahedra.length - 1;
       for (const face of tetraFaces) {
         const key = faceKey(face.map(index => ids[index]));
@@ -94,7 +96,7 @@ function makeDuctMesh(cells: number): MetricGmshFluidMesh {
       }
     }
   }
-  const minimumCellQuality = Math.min(...tetrahedra.map(cell => cell.quality));
+  const minimumCellQuality = Math.min(...tetrahedronQualities);
   return {
     format: 'Gmsh 2.2 ASCII', nodes, tetrahedra, boundaryFaces,
     physicalNames: new Map([['inlet',1],['outlet',2],['wall',3]]),
