@@ -248,7 +248,7 @@ export function validateTetraImplicitMomentumDiffusion3D(): {
   const volume = mesh.tetrahedra[0].volumeM3;
   const transient = volume / 0.1;
   const wallConductance = 0.01 * topology.faces.reduce((sum, face) => {
-    const center = [0.25, 0.25, Math.sqrt(2 / 3) / 4];
+    const center = [0.5, Math.sqrt(3) / 6, Math.sqrt(2 / 3) / 4];
     const distance = Math.abs(face.centerM.reduce((value, coordinate, axis) =>
       value + (coordinate - center[axis]) * face.outwardNormal[axis], 0));
     return sum + face.areaM2 / distance;
