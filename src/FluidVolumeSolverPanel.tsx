@@ -16,6 +16,7 @@ import { validateRectangularDuctPressureDropReference } from './physics/threeDim
 import { validateTetraCouetteWallShear3D } from './physics/wallShearBenchmarks3D';
 import { validateTetraPressurePoisson3D } from './physics/tetraPressurePoisson3D';
 import { validateTetraPressureCorrection3D } from './physics/tetraPressureCorrection3D';
+import { validateTetraCellVelocityReconstruction3D } from './physics/tetraVelocityReconstruction3D';
 import { validateTetraRectangularDuctPressureDrop3D, type DuctBenchmarkProgress } from './physics/rectangularDuctSolverBenchmark3D';
 import { validateSuddenExpansionGeometry3D, type SuddenExpansionProgress, type SuddenExpansionSolverBenchmarkResult } from './physics/suddenExpansionGeometry3D';
 
@@ -60,9 +61,10 @@ export default function FluidVolumeSolverPanel({ ambientPressureKPa }: { ambient
       const transientChecks = validateTransientTetraEuler();
       const pressureChecks = validateTetraPressurePoisson3D();
       const projectionChecks = validateTetraPressureCorrection3D();
+      const velocityReconstructionChecks = validateTetraCellVelocityReconstruction3D();
       const checks = {
-        passed: transientChecks.passed && pressureChecks.passed && projectionChecks.passed,
-        checks: [...transientChecks.checks, ...pressureChecks.checks, ...projectionChecks.checks],
+        passed: transientChecks.passed && pressureChecks.passed && projectionChecks.passed && velocityReconstructionChecks.passed,
+        checks: [...transientChecks.checks, ...pressureChecks.checks, ...projectionChecks.checks, ...velocityReconstructionChecks.checks],
       };
       setSolverValidation(checks);
       setError(checks.passed ? '' : 'One or more 3D solver regression checks failed.');
