@@ -131,6 +131,94 @@ export function reconstructTetraVelocityDivergenceGradient3D(
 }
 
 /**
+ * Reconstruct velocity divergence and its gradient using two face-connected
+ * neighbor rings from the actual tetrahedral topology. The wider stencil
+ * improves boundary coverage while retaining mesh-connected samples; any
+ * remaining rank-deficient cell stencil is rejected.
+ */
+export function reconstructTetraVelocityDivergenceGradientFromTopology3D(
+  mesh: MetricGmshFluidMesh,
+  topology: GmshFiniteVolumeTopology,
+  cellVelocityMps: Vector3M[],
+): {
+  divergencePerS: number[];
+  divergenceGradientPerMpsM: Vector3M[];
+  maximumConditionPivotRatio: number;
+} {
+  const count = mesh.tetrahedra.length;
+  if (!count || !Number.isFinite(mesh.metersPerNativeUnit) || mesh.metersPerNativeUnit <= 0 ||
+      cellVelocityMps.length !== count || topology.cellFaceIndices.length !== count ||
+      topology.cellFaceOrientations.length !== count) {
+    throw new RangeError('Topology-based velocity-divergence reconstruction requires matching SI mesh, topology, and cell velocities.');
+  }
+  if (cellVelocityMps.some(velocity => !Array.isArray(velocity) ||
+      velocity.length !== 3 || !velocity.every(Number.isFinite))) {
+    throw new RangeError('Topology-based velocity-divergence reconstruction requires finite 3D cell velocities.');
+  }
+  const nodeById = new Map(mesh.nodes.map(node => [node.id, node]));
+  if (nodeById.size !== mesh.nodes.length) throw new Error('Velocity-divergence reconstruction requires unique mesh node IDs.');
+  const centers = mesh.tetrahedra.map((cell, index) => {
+    if (cell.nodeIds.length !== 4 || new Set(cell.nodeIds).size !== 4 ||
+        !Number.isFinite(cell.volumeM3) || cell.volumeM3 <= 0) {
+      throw new Error('Velocity-divergence reconstruction requires valid tetrahedron ' + index + '.');
+    }
+    const points = cell.nodeIds.map(id => nodeById.get(id));
+    if (points.some(point => !point || ![point.x, point.y, point.z].every(Number.isFinite))) {
+      throw new Error('Velocity-divergence reconstruction found missing or non-finite cell nodes.');
+    }
+    return [0, 1, 2].map(axis => points.reduce((sum, point) =>
+      sum + (axis === 0 ? point!.x : axis === 1 ? point!.y : point!.z), 0) *
+      mesh.metersPerNativeUnit / 4) as Vector3M;
+  });
+  const adjacency = Array.from({ length: count }, () => new Set<number>());
+  const incidenceByFace = topology.faces.map(() => new Map<number, number>());
+  for (let cell = 0; cell < count; cell++) {
+    const indices = topology.cellFaceIndices[cell];
+    const signs = topology.cellFaceOrientations[cell];
+    if (!Array.isArray(indices) || indices.length !== 4 || new Set(indices).size !== 4 ||
+        !Array.isArray(signs) || signs.length !== 4) {
+      throw new Error('Velocity-divergence reconstruction found malformed face incidence for cell ' + cell + '.');
+    }
+    for (let local = 0; local < 4; local++) {
+      const faceIndex = indices[local];
+      if (!Number.isInteger(faceIndex) || faceIndex < 0 || faceIndex >= topology.faces.length ||
+          (signs[local] !== 1 && signs[local] !== -1) || incidenceByFace[faceIndex].has(cell)) {
+        throw new Error('Velocity-divergence reconstruction found invalid face incidence.');
+      }
+      incidenceByFace[faceIndex].set(cell, signs[local]);
+    }
+  }
+  for (let faceIndex = 0; faceIndex < topology.faces.length; faceIndex++) {
+    const face = topology.faces[faceIndex];
+    const incidence = incidenceByFace[faceIndex];
+    if (!Number.isInteger(face.ownerCell) || face.ownerCell < 0 || face.ownerCell >= count ||
+        incidence.get(face.ownerCell) !== 1) {
+      throw new Error('Velocity-divergence reconstruction found an invalid face owner/orientation.');
+    }
+    if (face.neighborCell === null) {
+      if (incidence.size !== 1) throw new Error('Boundary face has inconsistent cell incidence.');
+    } else {
+      if (!Number.isInteger(face.neighborCell) || face.neighborCell < 0 ||
+          face.neighborCell >= count || face.neighborCell === face.ownerCell ||
+          incidence.get(face.neighborCell) !== -1 || incidence.size !== 2) {
+        throw new Error('Velocity-divergence reconstruction found an invalid face neighbor/orientation.');
+      }
+      adjacency[face.ownerCell].add(face.neighborCell);
+      adjacency[face.neighborCell].add(face.ownerCell);
+    }
+  }
+  const twoRingStencils = adjacency.map((direct, cell) => {
+    const expanded = new Set(direct);
+    for (const neighbor of direct) {
+      for (const secondRing of adjacency[neighbor]) expanded.add(secondRing);
+    }
+    expanded.delete(cell);
+    return [...expanded];
+  });
+  return reconstructTetraVelocityDivergenceGradient3D(centers, cellVelocityMps, twoRingStencils);
+}
+
+/**
  * Reconstruct a cell-centred scalar gradient from an explicitly supplied
  * neighbor stencil. The weighted least-squares system is solved with pivoted
  * Gaussian elimination; rank-deficient stencils are rejected.
