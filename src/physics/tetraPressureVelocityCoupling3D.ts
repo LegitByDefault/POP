@@ -1,0 +1,222 @@
+import { buildGmshFiniteVolumeTopology, type MetricGmshFluidMesh, type GmshFiniteVolumeTopology } from './gmshFluidMesh';
+import { solveTetraImplicitMomentumDiffusion3D } from './tetraMomentumDiffusion3D';
+import { projectTetraFaceFluxes3D } from './tetraPressureCorrection3D';
+import { reconstructTetraCellScalarGradientsGreenGauss3D } from './tetraScalarGradient3D';
+import { reconstructTetraCellVelocities3D } from './tetraVelocityReconstruction3D';
+import type { PcgOptions3D } from './sparseLinearSolver3D';
+
+export type TetraPressureVelocityCouplingOptions3D = {
+  densityKgM3: number;
+  dynamicViscosityPaS: number;
+  timeStepS: number;
+  initialVelocityMps: [number, number, number][];
+  initialCellPressurePa: number[];
+  /** Static pressure values on named pressure boundaries; other boundaries use zero normal gradient. */
+  pressureBoundaryValuesPa: Record<string, number>;
+  /** Pressure-correction Dirichlet boundaries, normally inlet/outlet. */
+  fixedCorrectionNames: string[];
+  /** Stationary or tangentially moving no-slip walls; normal wall velocity must be zero. */
+  wallVelocityByBoundaryNameMps: Record<string, [number, number, number]>;
+  /** Prescribed velocity on open boundary inflow faces. */
+  inletVelocityByBoundaryNameMps: Record<string, [number, number, number]>;
+  maximumIterations?: number;
+  velocityRelativeTolerance?: number;
+  continuityAbsoluteToleranceM3PerS?: number;
+  maximumNonOrthogonality?: number;
+};
+
+export type TetraPressureVelocityCouplingResult3D = {
+  converged: boolean;
+  iterations: number;
+  velocityMps: [number, number, number][];
+  cellPressurePa: number[];
+  faceVolumeFluxM3PerS: Float64Array;
+  maximumRelativeVelocityChange: number;
+  maximumAbsoluteContinuityResidualM3PerS: number;
+  maximumPressureCorrectionPa: number;
+  pressureCorrectionSolves: number;
+};
+
+/**
+ * One transient incompressible fractional-step pressure/velocity solve on a
+ * fixed tetrahedral mesh. Each pseudo/physical time step performs a momentum
+ * predictor, constructs one shared predicted face flux, applies conservative
+ * pressure correction, reconstructs cell velocity from corrected flux, and
+ * updates cell pressure. This is not a converged steady SIMPLE solver: callers
+ * must advance physical time or establish a separate steady convergence study.
+ */
+export function solveTetraPressureVelocityCoupling3D(
+  mesh: MetricGmshFluidMesh,
+  topology: GmshFiniteVolumeTopology,
+  options: TetraPressureVelocityCouplingOptions3D,
+  pcgOptions: PcgOptions3D = {},
+): TetraPressureVelocityCouplingResult3D {
+  const count = mesh.tetrahedra.length;
+  const maximumIterations = options.maximumIterations ?? 1;
+  const velocityTolerance = options.velocityRelativeTolerance ?? 1e-7;
+  const continuityTolerance = options.continuityAbsoluteToleranceM3PerS ?? 1e-12;
+  const maximumNonOrthogonality = options.maximumNonOrthogonality ?? 0.15;
+  if (!count || options.initialVelocityMps.length !== count ||
+      options.initialCellPressurePa.length !== count ||
+      !options.initialCellPressurePa.every(Number.isFinite) ||
+      !Number.isInteger(maximumIterations) || maximumIterations < 1 || maximumIterations > 10000 ||
+      !Number.isFinite(velocityTolerance) || velocityTolerance <= 0 ||
+      !Number.isFinite(continuityTolerance) || continuityTolerance < 0 ||
+      !Number.isFinite(maximumNonOrthogonality) || maximumNonOrthogonality < 0 || maximumNonOrthogonality >= 1) {
+    throw new RangeError('Pressure/velocity coupling requires complete finite initial fields and valid iteration tolerances.');
+  }
+  const wall = options.wallVelocityByBoundaryNameMps;
+  const pressureNames = new Set(options.fixedCorrectionNames);
+  for (const [name, velocity] of Object.entries(wall)) {
+    if (!name || !Array.isArray(velocity) || velocity.length !== 3 || !velocity.every(Number.isFinite)) {
+      throw new RangeError('Pressure/velocity coupling wall velocities must be finite 3-vectors.');
+    }
+  }
+  for (const face of topology.faces) {
+    if (face.neighborCell !== null) continue;
+    const name = face.boundaryName;
+    if (!name) throw new Error('Pressure/velocity coupling found an unnamed boundary face.');
+    if (wall[name]) {
+      const normalSpeed = wall[name].reduce((sum, value, axis) => sum + value * face.outwardNormal[axis], 0);
+      if (Math.abs(normalSpeed) > 1e-12) {
+        throw new Error('Moving-wall normal flux is not supported by this fixed-wall pressure projection.');
+      }
+    } else if (!pressureNames.has(name)) {
+      throw new Error('Every non-wall boundary must be a fixed pressure-correction boundary in this coupling stage.');
+    }
+  }
+
+  let velocity = options.initialVelocityMps.map(value => [...value] as [number, number, number]);
+  let pressure = [...options.initialCellPressurePa];
+  const faceFlux = new Float64Array(topology.faces.length);
+  const buildFaceFlux = (cellVelocity: [number, number, number][]) => {
+    const flux = new Float64Array(topology.faces.length);
+    for (let index = 0; index < topology.faces.length; index++) {
+      const face = topology.faces[index];
+      const value = face.neighborCell === null
+        ? (wall[face.boundaryName ?? ''] ?? cellVelocity[face.ownerCell])
+        : cellVelocity[face.ownerCell].map((component, axis) =>
+            0.5 * (component + cellVelocity[face.neighborCell!][axis])) as [number, number, number];
+      flux[index] = face.areaM2 * value.reduce(
+        (sum, component, axis) => sum + component * face.outwardNormal[axis], 0);
+    }
+    return flux;
+  };
+  faceFlux.set(buildFaceFlux(velocity));
+  const zeroGradientPressureNames = Object.keys(wall);
+  const initialProjection = projectTetraFaceFluxes3D(mesh, topology, faceFlux, {
+    densityKgM3: options.densityKgM3, timeStepS: options.timeStepS,
+    fixedCorrectionNames: options.fixedCorrectionNames,
+    zeroGradientNames: zeroGradientPressureNames,
+    maximumNonOrthogonality,
+    continuityAbsoluteToleranceM3PerS: continuityTolerance,
+  }, pcgOptions);
+  faceFlux.set(initialProjection.correctedFaceVolumeFluxM3PerS);
+  velocity = reconstructTetraCellVelocities3D(mesh, topology, faceFlux).velocityMps;
+
+  let maximumRelativeVelocityChange = Number.POSITIVE_INFINITY;
+  let maximumAbsoluteContinuityResidualM3PerS = initialProjection.maximumAbsoluteDivergenceAfterM3PerS;
+  let maximumPressureCorrectionPa = 0;
+  let pressureCorrectionSolves = 1;
+  let iterations = 0;
+  let converged = false;
+  for (let iteration = 0; iteration < maximumIterations; iteration++) {
+    const pressureGradient = reconstructTetraCellScalarGradientsGreenGauss3D(
+      mesh, topology, pressure, options.pressureBoundaryValuesPa);
+    const massFlux = Array.from(faceFlux, value => options.densityKgM3 * value);
+    const momentum = solveTetraImplicitMomentumDiffusion3D(mesh, topology, velocity, {
+      densityKgM3: options.densityKgM3,
+      dynamicViscosityPaS: options.dynamicViscosityPaS,
+      timeStepS: options.timeStepS,
+      wallVelocityByBoundaryNameMps: wall,
+      zeroGradientBoundaryNames: Object.keys(options.pressureBoundaryValuesPa),
+      pressureGradientPaPerM: pressureGradient,
+      faceVolumeFluxM3PerS: Array.from(faceFlux),
+      faceMassFlowKgPerS: massFlux,
+      inletVelocityByBoundaryNameMps: options.inletVelocityByBoundaryNameMps,
+      maximumNonOrthogonality,
+    }, pcgOptions);
+    const predictedFlux = buildFaceFlux(momentum.velocityMps);
+    const projection = projectTetraFaceFluxes3D(mesh, topology, predictedFlux, {
+      densityKgM3: options.densityKgM3, timeStepS: options.timeStepS,
+      fixedCorrectionNames: options.fixedCorrectionNames,
+      zeroGradientNames: zeroGradientPressureNames,
+      maximumNonOrthogonality,
+      continuityAbsoluteToleranceM3PerS: continuityTolerance,
+    }, pcgOptions);
+    const nextVelocity = reconstructTetraCellVelocities3D(
+      mesh, topology, projection.correctedFaceVolumeFluxM3PerS).velocityMps;
+    maximumRelativeVelocityChange = 0;
+    let maximumSpeed = 0;
+    for (let cell = 0; cell < count; cell++) {
+      maximumSpeed = Math.max(maximumSpeed, Math.hypot(...nextVelocity[cell]));
+      maximumRelativeVelocityChange = Math.max(maximumRelativeVelocityChange,
+        Math.hypot(...nextVelocity[cell].map((value, axis) => value - velocity[cell][axis])));
+    }
+    maximumRelativeVelocityChange /= Math.max(maximumSpeed, 1e-12);
+    maximumAbsoluteContinuityResidualM3PerS = projection.maximumAbsoluteDivergenceAfterM3PerS;
+    maximumPressureCorrectionPa = Math.max(0, ...Array.from(projection.pressureCorrectionPa, Math.abs));
+    for (let cell = 0; cell < count; cell++) pressure[cell] += projection.pressureCorrectionPa[cell];
+    velocity = nextVelocity;
+    faceFlux.set(projection.correctedFaceVolumeFluxM3PerS);
+    iterations = iteration + 1;
+    pressureCorrectionSolves++;
+    if (maximumRelativeVelocityChange <= velocityTolerance &&
+        maximumAbsoluteContinuityResidualM3PerS <= continuityTolerance) {
+      converged = true;
+      break;
+    }
+  }
+  return {
+    converged, iterations, velocityMps: velocity, cellPressurePa: pressure,
+    faceVolumeFluxM3PerS: faceFlux, maximumRelativeVelocityChange,
+    maximumAbsoluteContinuityResidualM3PerS, maximumPressureCorrectionPa,
+    pressureCorrectionSolves,
+  };
+}
+
+/** One-tetrahedron zero-flow regression for the composed transient coupling path. */
+export function validateTetraPressureVelocityCoupling3D(): {
+  passed: boolean;
+  checks: { name: string; passed: boolean; value: number; limit: number }[];
+} {
+  const mesh: MetricGmshFluidMesh = {
+    format: 'Gmsh 2.2 ASCII',
+    nodes: [
+      { id: 1, x: 0, y: 0, z: 0 }, { id: 2, x: 1, y: 0, z: 0 },
+      { id: 3, x: 0, y: 1, z: 0 }, { id: 4, x: 0, y: 0, z: 1 },
+    ],
+    tetrahedra: [{ nodeIds: [1, 2, 3, 4], volumeM3: 1 / 6 }],
+    boundaryFaces: [
+      { nodeIds: [1, 2, 3], physicalTag: 1, physicalName: 'inlet' },
+      { nodeIds: [1, 2, 4], physicalTag: 2, physicalName: 'outlet' },
+      { nodeIds: [2, 3, 4], physicalTag: 3, physicalName: 'wall' },
+      { nodeIds: [3, 1, 4], physicalTag: 3, physicalName: 'wall' },
+    ],
+    physicalNames: new Map([['inlet', 1], ['outlet', 2], ['wall', 3]]),
+    boundaryFaceCounts: { inlet: 1, outlet: 1, wall: 2 },
+    totalVolumeM3: 1 / 6, minimumCellVolumeM3: 1 / 6,
+    maximumCellVolumeM3: 1 / 6, connectedComponents: 1,
+    minimumCellQuality: 0.5, metersPerNativeUnit: 1,
+  };
+  const topology = buildGmshFiniteVolumeTopology(mesh);
+  const result = solveTetraPressureVelocityCoupling3D(mesh, topology, {
+    densityKgM3: 1.2, dynamicViscosityPaS: 1.8e-5, timeStepS: 1e-3,
+    initialVelocityMps: [[0, 0, 0]], initialCellPressurePa: [101325],
+    pressureBoundaryValuesPa: { inlet: 101325, outlet: 101325 },
+    fixedCorrectionNames: ['inlet', 'outlet'],
+    wallVelocityByBoundaryNameMps: { wall: [0, 0, 0] },
+    inletVelocityByBoundaryNameMps: { inlet: [0, 0, 0], outlet: [0, 0, 0] },
+    maximumIterations: 2, velocityRelativeTolerance: 1e-8,
+    continuityAbsoluteToleranceM3PerS: 1e-12, maximumNonOrthogonality: 0.99,
+  }, { relativeTolerance: 1e-12, absoluteTolerance: 1e-16, maximumIterations: 50 });
+  const finite = result.velocityMps.every(value => value.every(Number.isFinite)) &&
+    result.cellPressurePa.every(Number.isFinite) &&
+    Array.from(result.faceVolumeFluxM3PerS).every(Number.isFinite);
+  const checks = [
+    { name: 'Zero-flow pressure/velocity coupling converges', passed: result.converged, value: result.maximumRelativeVelocityChange, limit: 1e-8 },
+    { name: 'Coupled velocity, pressure, and shared face fluxes remain finite', passed: finite, value: finite ? 0 : 1, limit: 0 },
+    { name: 'Coupled pressure correction preserves cell continuity', passed: result.maximumAbsoluteContinuityResidualM3PerS <= 1e-12, value: result.maximumAbsoluteContinuityResidualM3PerS, limit: 1e-12 },
+  ];
+  return { passed: checks.every(check => check.passed), checks };
+}
