@@ -537,10 +537,12 @@ export function runSuddenExpansionSolverBenchmark3D(
     },
     {
       name: 'Steady friction-corrected expansion loss agrees with the Borda–Carnot reference within 50%',
-      // Do not count an unqualified transient comparison as a physical failure.
-      // Keep it explicitly deferred until the diffusion-time and stationarity gates pass.
-      applicable: steadyLossComparisonEligible,
-      passed: steadyLossComparisonEligible && measuredTotalPressureLossPa > 0 && referenceCoefficientRelativeError <= 0.5,
+      // Borda–Carnot is not an independently validated reference for this
+      // low-Re rectangular expansion. Even a stationary transient cannot make
+      // this comparison applicable; replace this gate only with a verified
+      // same-geometry 3D laminar reference.
+      applicable: false,
+      passed: false,
       value: referenceCoefficientRelativeError,
       limit: 0.5,
     },
