@@ -279,11 +279,12 @@ export function reconstructTetraFaceFluxDivergenceGradientFromTopology3D(
   maximumConditionPivotRatio: number;
 } {
   const divergencePerS = computeTetraFaceFluxDivergence3D(mesh, topology, faceVolumeFluxM3PerS);
-  const gradient = reconstructTetraCellScalarGradientsFromTopology3D(mesh, topology, divergencePerS);
+  const gradientsPerM = reconstructTetraCellScalarGradientsGreenGauss3D(
+    mesh, topology, divergencePerS);
   return {
     divergencePerS,
-    divergenceGradientPerMpsM: gradient.gradientsPerM,
-    maximumConditionPivotRatio: gradient.maximumConditionPivotRatio,
+    divergenceGradientPerMpsM: gradientsPerM,
+    maximumConditionPivotRatio: 1,
   };
 }
 
