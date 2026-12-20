@@ -19,6 +19,7 @@ import { validateTetraPressureCorrection3D } from './physics/tetraPressureCorrec
 import { validateTetraCellVelocityReconstruction3D } from './physics/tetraVelocityReconstruction3D';
 import { validateTetraImplicitMomentumDiffusion3D } from './physics/tetraMomentumDiffusion3D';
 import { validateTetraCellScalarGradient3D } from './physics/tetraScalarGradient3D';
+import { validateTetraPressureVelocityCoupling3D } from './physics/tetraPressureVelocityCoupling3D';
 import { validateTetraRectangularDuctPressureDrop3D, type DuctBenchmarkProgress } from './physics/rectangularDuctSolverBenchmark3D';
 import { validateSuddenExpansionGeometry3D, type SuddenExpansionProgress, type SuddenExpansionSolverBenchmarkResult } from './physics/suddenExpansionGeometry3D';
 
@@ -66,9 +67,10 @@ export default function FluidVolumeSolverPanel({ ambientPressureKPa }: { ambient
       const velocityReconstructionChecks = validateTetraCellVelocityReconstruction3D();
       const momentumDiffusionChecks = validateTetraImplicitMomentumDiffusion3D();
       const scalarGradientChecks = validateTetraCellScalarGradient3D();
+      const pressureVelocityCouplingChecks = validateTetraPressureVelocityCoupling3D();
       const checks = {
-        passed: transientChecks.passed && pressureChecks.passed && projectionChecks.passed && velocityReconstructionChecks.passed && momentumDiffusionChecks.passed && scalarGradientChecks.passed,
-        checks: [...transientChecks.checks, ...pressureChecks.checks, ...projectionChecks.checks, ...velocityReconstructionChecks.checks, ...momentumDiffusionChecks.checks, ...scalarGradientChecks.checks],
+        passed: transientChecks.passed && pressureChecks.passed && projectionChecks.passed && velocityReconstructionChecks.passed && momentumDiffusionChecks.passed && scalarGradientChecks.passed && pressureVelocityCouplingChecks.passed,
+        checks: [...transientChecks.checks, ...pressureChecks.checks, ...projectionChecks.checks, ...velocityReconstructionChecks.checks, ...momentumDiffusionChecks.checks, ...scalarGradientChecks.checks, ...pressureVelocityCouplingChecks.checks],
       };
       setSolverValidation(checks);
       setError(checks.passed ? '' : 'One or more 3D solver regression checks failed.');
