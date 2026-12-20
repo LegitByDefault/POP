@@ -155,7 +155,7 @@ export default function FluidVolumeSolverPanel({ ambientPressureKPa }: { ambient
     setSuddenExpansionResult(null);
     setSuddenExpansionProgress({ phase: 'Loading versioned 30 ms worker', timeS: 0, finalTimeS: 0.03, steps: 0, maximumSteps: 200000 });
     setSuddenExpansionRunning(true);
-    const worker = new Worker(new URL('./workers/suddenExpansionBenchmark.5ed2635.worker.ts', import.meta.url), { type: 'module', name: 'pop-sudden-expansion-5ed2635-reservoir-inlet-30ms' });
+    const worker = new Worker(new URL('./workers/suddenExpansionBenchmark.787b1d7.worker.ts', import.meta.url), { type: 'module', name: 'pop-sudden-expansion-787b1d7-face-total-pressure-reynolds' });
     expansionWorkerRef.current = worker;
     const finish = () => {
       worker.terminate();
@@ -163,7 +163,7 @@ export default function FluidVolumeSolverPanel({ ambientPressureKPa }: { ambient
       setSuddenExpansionRunning(false);
     };
     let verifiedWorkerHandshake = false;
-    const expectedWorkerBuildId = '5ed2635-reservoir-inlet-30ms';
+    const expectedWorkerBuildId = '787b1d7-face-total-pressure-reynolds';
     worker.onmessage = (event: MessageEvent) => {
       const message = event.data as { type: string; buildId?: string; finalTimeS?: number; progress?: SuddenExpansionProgress; result?: SuddenExpansionSolverBenchmarkResult; message?: string };
       if (message.type === 'ready') {
@@ -366,7 +366,7 @@ export default function FluidVolumeSolverPanel({ ambientPressureKPa }: { ambient
       {suddenExpansionGeometry.checks.map((check, index) => <div className="metric" key={'sudden-expansion-geometry-' + index}><span>{check.name}</span><b>{check.passed ? 'PASS' : 'FAIL'} · {format(check.value, 9)} / {format(check.expected, 9)}</b></div>)}
       <p className="subtle">This checks the conforming tetrahedral geometry, 2:1 aperture-area ratio, volume, and explicit step-shoulder wall tagging. It is a geometry/topology check only; it does not yet validate simulated expansion pressure loss.</p>
     </>}
-    <div className="metric"><span>Sudden-expansion benchmark worker expected by this panel</span><b>5ed2635-reservoir-inlet-30ms</b></div>
+    <div className="metric"><span>Sudden-expansion benchmark worker expected by this panel</span><b>787b1d7-face-total-pressure-reynolds</b></div>
     <button onClick={runSuddenExpansionSolver} disabled={suddenExpansionRunning}>Run 3D tetrahedral sudden-expansion flow benchmark · worker 5ed2635</button>
     {suddenExpansionRunning && suddenExpansionProgress && <>
       <div className="metric"><span>Expansion benchmark phase</span><b>{suddenExpansionProgress.phase}</b></div>
@@ -380,6 +380,7 @@ export default function FluidVolumeSolverPanel({ ambientPressureKPa }: { ambient
       <div className="metric"><span>Configured inlet / outlet pressure · pressure difference</span><b>{format(suddenExpansionResult.configuredInletPressurePa, 5)} / {format(suddenExpansionResult.configuredOutletPressurePa, 5)} Pa · Δp {format(suddenExpansionResult.configuredPressureDifferencePa, 5)} Pa</b></div>
       <div className="metric"><span>Inlet / outlet mean velocity</span><b>{format(suddenExpansionResult.inletMeanVelocityMps, 5)} / {format(suddenExpansionResult.outletMeanVelocityMps, 5)} m/s</b></div>
       <div className="metric"><span>Volumetric flow / maximum Mach</span><b>{format(suddenExpansionResult.volumetricFlowM3PerS, 8)} m³/s · {format(suddenExpansionResult.maximumMach, 5)}</b></div>
+      <div className="metric"><span>Upstream / downstream Reynolds number</span><b>{format(suddenExpansionResult.upstreamReynoldsNumber, 3)} / {format(suddenExpansionResult.downstreamReynoldsNumber, 3)}</b></div>
       <div className="metric"><span>Run-averaged / final instantaneous outlet mass flow</span><b>{format(suddenExpansionResult.outletMassFlowKgPerS, 8)} / {format(suddenExpansionResult.instantaneousOutletMassFlowKgPerS, 8)} kg/s</b></div>
       <div className="metric"><span>Final internal-to-outlet flow consistency error</span><b>{format(suddenExpansionResult.flowConsistencyRelativeError * 100, 4)}%</b></div>
       <div className="metric"><span>Flow-rate change over final sample interval</span><b>{format(suddenExpansionResult.flowStationarityRelativeChange * 100, 4)}%</b></div>
@@ -406,7 +407,7 @@ export default function FluidVolumeSolverPanel({ ambientPressureKPa }: { ambient
       <div className="metric"><span>Integrated advected internal energy · inlet / outlet</span><b>{['inlet', 'outlet'].map(name => format(suddenExpansionResult.boundaryAdvectedInternalEnergyJ[name] ?? 0, 8)).join(' / ')} J</b></div>
       <div className="metric"><span>Integrated advected kinetic energy · inlet / outlet</span><b>{['inlet', 'outlet'].map(name => format(suddenExpansionResult.boundaryAdvectedKineticEnergyJ[name] ?? 0, 8)).join(' / ')} J</b></div>
       {suddenExpansionResult.checks.map((check, index) => <div className="metric" key={'sudden-expansion-solver-' + index}><span>{check.name}</span><b>{check.passed ? 'PASS' : 'FAIL'} · {format(check.value, 7)}</b></div>)}
-      <p className="subtle">Preliminary transient diagnostic only. The displayed coefficient now uses the internal upstream/downstream total-pressure stations, subtracts analytical laminar friction for the straight duct lengths between their centers, and compares the remainder with Borda–Carnot. Static pressure, total pressure and speed are area-weighted averages of the two adjacent cell-centred states on each internal triangular face (not gradient-extrapolated face reconstructions). Mass flow is integrated from the solver's SLAU2 numerical face flux. Startup, profile development and downstream mixing are not yet independently validated.</p>
+      <p className="subtle">Preliminary transient diagnostic only. The displayed coefficient now uses the internal upstream/downstream total-pressure stations, subtracts analytical laminar friction for the straight duct lengths between their centers, and compares the remainder with Borda–Carnot. Static pressure and speed are area-weighted averages of the two adjacent cell-centred states on each internal triangular face; total pressure averages each adjacent cell's kinetic-pressure contribution before area integration (not the kinetic energy of the averaged velocity). Reynolds numbers are reported to show the flow regime. None of these face values are gradient-extrapolated reconstructions. Mass flow is integrated from the solver's SLAU2 numerical face flux. Startup, profile development and downstream mixing are not yet independently validated.</p>
     </>}
     <button onClick={runDuctReferenceValidation}>Run analytical 3D rectangular-duct reference checks</button>
     <button onClick={runDuctSolver3DValidation} disabled={ductBenchmarkRunning}>Run pressure-driven 3D tetrahedral duct benchmark</button>
