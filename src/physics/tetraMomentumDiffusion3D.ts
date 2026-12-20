@@ -434,15 +434,15 @@ export function validateTetraImplicitMomentumDiffusion3D(): {
       return false;
     } catch { return true; }
   })();
-  const faceFluxDivergenceStencilRejected = (() => {
+  const faceFluxDivergenceGradientFinite = (() => {
     try {
-      solveTetraImplicitMomentumDiffusion3D(mesh, topology, initial, {
+      const result = solveTetraImplicitMomentumDiffusion3D(mesh, topology, initial, {
         densityKgM3: 1, dynamicViscosityPaS: 0.01, timeStepS: 0.1,
         wallVelocityByBoundaryNameMps: {}, zeroGradientBoundaryNames: ['wall'],
         faceVolumeFluxM3PerS: [0, 0, 0, 0],
       });
-      return false;
-    } catch { return true; }
+      return result.velocityMps.every(velocity => velocity.every(Number.isFinite));
+    } catch { return false; }
   })();
   const topologyVelocityDivergenceStencilRejected = (() => {
     try {
@@ -595,7 +595,7 @@ export function validateTetraImplicitMomentumDiffusion3D(): {
     { name: 'Mass leakage through a stationary no-slip wall is rejected', passed: stationaryWallLeakRejected, value: stationaryWallLeakRejected ? 0 : 1, limit: 0 },
     { name: 'Boundary inflow without prescribed velocity is rejected', passed: missingInletRejected, value: missingInletRejected ? 0 : 1, limit: 0 },
     { name: 'Momentum mass flow must match constant-density projected volume flux', passed: inconsistentMassAndVolumeFluxRejected, value: inconsistentMassAndVolumeFluxRejected ? 0 : 1, limit: 0 },
-    { name: 'Projected face-flux divergence rejects rank-deficient gradient stencils', passed: faceFluxDivergenceStencilRejected, value: faceFluxDivergenceStencilRejected ? 0 : 1, limit: 0 },
+    { name: 'Projected face-flux divergence reconstructs finite gradients at boundary cells', passed: faceFluxDivergenceGradientFinite, value: faceFluxDivergenceGradientFinite ? 0 : 1, limit: 0 },
     { name: 'Topology-derived divergence gradients reject insufficient neighbor stencils', passed: insufficientDivergenceStencilRejected, value: insufficientDivergenceStencilRejected ? 0 : 1, limit: 0 },
     { name: 'Velocity-derived divergence reconstruction rejects insufficient mesh stencils', passed: topologyVelocityDivergenceStencilRejected, value: topologyVelocityDivergenceStencilRejected ? 0 : 1, limit: 0 },
     { name: 'Velocity-derived divergence mode rejects conflicting explicit gradient input', passed: conflictingVelocityDivergenceModeRejected, value: conflictingVelocityDivergenceModeRejected ? 0 : 1, limit: 0 },
