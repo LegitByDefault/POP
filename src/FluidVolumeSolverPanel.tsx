@@ -143,11 +143,34 @@ export default function FluidVolumeSolverPanel({ ambientPressureKPa }: { ambient
       ductWorkerRef.current = null;
       setDuctBenchmarkRunning(false);
     };
+    const expectedWorkerBuildId = 'd7a58b4-rectangular-duct-independent-reference';
+    let verifiedWorkerHandshake = false;
     worker.onmessage = (event: MessageEvent) => {
-      const message = event.data as { type: string; progress?: DuctBenchmarkProgress; result?: ReturnType<typeof validateTetraRectangularDuctPressureDrop3D>; message?: string };
-      if (message.type === 'progress' && message.progress) {
+      const message = event.data as { type: string; buildId?: string; finalTimeS?: number; progress?: DuctBenchmarkProgress; result?: ReturnType<typeof validateTetraRectangularDuctPressureDrop3D>; message?: string };
+      if (message.type === 'ready') {
+        if (message.buildId !== expectedWorkerBuildId || Math.abs((message.finalTimeS ?? 0) - 0.002) > 1e-12) {
+          setError('Rectangular-duct worker version mismatch. Expected ' + expectedWorkerBuildId + ' at 2 ms, received ' + (message.buildId ?? 'no build ID') + ' at ' + ((message.finalTimeS ?? 0) * 1000).toFixed(5) + ' ms. No benchmark was run.');
+          setDuctBenchmarkProgress(null);
+          finish();
+          return;
+        }
+        verifiedWorkerHandshake = true;
+        setDuctBenchmarkProgress({ phase: 'Verified worker · ' + message.buildId, timeS: 0, finalTimeS: message.finalTimeS ?? 0.002, steps: 0, maximumSteps: 200000 });
+      } else if (message.type === 'progress' && message.progress) {
+        if (!verifiedWorkerHandshake || message.buildId !== expectedWorkerBuildId) {
+          setError('Rejected progress from an unverified rectangular-duct worker. No benchmark result will be accepted.');
+          setDuctBenchmarkProgress(null);
+          finish();
+          return;
+        }
         setDuctBenchmarkProgress(message.progress);
       } else if (message.type === 'result' && message.result) {
+        if (!verifiedWorkerHandshake || message.buildId !== expectedWorkerBuildId) {
+          setError('Rejected rectangular-duct result from an unverified worker. Expected ' + expectedWorkerBuildId + ', received ' + (message.buildId ?? 'no build ID') + '.');
+          setDuctBenchmarkProgress(null);
+          finish();
+          return;
+        }
         setDuctSolver3DValidation(message.result);
         setError(message.result.passed ? '' : 'The pressure-driven 3D tetrahedral duct benchmark did not meet every acceptance check.');
         setDuctBenchmarkProgress(null);
