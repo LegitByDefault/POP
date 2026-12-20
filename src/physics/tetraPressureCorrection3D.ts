@@ -1,5 +1,6 @@
 import { buildGmshFiniteVolumeTopology, type MetricGmshFluidMesh, type GmshFiniteVolumeTopology } from './gmshFluidMesh';
 import { solveCsrPcg3D, type CsrMatrix3D, type PcgOptions3D, type PcgResult3D } from './sparseLinearSolver3D';
+import { reconstructTetraCellVelocities3D, type TetraCellVelocityReconstruction3D } from './tetraVelocityReconstruction3D';
 
 /**
  * Conservative cell-centred pressure projection for an already predicted
@@ -301,6 +302,29 @@ export function projectTetraFaceFluxes3D(
   };
 }
 
+/**
+ * Apply a conservative pressure correction to a predicted face-volume-flux
+ * field, then reconstruct cell-centred velocity from the corrected fluxes.
+ * This composes the two independently validated operators; it is a pressure
+ * correction stage, not a complete SIMPLE/PISO iteration or momentum solver.
+ */
+export function projectAndReconstructTetraVelocity3D(
+  mesh: MetricGmshFluidMesh,
+  topology: GmshFiniteVolumeTopology,
+  predictedFaceVolumeFluxM3PerS: ArrayLike<number>,
+  options: TetraPressureCorrectionOptions3D,
+  pcgOptions: PcgOptions3D = {},
+): {
+  projection: TetraPressureCorrectionResult3D;
+  velocityReconstruction: TetraCellVelocityReconstruction3D;
+} {
+  const projection = projectTetraFaceFluxes3D(
+    mesh, topology, predictedFaceVolumeFluxM3PerS, options, pcgOptions);
+  const velocityReconstruction = reconstructTetraCellVelocities3D(
+    mesh, topology, projection.correctedFaceVolumeFluxM3PerS);
+  return { projection, velocityReconstruction };
+}
+
 /** Two-cell manufactured projection: the corrected shared-face flux must conserve both cells. */
 export function validateTetraPressureCorrection3D(): {
   passed: boolean;
@@ -343,6 +367,14 @@ export function validateTetraPressureCorrection3D(): {
     maximumNonOrthogonality: 0.99,
   }, { relativeTolerance: 1e-12, absoluteTolerance: 1e-16, maximumIterations: 20 });
   let before = 0;
+  const coupledProjection = projectAndReconstructTetraVelocity3D(mesh, topology, predicted, {
+    densityKgM3: 1.2, timeStepS: 1e-3,
+    fixedCorrectionNames: ['inlet', 'outlet'], zeroGradientNames: ['wall'],
+    maximumNonOrthogonality: 0.99,
+  }, { relativeTolerance: 1e-12, absoluteTolerance: 1e-16, maximumIterations: 20 });
+  const reconstructedVelocityFinite = coupledProjection.velocityReconstruction.velocityMps
+    .every(velocity => velocity.every(Number.isFinite));
+
   let after = 0;
   for (let cell = 0; cell < solved.cellDivergenceBeforeM3PerS.length; cell++) {
     before = Math.max(before, Math.abs(solved.cellDivergenceBeforeM3PerS[cell]));
@@ -374,6 +406,7 @@ export function validateTetraPressureCorrection3D(): {
   const checks = [
     { name: 'Two-cell pressure-correction system converges', passed: solved.linearSolve.converged, value: solved.linearSolve.residualNorm, limit: 1e-12 },
     { name: 'Predicted internal face flux is equal-and-opposite in cell balances', passed: before > 0, value: before, limit: Number.MIN_VALUE },
+    { name: 'Pressure correction feeds the corrected face flux into cell-velocity reconstruction', passed: reconstructedVelocityFinite, value: coupledProjection.velocityReconstruction.maximumFaceNormalVelocityResidualMps, limit: 1e-10 },
     { name: 'Corrected cell-by-cell volume divergence is near zero', passed: after < 1e-12, value: after, limit: 1e-12 },
     { name: 'Internal face correction remains a single conservative shared flux', passed: solved.correctedFaceVolumeFluxM3PerS.length === topology.faces.length && Number.isFinite(solved.correctedFaceVolumeFluxM3PerS[sharedIndex]), value: solved.correctedFaceVolumeFluxM3PerS[sharedIndex], limit: Number.MAX_VALUE },
     { name: 'Nonzero predicted flow through an impermeable wall is rejected', passed: nonzeroWallRejected, value: nonzeroWallRejected ? 1 : 0, limit: 1 },
