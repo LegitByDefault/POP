@@ -297,10 +297,10 @@ export function validateTetraPressureVelocityCoupling3D(): {
   };
   const multiCellResult = solveTetraPressureVelocityCoupling3D(
     multiCellMesh, multiCellTopology, multiCellOptions, pcg);
-  // A four-segment triangular prism duct exercises a genuinely connected
-  // multi-cell 3D channel rather than the two-cell bipyramid above. This is
-  // an algorithmic channel-flow/conservation regression, not an analytical
-  // accuracy benchmark (the cross-section is intentionally under-resolved).
+  // A four-segment triangular prism duct with a subdivided cross-section
+  // exercises a connected 3D channel with multiple cells across its width
+  // and height. It is still an algorithmic flow/conservation regression,
+  // not an analytical accuracy benchmark or a mesh-convergence study.
   const ductSegments = 4;
   const ductCrossSectionDivisions = 2;
   const ductLengthM = 0.04;
@@ -467,6 +467,7 @@ export function validateTetraPressureVelocityCoupling3D(): {
     { name: 'Two-cell coupling retains one finite shared internal-face flux', passed: internalFaceIndices.length === 1 && Number.isFinite(multiCellInternalFlux), value: internalFaceIndices.length, limit: 1 },
     { name: 'Two-cell pressure-driven projection preserves cell continuity', passed: multiCellResult.maximumAbsoluteContinuityResidualM3PerS <= 1e-12, value: multiCellResult.maximumAbsoluteContinuityResidualM3PerS, limit: 1e-12 },
     { name: 'Forty-eight-cell refined 3D triangular duct fixture has the expected connected tetrahedral topology', passed: ductCrossSectionTriangles.length === 4 && ductTetrahedra.length === 48 && ductTopology.interiorFaceCount === 68 && ductBoundaryFaceCounts.inlet === 4 && ductBoundaryFaceCounts.outlet === 4 && ductBoundaryFaceCounts.wall === 48, value: ductTopology.interiorFaceCount, limit: 68 },
+    { name: 'Refined triangular duct tetrahedra have positive volumes and reproduce the analytical prism volume', passed: ductVolumes.every(volume => Number.isFinite(volume) && volume > 0) && Math.abs(ductMesh.totalVolumeM3 - 0.5 * ductHeightM * ductHeightM * ductLengthM) <= 1e-15, value: ductMesh.totalVolumeM3, limit: 0.5 * ductHeightM * ductHeightM * ductLengthM },
     { name: 'Forty-eight-cell pressure-driven duct coupling produces a finite state', passed: ductFinite, value: ductFinite ? 0 : 1, limit: 0 },
     { name: 'Forty-eight-cell pressure difference drives positive outlet flow', passed: ductAxialFlow > 1e-12, value: ductAxialFlow, limit: 1e-12 },
     { name: 'Forty-eight-cell duct inlet and outlet flow rates balance globally', passed: ductGlobalFlowImbalance <= 1e-12 * Math.max(ductAxialFlow, ductInletFlow, 1e-12), value: ductGlobalFlowImbalance, limit: 1e-12 * Math.max(ductAxialFlow, ductInletFlow, 1e-12) },
