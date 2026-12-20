@@ -266,7 +266,6 @@ export function validateTetraRectangularDuctPressureDrop3D(
     });
     const pressureDropPa = fitPressureDropPa(timeStepMesh, result.cellStates, lengthM);
     const wallShearPa = result.boundaryWallShearPa?.wall?.areaWeightedMeanPa ?? Number.NaN;
-    const outletDensity = outletPressurePa / (gasConstant * temperatureK);
     const finalVolumeFlow = timeStepTopology.faces.reduce((sum, face) => {
       if (face.neighborCell !== null || face.boundaryName !== 'outlet') return sum;
       const left = result.cellStates[face.ownerCell];
