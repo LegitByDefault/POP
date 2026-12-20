@@ -143,7 +143,7 @@ export default function FluidVolumeSolverPanel({ ambientPressureKPa }: { ambient
       ductWorkerRef.current = null;
       setDuctBenchmarkRunning(false);
     };
-    const expectedWorkerBuildId = '9988928-rectangular-duct-volume-flux';
+    const expectedWorkerBuildId = 'ff90c3b-rectangular-duct-flow-history-check';
     let verifiedWorkerHandshake = false;
     worker.onmessage = (event: MessageEvent) => {
       const message = event.data as { type: string; buildId?: string; finalTimeS?: number; progress?: DuctBenchmarkProgress; result?: ReturnType<typeof validateTetraRectangularDuctPressureDrop3D>; message?: string };
