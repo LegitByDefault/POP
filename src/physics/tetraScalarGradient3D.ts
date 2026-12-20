@@ -403,12 +403,17 @@ export function reconstructTetraCellScalarGradients3D(
     const invalidCenterIndex = cellCentersM.findIndex(point =>
       !Array.isArray(point) || point.length !== 3 || !point.every(Number.isFinite));
     const invalidScalarIndex = scalarValues.findIndex(value => !Number.isFinite(value));
+    const shapeHint = scalarValues.length === 3 && count !== 3 &&
+      scalarValues.every(Number.isFinite)
+      ? 'received exactly three scalar entries for a different cell count; check whether a single 3-component vector was passed instead of one scalar per cell'
+      : 'expected one finite scalar per cell center';
     throw new RangeError(
       'Scalar-gradient reconstruction input mismatch: centers=' + count +
       ', scalarValues=' + scalarValues.length +
       ', neighborStencils=' + cellNeighborIndices.length +
       ', invalidCenterIndex=' + invalidCenterIndex +
-      ', invalidScalarIndex=' + invalidScalarIndex + '.',
+      ', invalidScalarIndex=' + invalidScalarIndex +
+      ', shapeHint=' + shapeHint + '.',
     );
   }
 
@@ -482,6 +487,16 @@ export function validateTetraCellScalarGradient3D(): {
   const recovered = reconstructTetraCellScalarGradients3D(centers, values, neighbors);
   const error = Math.max(...recovered.gradientsPerM.map(gradient =>
     Math.hypot(...gradient.map((value, axis) => value - exact[axis]))));
+  const threeComponentVectorMisuseIdentified = (() => {
+    try {
+      reconstructTetraCellScalarGradients3D(centers, [1, 2, 3], neighbors);
+      return false;
+    } catch (cause) {
+      return cause instanceof RangeError &&
+        cause.message.includes('centers=5, scalarValues=3') &&
+        cause.message.includes('single 3-component vector');
+    }
+  })();
   const rankDeficientRejected = (() => {
     try {
       reconstructTetraCellScalarGradients3D(
@@ -621,6 +636,7 @@ export function validateTetraCellScalarGradient3D(): {
     { name: 'Cell divergence is net outward volume flux divided by cell volume', passed: singleCellNonzeroFluxDivergenceError < 1e-12, value: singleCellNonzeroFluxDivergenceError, limit: 1e-12 },
     { name: 'Affine manufactured velocity field recovers analytical cell divergence', passed: divergenceError < 1e-10, value: divergenceError, limit: 1e-10 },
     { name: 'Affine manufactured velocity field recovers zero divergence gradient', passed: divergenceGradientError < 1e-10, value: divergenceGradientError, limit: 1e-10 },
+    { name: 'Scalar-gradient reconstruction identifies a three-component vector supplied instead of per-cell scalars', passed: threeComponentVectorMisuseIdentified, value: threeComponentVectorMisuseIdentified ? 0 : 1, limit: 0 },
     { name: 'Rank-deficient scalar-gradient stencils are rejected', passed: rankDeficientRejected, value: rankDeficientRejected ? 0 : 1, limit: 0 },
     { name: 'Velocity-divergence reconstruction identifies a missing per-cell neighbor stencil', passed: neighborStencilCountMismatchRejected, value: neighborStencilCountMismatchRejected ? 0 : 1, limit: 0 },
     { name: 'Scalar-gradient reconstruction reports finite conditioning', passed: Number.isFinite(recovered.maximumConditionPivotRatio), value: recovered.maximumConditionPivotRatio, limit: Number.MAX_VALUE },
