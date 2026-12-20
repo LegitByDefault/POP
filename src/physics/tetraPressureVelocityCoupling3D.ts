@@ -234,7 +234,7 @@ export function validateTetraPressureVelocityCoupling3D(): {
     minimumCellQuality: 0.5, metersPerNativeUnit: 1,
   };
   const topology = buildGmshFiniteVolumeTopology(mesh);
-  const result = solveTetraPressureVelocityCoupling3D(mesh, topology, {
+  const baseOptions: TetraPressureVelocityCouplingOptions3D = {
     densityKgM3: 1.2, dynamicViscosityPaS: 1.8e-5, timeStepS: 1e-3,
     initialVelocityMps: [[0, 0, 0]], initialCellPressurePa: [0],
     pressureBoundaryValuesPa: { inlet: 0, outlet: 0 },
@@ -243,17 +243,24 @@ export function validateTetraPressureVelocityCoupling3D(): {
     inletVelocityByBoundaryNameMps: { inlet: [0, 0, 0], outlet: [0, 0, 0] },
     maximumIterations: 2, velocityRelativeTolerance: 1e-8,
     continuityAbsoluteToleranceM3PerS: 1e-12, maximumNonOrthogonality: 0.99,
-  }, { relativeTolerance: 1e-12, absoluteTolerance: 1e-16, maximumIterations: 50 });
+  };
+  const pcg = { relativeTolerance: 1e-12, absoluteTolerance: 1e-16, maximumIterations: 50 };
+  const result = solveTetraPressureVelocityCoupling3D(mesh, topology, baseOptions, pcg);
   const drivenResult = solveTetraPressureVelocityCoupling3D(mesh, topology, {
-    densityKgM3: 1.2, dynamicViscosityPaS: 1.8e-5, timeStepS: 1e-3,
-    initialVelocityMps: [[0, 0, 0]], initialCellPressurePa: [0],
-    pressureBoundaryValuesPa: { inlet: 10, outlet: 0 },
-    fixedCorrectionNames: ['inlet', 'outlet'],
-    wallVelocityByBoundaryNameMps: { wall: [0, 0, 0] },
-    inletVelocityByBoundaryNameMps: { inlet: [0, 0, 0], outlet: [0, 0, 0] },
-    maximumIterations: 2, velocityRelativeTolerance: 1e-8,
-    continuityAbsoluteToleranceM3PerS: 1e-12, maximumNonOrthogonality: 0.99,
-  }, { relativeTolerance: 1e-12, absoluteTolerance: 1e-16, maximumIterations: 50 });
+    ...baseOptions, pressureBoundaryValuesPa: { inlet: 10, outlet: 0 },
+  }, pcg);
+  const rejectsInvalidOptions = (candidate: TetraPressureVelocityCouplingOptions3D): boolean => {
+    try { solveTetraPressureVelocityCoupling3D(mesh, topology, candidate, pcg); return false; }
+    catch { return true; }
+  };
+  const invalidDensityRejected = rejectsInvalidOptions({ ...baseOptions, densityKgM3: 0 });
+  const invalidTimeStepRejected = rejectsInvalidOptions({ ...baseOptions, timeStepS: Number.NaN });
+  const duplicatePressureBoundaryRejected = rejectsInvalidOptions({
+    ...baseOptions, fixedCorrectionNames: ['inlet', 'outlet', 'inlet'],
+  });
+  const unknownWallBoundaryRejected = rejectsInvalidOptions({
+    ...baseOptions, wallVelocityByBoundaryNameMps: { wall: [0, 0, 0], missing: [0, 0, 0] },
+  });
   const drivenMaximumSpeed = Math.max(...drivenResult.velocityMps.map(value => Math.hypot(...value)));
   const finite = result.velocityMps.every(value => value.every(Number.isFinite)) &&
     result.cellPressurePa.every(Number.isFinite) &&
@@ -264,6 +271,9 @@ export function validateTetraPressureVelocityCoupling3D(): {
     { name: 'A nonzero prescribed pressure difference drives a finite velocity response', passed: drivenMaximumSpeed > 1e-12 && Number.isFinite(drivenMaximumSpeed), value: drivenMaximumSpeed, limit: 1e-12 },
     { name: 'Driven pressure/velocity coupling preserves corrected cell continuity', passed: drivenResult.maximumAbsoluteContinuityResidualM3PerS <= 1e-12, value: drivenResult.maximumAbsoluteContinuityResidualM3PerS, limit: 1e-12 },
     { name: 'Coupled pressure correction preserves cell continuity', passed: result.maximumAbsoluteContinuityResidualM3PerS <= 1e-12, value: result.maximumAbsoluteContinuityResidualM3PerS, limit: 1e-12 },
+    { name: 'Non-positive density and non-finite time step are rejected', passed: invalidDensityRejected && invalidTimeStepRejected, value: invalidDensityRejected && invalidTimeStepRejected ? 0 : 1, limit: 0 },
+    { name: 'Duplicate pressure boundaries are rejected', passed: duplicatePressureBoundaryRejected, value: duplicatePressureBoundaryRejected ? 0 : 1, limit: 0 },
+    { name: 'Unknown wall boundary names are rejected', passed: unknownWallBoundaryRejected, value: unknownWallBoundaryRejected ? 0 : 1, limit: 0 },
   ];
   return { passed: checks.every(check => check.passed), checks };
 }
