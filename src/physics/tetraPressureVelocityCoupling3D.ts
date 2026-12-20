@@ -283,7 +283,10 @@ export function validateTetraPressureVelocityCoupling3D(): {
     initialVelocityMps: [[0, 0, 0], [0, 0, 0]],
     initialCellPressurePa: [5, 5],
     pressureBoundaryValuesPa: { inlet: 10, outlet: 0 },
-    maximumIterations: 8,
+    // The coupled pressure correction is iterative; allow enough fixed-point
+    // updates to satisfy the explicit velocity-change criterion rather than
+    // treating a finite intermediate transient state as converged.
+    maximumIterations: 64,
     timeStepS: 1e-2,
     maximumNonOrthogonality: 0.99,
   };
