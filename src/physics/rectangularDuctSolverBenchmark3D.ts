@@ -1,5 +1,5 @@
 import { buildGmshFiniteVolumeTopology, type MetricGmshFluidMesh, type GmshBoundaryFace } from './gmshFluidMesh';
-import { solveTransientTetraEuler } from './transientTetraEuler';
+import { solveTransientTetraEuler, subsonicPressureBoundaryState3D } from './transientTetraEuler';
 import { calculateRectangularDuctPressureDrop } from './threeDimensionalBenchmarks';
 import { slau2EulerFlux3D, type EulerPrimitive3D } from './tetraEuler';
 
@@ -190,7 +190,7 @@ export function validateTetraRectangularDuctPressureDrop3D(
     const finalOutletMassFlowKgPerS = topology.faces.reduce((sum, face) => {
       if (face.neighborCell !== null || face.boundaryName !== 'outlet') return sum;
       const left = result.cellStates[face.ownerCell];
-      const right = { ...left, pressurePa: outletPressurePa };
+      const right = subsonicPressureBoundaryState3D(left, face.outwardNormal, outletPressurePa, gamma);
       return sum + slau2EulerFlux3D(left, right, face.outwardNormal, gamma).flux[0] * face.areaM2;
     }, 0);
     const volumetricFlowM3PerS = Math.abs(finalOutletMassFlowKgPerS) / outletDensity;
@@ -254,7 +254,7 @@ export function validateTetraRectangularDuctPressureDrop3D(
     const finalMassFlow = timeStepTopology.faces.reduce((sum, face) => {
       if (face.neighborCell !== null || face.boundaryName !== 'outlet') return sum;
       const left = result.cellStates[face.ownerCell];
-      const right = { ...left, pressurePa: outletPressurePa };
+      const right = subsonicPressureBoundaryState3D(left, face.outwardNormal, outletPressurePa, gamma);
       return sum + slau2EulerFlux3D(left, right, face.outwardNormal, gamma).flux[0] * face.areaM2;
     }, 0);
     const initialDensity = timeStepInitial[0].densityKgM3;
