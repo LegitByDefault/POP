@@ -168,8 +168,35 @@ export function validateTetraCellScalarGradient3D(): {
       return false;
     } catch { return true; }
   })();
+  const isolatedMesh: MetricGmshFluidMesh = {
+    format: 'Gmsh 2.2 ASCII',
+    nodes: [
+      { id: 1, x: 0, y: 0, z: 0 }, { id: 2, x: 1, y: 0, z: 0 },
+      { id: 3, x: 0, y: 1, z: 0 }, { id: 4, x: 0, y: 0, z: 1 },
+    ],
+    tetrahedra: [{ nodeIds: [1, 2, 3, 4], volumeM3: 1 / 6 }],
+    boundaryFaces: [], physicalNames: new Map(), boundaryFaceCounts: {},
+    totalVolumeM3: 1 / 6, minimumCellVolumeM3: 1 / 6, maximumCellVolumeM3: 1 / 6,
+    connectedComponents: 1, minimumCellQuality: 1, metersPerNativeUnit: 1,
+  };
+  const isolatedTopology: GmshFiniteVolumeTopology = {
+    faces: [0, 1, 2, 3].map(() => ({
+      nodeIds: [1, 2, 3] as [number, number, number], ownerCell: 0, neighborCell: null,
+      areaM2: 1, centerM: [0, 0, 0] as Vector3M, outwardNormal: [1, 0, 0] as Vector3M,
+      boundaryName: 'wall',
+    })),
+    cellFaceIndices: [[0, 1, 2, 3]], cellFaceOrientations: [[1, 1, 1, 1]],
+    interiorFaceCount: 0, boundaryFaceCount: 4, boundaryAreasM2: { wall: 4 },
+  };
+  const topologyStencilRejected = (() => {
+    try {
+      reconstructTetraCellScalarGradientsFromTopology3D(isolatedMesh, isolatedTopology, [1]);
+      return false;
+    } catch { return true; }
+  })();
   const checks = [
     { name: 'Affine scalar gradients are exactly recovered on full-rank cell stencils', passed: error < 1e-10, value: error, limit: 1e-10 },
+    { name: 'Topology-derived boundary stencils without enough neighbors are rejected', passed: topologyStencilRejected, value: topologyStencilRejected ? 0 : 1, limit: 0 },
     { name: 'Rank-deficient scalar-gradient stencils are rejected', passed: rankDeficientRejected, value: rankDeficientRejected ? 0 : 1, limit: 0 },
     { name: 'Scalar-gradient reconstruction reports finite conditioning', passed: Number.isFinite(recovered.maximumConditionPivotRatio), value: recovered.maximumConditionPivotRatio, limit: Number.MAX_VALUE },
   ];
