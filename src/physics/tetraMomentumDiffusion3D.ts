@@ -1,5 +1,6 @@
 import { buildGmshFiniteVolumeTopology, type MetricGmshFluidMesh, type GmshFiniteVolumeTopology } from './gmshFluidMesh';
 import { solveCsrPcg3D, type CsrMatrix3D, type PcgOptions3D, type PcgResult3D } from './sparseLinearSolver3D';
+import { reconstructTetraCellScalarGradientsFromTopology3D } from './tetraScalarGradient3D';
 
 export type TetraMomentumDiffusionOptions3D = {
   densityKgM3: number;
@@ -11,7 +12,9 @@ export type TetraMomentumDiffusionOptions3D = {
   zeroGradientBoundaryNames?: string[];
   /** Cell-centred pressure gradients in Pa/m; contributes -V grad(p) to momentum RHS. */
   pressureGradientPaPerM?: [number, number, number][];
-  /** Gradient of velocity divergence, ∇(∇·u), in 1/(m·s); explicit constant-viscosity stress correction. */
+  /** Cell-centred velocity divergence, ∇·u, in 1/s. Its gradient is reconstructed from mesh topology when supplied. */
+  velocityDivergencePerS?: number[];
+  /** Explicit gradient of velocity divergence, ∇(∇·u), in 1/(m·s); mutually exclusive with velocityDivergencePerS. */
   velocityDivergenceGradientPerMpsM?: [number, number, number][];
   /** Oriented face mass flow in kg/s, positive out of each face's owner cell. */
   faceMassFlowKgPerS?: number[];
@@ -76,6 +79,9 @@ export function solveTetraImplicitMomentumDiffusion3D(
       (options.velocityDivergenceGradientPerMpsM !== undefined &&
         (options.velocityDivergenceGradientPerMpsM.length !== count ||
          options.velocityDivergenceGradientPerMpsM.some(gradient => !Array.isArray(gradient) || gradient.length !== 3 || !gradient.every(Number.isFinite)))) ||
+      (options.velocityDivergencePerS !== undefined &&
+        (options.velocityDivergencePerS.length !== count || !options.velocityDivergencePerS.every(Number.isFinite))) ||
+      (options.velocityDivergencePerS !== undefined && options.velocityDivergenceGradientPerMpsM !== undefined) ||
       (options.faceMassFlowKgPerS !== undefined &&
         (options.faceMassFlowKgPerS.length !== topology.faces.length || !options.faceMassFlowKgPerS.every(Number.isFinite))) ||
       (options.inletVelocityByBoundaryNameMps !== undefined &&
@@ -177,6 +183,9 @@ export function solveTetraImplicitMomentumDiffusion3D(
     }
   }
 
+  const reconstructedDivergenceGradient = options.velocityDivergencePerS === undefined ? undefined :
+    reconstructTetraCellScalarGradientsFromTopology3D(mesh, topology, options.velocityDivergencePerS).gradientsPerM;
+
   const rows = Array.from({ length: count }, () => new Map<number, number>());
   const rhs = [new Float64Array(count), new Float64Array(count), new Float64Array(count)];
   const add = (row: number, column: number, value: number) =>
@@ -187,7 +196,7 @@ export function solveTetraImplicitMomentumDiffusion3D(
     add(cell, cell, transient);
     for (let axis = 0; axis < 3; axis++) {
       const pressureGradient = options.pressureGradientPaPerM?.[cell][axis] ?? 0;
-      const divergenceGradient = options.velocityDivergenceGradientPerMpsM?.[cell][axis] ?? 0;
+      const divergenceGradient = options.velocityDivergenceGradientPerMpsM?.[cell][axis] ?? reconstructedDivergenceGradient?.[cell][axis] ?? 0;
       rhs[axis][cell] = transient * previousVelocityMps[cell][axis] -
         mesh.tetrahedra[cell].volumeM3 * pressureGradient +
         mesh.tetrahedra[cell].volumeM3 * (mu / 3) * divergenceGradient;
