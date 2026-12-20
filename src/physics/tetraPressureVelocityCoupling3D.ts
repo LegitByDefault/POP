@@ -57,6 +57,7 @@ export function solveTetraPressureVelocityCoupling3D(
   const continuityTolerance = options.continuityAbsoluteToleranceM3PerS ?? 1e-12;
   const maximumNonOrthogonality = options.maximumNonOrthogonality ?? 0.15;
   if (!count || options.initialVelocityMps.length !== count ||
+      options.initialVelocityMps.some(value => !Array.isArray(value) || value.length !== 3 || !value.every(Number.isFinite)) ||
       options.initialCellPressurePa.length !== count ||
       !options.initialCellPressurePa.every(Number.isFinite) ||
       !Number.isInteger(maximumIterations) || maximumIterations < 1 || maximumIterations > 10000 ||
@@ -64,6 +65,12 @@ export function solveTetraPressureVelocityCoupling3D(
       !Number.isFinite(continuityTolerance) || continuityTolerance < 0 ||
       !Number.isFinite(maximumNonOrthogonality) || maximumNonOrthogonality < 0 || maximumNonOrthogonality >= 1) {
     throw new RangeError('Pressure/velocity coupling requires complete finite initial fields and valid iteration tolerances.');
+  }
+  if (!options.pressureBoundaryValuesPa ||
+      options.fixedCorrectionNames.some(name =>
+        !Object.prototype.hasOwnProperty.call(options.pressureBoundaryValuesPa, name) ||
+        !Number.isFinite(options.pressureBoundaryValuesPa[name]))) {
+    throw new RangeError('Every fixed pressure-correction boundary requires a finite prescribed static pressure.');
   }
   const wall = options.wallVelocityByBoundaryNameMps;
   const pressureNames = new Set(options.fixedCorrectionNames);
@@ -113,10 +120,11 @@ export function solveTetraPressureVelocityCoupling3D(
   }, pcgOptions);
   faceFlux.set(initialProjection.correctedFaceVolumeFluxM3PerS);
   velocity = reconstructTetraCellVelocities3D(mesh, topology, faceFlux).velocityMps;
+  for (let cell = 0; cell < count; cell++) pressure[cell] += initialProjection.pressureCorrectionPa[cell];
 
   let maximumRelativeVelocityChange = Number.POSITIVE_INFINITY;
   let maximumAbsoluteContinuityResidualM3PerS = initialProjection.maximumAbsoluteDivergenceAfterM3PerS;
-  let maximumPressureCorrectionPa = 0;
+  let maximumPressureCorrectionPa = Math.max(0, ...Array.from(initialProjection.pressureCorrectionPa, Math.abs));
   let pressureCorrectionSolves = 1;
   let iterations = 0;
   let converged = false;
