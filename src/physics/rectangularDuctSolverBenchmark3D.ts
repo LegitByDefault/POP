@@ -171,7 +171,6 @@ export function validateTetraRectangularDuctPressureDrop3D(
     const initial = mesh.tetrahedra.map((): EulerPrimitive3D => ({
       densityKgM3: initialDensity, pressurePa: initialPressure, velocityMps: [0,0,0],
     }));
-    const outletDensity = outletPressurePa / (gasConstant * temperatureK);
     const sampledOutletFlowM3PerS: { timeMs: number; flowM3PerS: number }[] = [];
     const flowFromSample = (sampleStates: EulerPrimitive3D[]) => Math.abs(topology.faces.reduce((sum, face) => {
       if (face.neighborCell !== null || face.boundaryName !== 'outlet') return sum;
