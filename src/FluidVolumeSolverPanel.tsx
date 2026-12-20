@@ -61,13 +61,23 @@ export default function FluidVolumeSolverPanel({ ambientPressureKPa }: { ambient
 
   const runSolverValidation = () => {
     try {
-      const transientChecks = validateTransientTetraEuler();
-      const pressureChecks = validateTetraPressurePoisson3D();
-      const projectionChecks = validateTetraPressureCorrection3D();
-      const velocityReconstructionChecks = validateTetraCellVelocityReconstruction3D();
-      const momentumDiffusionChecks = validateTetraImplicitMomentumDiffusion3D();
-      const scalarGradientChecks = validateTetraCellScalarGradient3D();
-      const pressureVelocityCouplingChecks = validateTetraPressureVelocityCoupling3D();
+      // Keep each regression stage identifiable: a thrown fixture error must
+      // name the validator that failed instead of collapsing the entire suite
+      // into an opaque 0/1 result.
+      const runStage = <T,>(name: string, validate: () => T): T => {
+        try { return validate(); }
+        catch (cause) {
+          const detail = cause instanceof Error ? cause.message : String(cause);
+          throw new Error(name + ': ' + detail);
+        }
+      };
+      const transientChecks = runStage('Transient tetrahedral Euler', validateTransientTetraEuler);
+      const pressureChecks = runStage('Tetrahedral pressure Poisson', validateTetraPressurePoisson3D);
+      const projectionChecks = runStage('Tetrahedral pressure correction', validateTetraPressureCorrection3D);
+      const velocityReconstructionChecks = runStage('Tetrahedral velocity reconstruction', validateTetraCellVelocityReconstruction3D);
+      const momentumDiffusionChecks = runStage('Tetrahedral momentum diffusion', validateTetraImplicitMomentumDiffusion3D);
+      const scalarGradientChecks = runStage('Tetrahedral scalar-gradient reconstruction', validateTetraCellScalarGradient3D);
+      const pressureVelocityCouplingChecks = runStage('Tetrahedral pressure/velocity coupling', validateTetraPressureVelocityCoupling3D);
       const checks = {
         passed: transientChecks.passed && pressureChecks.passed && projectionChecks.passed && velocityReconstructionChecks.passed && momentumDiffusionChecks.passed && scalarGradientChecks.passed && pressureVelocityCouplingChecks.passed,
         checks: [...transientChecks.checks, ...pressureChecks.checks, ...projectionChecks.checks, ...velocityReconstructionChecks.checks, ...momentumDiffusionChecks.checks, ...scalarGradientChecks.checks, ...pressureVelocityCouplingChecks.checks],
