@@ -344,6 +344,12 @@ export function validateTetraCellScalarGradient3D(): {
       return false;
     } catch { return true; }
   })();
+  const singleCellFluxDivergence = computeTetraFaceFluxDivergence3D(
+    isolatedMesh, isolatedTopology, [1, -1, 0, 0]);
+  const singleCellFluxDivergenceError = Math.abs(singleCellFluxDivergence[0]);
+  const singleCellNonzeroFluxDivergence = computeTetraFaceFluxDivergence3D(
+    isolatedMesh, isolatedTopology, [1, 0, 0, 0]);
+  const singleCellNonzeroFluxDivergenceError = Math.abs(singleCellNonzeroFluxDivergence[0] - 6);
   const manufacturedCenters: Vector3M[] = [];
   for (const x of [-1, 0, 1]) for (const y of [-1, 0, 1]) for (const z of [-1, 0, 1]) {
     manufacturedCenters.push([x, y, z]);
@@ -361,6 +367,8 @@ export function validateTetraCellScalarGradient3D(): {
   const checks = [
     { name: 'Affine scalar gradients are exactly recovered on full-rank cell stencils', passed: error < 1e-10, value: error, limit: 1e-10 },
     { name: 'Topology-derived boundary stencils without enough neighbors are rejected', passed: topologyStencilRejected, value: topologyStencilRejected ? 0 : 1, limit: 0 },
+    { name: 'Shared-face finite-volume fluxes produce the exact cell divergence', passed: singleCellFluxDivergenceError < 1e-12, value: singleCellFluxDivergenceError, limit: 1e-12 },
+    { name: 'Cell divergence is net outward volume flux divided by cell volume', passed: singleCellNonzeroFluxDivergenceError < 1e-12, value: singleCellNonzeroFluxDivergenceError, limit: 1e-12 },
     { name: 'Affine manufactured velocity field recovers analytical cell divergence', passed: divergenceError < 1e-10, value: divergenceError, limit: 1e-10 },
     { name: 'Affine manufactured velocity field recovers zero divergence gradient', passed: divergenceGradientError < 1e-10, value: divergenceGradientError, limit: 1e-10 },
     { name: 'Rank-deficient scalar-gradient stencils are rejected', passed: rankDeficientRejected, value: rankDeficientRejected ? 0 : 1, limit: 0 },
