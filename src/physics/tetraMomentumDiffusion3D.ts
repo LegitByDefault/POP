@@ -1,6 +1,6 @@
 import { buildGmshFiniteVolumeTopology, type MetricGmshFluidMesh, type GmshFiniteVolumeTopology } from './gmshFluidMesh';
 import { solveCsrPcg3D, type CsrMatrix3D, type PcgOptions3D, type PcgResult3D } from './sparseLinearSolver3D';
-import { reconstructTetraCellScalarGradientsFromTopology3D, reconstructTetraVelocityDivergenceGradientFromTopology3D } from './tetraScalarGradient3D';
+import { reconstructTetraCellScalarGradientsFromTopology3D, reconstructTetraFaceFluxDivergenceGradientFromTopology3D, reconstructTetraVelocityDivergenceGradientFromTopology3D } from './tetraScalarGradient3D';
 
 export type TetraMomentumDiffusionOptions3D = {
   densityKgM3: number;
@@ -14,6 +14,8 @@ export type TetraMomentumDiffusionOptions3D = {
   pressureGradientPaPerM?: [number, number, number][];
   /** Cell-centred velocity divergence, ∇·u, in 1/s. Its gradient is reconstructed from mesh topology when supplied. */
   velocityDivergencePerS?: number[];
+  /** Reconstruct ∇(∇·u) from the conservative projected face-volume-flux field. */
+  faceVolumeFluxM3PerS?: number[];
   /** Reconstruct ∇(∇·u) directly from previousVelocityMps using two face-connected neighbor rings. */
   reconstructVelocityDivergenceGradientFromVelocity?: boolean;
   /** Explicit gradient of velocity divergence, ∇(∇·u), in 1/(m·s); mutually exclusive with velocityDivergencePerS. */
@@ -85,7 +87,10 @@ export function solveTetraImplicitMomentumDiffusion3D(
         (options.velocityDivergencePerS.length !== count || !options.velocityDivergencePerS.every(Number.isFinite))) ||
       (options.velocityDivergencePerS !== undefined && options.velocityDivergenceGradientPerMpsM !== undefined) ||
       (options.reconstructVelocityDivergenceGradientFromVelocity === true &&
-        (options.velocityDivergencePerS !== undefined || options.velocityDivergenceGradientPerMpsM !== undefined)) ||
+        (options.velocityDivergencePerS !== undefined || options.velocityDivergenceGradientPerMpsM !== undefined || options.faceVolumeFluxM3PerS !== undefined)) ||
+      (options.faceVolumeFluxM3PerS !== undefined &&
+        (options.faceVolumeFluxM3PerS.length !== topology.faces.length || !options.faceVolumeFluxM3PerS.every(Number.isFinite) ||
+         options.velocityDivergencePerS !== undefined || options.velocityDivergenceGradientPerMpsM !== undefined)) ||
       (options.faceMassFlowKgPerS !== undefined &&
         (options.faceMassFlowKgPerS.length !== topology.faces.length || !options.faceMassFlowKgPerS.every(Number.isFinite))) ||
       (options.inletVelocityByBoundaryNameMps !== undefined &&
@@ -189,6 +194,8 @@ export function solveTetraImplicitMomentumDiffusion3D(
 
   const reconstructedDivergenceGradient = options.velocityDivergencePerS !== undefined ?
     reconstructTetraCellScalarGradientsFromTopology3D(mesh, topology, options.velocityDivergencePerS).gradientsPerM :
+    options.faceVolumeFluxM3PerS !== undefined ?
+      reconstructTetraFaceFluxDivergenceGradientFromTopology3D(mesh, topology, options.faceVolumeFluxM3PerS).divergenceGradientPerMpsM :
     options.reconstructVelocityDivergenceGradientFromVelocity === true ?
       reconstructTetraVelocityDivergenceGradientFromTopology3D(mesh, topology, previousVelocityMps).divergenceGradientPerMpsM : undefined;
 
@@ -404,6 +411,16 @@ export function validateTetraImplicitMomentumDiffusion3D(): {
       return false;
     } catch { return true; }
   })();
+  const faceFluxDivergenceStencilRejected = (() => {
+    try {
+      solveTetraImplicitMomentumDiffusion3D(mesh, topology, initial, {
+        densityKgM3: 1, dynamicViscosityPaS: 0.01, timeStepS: 0.1,
+        wallVelocityByBoundaryNameMps: {}, zeroGradientBoundaryNames: ['wall'],
+        faceVolumeFluxM3PerS: [0, 0, 0, 0],
+      });
+      return false;
+    } catch { return true; }
+  })();
   const topologyVelocityDivergenceStencilRejected = (() => {
     try {
       solveTetraImplicitMomentumDiffusion3D(mesh, topology, initial, {
@@ -554,6 +571,7 @@ export function validateTetraImplicitMomentumDiffusion3D(): {
     { name: 'Cell mass-flow imbalance is rejected before momentum update', passed: unbalancedMassFlowRejected, value: unbalancedMassFlowRejected ? 0 : 1, limit: 0 },
     { name: 'Mass leakage through a stationary no-slip wall is rejected', passed: stationaryWallLeakRejected, value: stationaryWallLeakRejected ? 0 : 1, limit: 0 },
     { name: 'Boundary inflow without prescribed velocity is rejected', passed: missingInletRejected, value: missingInletRejected ? 0 : 1, limit: 0 },
+    { name: 'Projected face-flux divergence rejects rank-deficient gradient stencils', passed: faceFluxDivergenceStencilRejected, value: faceFluxDivergenceStencilRejected ? 0 : 1, limit: 0 },
     { name: 'Topology-derived divergence gradients reject insufficient neighbor stencils', passed: insufficientDivergenceStencilRejected, value: insufficientDivergenceStencilRejected ? 0 : 1, limit: 0 },
     { name: 'Velocity-derived divergence reconstruction rejects insufficient mesh stencils', passed: topologyVelocityDivergenceStencilRejected, value: topologyVelocityDivergenceStencilRejected ? 0 : 1, limit: 0 },
     { name: 'Velocity-derived divergence mode rejects conflicting explicit gradient input', passed: conflictingVelocityDivergenceModeRejected, value: conflictingVelocityDivergenceModeRejected ? 0 : 1, limit: 0 },
