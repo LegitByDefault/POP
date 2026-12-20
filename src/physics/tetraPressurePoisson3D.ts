@@ -57,12 +57,22 @@ export function assembleTetraPressurePoisson3D(
       topology.cellFaceOrientations.length !== count) {
     throw new RangeError('Pressure assembly requires complete cell-to-face incidence arrays.');
   }
+  if (topology.faces.length !== count * 4 - topology.interiorFaceCount) {
+    throw new Error('Pressure topology face count is inconsistent with tetrahedral cell and interior-face counts.');
+  }
+  const cellNodeSets = mesh.tetrahedra.map(cell => new Set(cell.nodeIds));
+  if (cellNodeSets.some(nodes => nodes.size !== 4)) {
+    throw new Error('Pressure assembly requires four distinct node IDs in every tetrahedron.');
+  }
   const incidence = topology.faces.map(() => new Map<number, number>());
   for (let cell = 0; cell < count; cell++) {
     const indices = topology.cellFaceIndices[cell];
     const orientations = topology.cellFaceOrientations[cell];
     if (!Array.isArray(indices) || !Array.isArray(orientations) || indices.length !== orientations.length) {
       throw new RangeError('Pressure assembly found inconsistent cell-face incidence data.');
+    }
+    if (indices.length !== 4 || new Set(indices).size !== 4) {
+      throw new Error('Every tetrahedral pressure cell must reference exactly four distinct faces.');
     }
     for (let local = 0; local < indices.length; local++) {
       const faceIndex = indices[local];
@@ -82,6 +92,15 @@ export function assembleTetraPressurePoisson3D(
     const actual = incidence[index];
     if (actual.size !== expected.length || expected.some(([cell, orientation]) => actual.get(cell as number) !== orientation)) {
       throw new Error('Pressure face ' + index + ' does not match its oriented cell-face incidence.');
+    }
+    const faceNodeSet = new Set(face.nodeIds);
+    if (faceNodeSet.size !== 3 || [...faceNodeSet].some(nodeId => !Number.isInteger(nodeId))) {
+      throw new Error('Pressure face ' + index + ' has invalid or duplicate node IDs.');
+    }
+    for (const cellIndex of actual.keys()) {
+      if ([...faceNodeSet].some(nodeId => !cellNodeSets[cellIndex].has(nodeId))) {
+        throw new Error('Pressure face ' + index + ' references nodes that do not belong to its adjacent tetrahedron.');
+      }
     }
   }
   const nodeById = new Map(mesh.nodes.map(node => [node.id, node]));
