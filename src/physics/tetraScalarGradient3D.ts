@@ -131,6 +131,76 @@ export function reconstructTetraVelocityDivergenceGradient3D(
 }
 
 /**
+ * Reconstruct cell-centred scalar gradients with a finite-volume
+ * Green–Gauss face sum. Interior face values are linearly averaged; named
+ * Dirichlet boundary values are supplied by physical group; other boundaries
+ * use the owner-cell value (zero normal gradient). Unlike a neighbor-only
+ * least-squares stencil, this remains defined for single-cell boundary
+ * tetrahedra and preserves constant fields exactly.
+ */
+export function reconstructTetraCellScalarGradientsGreenGauss3D(
+  mesh: MetricGmshFluidMesh,
+  topology: GmshFiniteVolumeTopology,
+  scalarValues: ArrayLike<number>,
+  dirichletBoundaryValues: Record<string, number> = {},
+): Vector3M[] {
+  const count = mesh.tetrahedra.length;
+  if (!count || scalarValues.length !== count ||
+      topology.cellFaceIndices.length !== count ||
+      topology.cellFaceOrientations.length !== count ||
+      !Array.from(scalarValues).every(Number.isFinite) ||
+      Object.entries(dirichletBoundaryValues).some(([name, value]) => !name || !Number.isFinite(value))) {
+    throw new RangeError('Green–Gauss gradients require finite cell scalars and valid tetrahedral topology.');
+  }
+  const gradients = Array.from({ length: count }, () => [0, 0, 0] as Vector3M);
+  const seen = new Set<string>();
+  for (let faceIndex = 0; faceIndex < topology.faces.length; faceIndex++) {
+    const face = topology.faces[faceIndex];
+    const owner = face.ownerCell;
+    if (!Number.isInteger(owner) || owner < 0 || owner >= count ||
+        !(face.areaM2 > 0) || !Number.isFinite(face.areaM2) ||
+        !Array.isArray(face.outwardNormal) || face.outwardNormal.length !== 3 ||
+        !face.outwardNormal.every(Number.isFinite) ||
+        Math.abs(Math.hypot(...face.outwardNormal) - 1) > 1e-8) {
+      throw new Error('Green–Gauss gradient found invalid face geometry or owner index.');
+    }
+    const other = face.neighborCell;
+    let faceValue: number;
+    if (other !== null) {
+      if (!Number.isInteger(other) || other < 0 || other >= count || other === owner) {
+        throw new Error('Green–Gauss gradient found invalid interior-face neighbor.');
+      }
+      faceValue = 0.5 * (scalarValues[owner] + scalarValues[other]);
+      for (let axis = 0; axis < 3; axis++) {
+        const contribution = faceValue * face.areaM2 * face.outwardNormal[axis];
+        gradients[owner][axis] += contribution;
+        gradients[other][axis] -= contribution;
+      }
+    } else {
+      if (!face.boundaryName) throw new Error('Green–Gauss boundary face has no physical name.');
+      const prescribed = dirichletBoundaryValues[face.boundaryName];
+      faceValue = prescribed === undefined ? scalarValues[owner] : prescribed;
+      for (let axis = 0; axis < 3; axis++) {
+        gradients[owner][axis] += faceValue * face.areaM2 * face.outwardNormal[axis];
+      }
+      seen.add(face.boundaryName);
+    }
+  }
+  for (const name of Object.keys(dirichletBoundaryValues)) {
+    if (!seen.has(name)) throw new Error('Green–Gauss Dirichlet boundary "' + name + '" is not present in the mesh.');
+  }
+  return gradients.map((gradient, cell) => {
+    const volume = mesh.tetrahedra[cell].volumeM3;
+    if (!(volume > 0) || !Number.isFinite(volume)) {
+      throw new Error('Green–Gauss gradient requires positive finite cell volume.');
+    }
+    const result = gradient.map(value => value / volume) as Vector3M;
+    if (!result.every(Number.isFinite)) throw new Error('Green–Gauss gradient produced a non-finite result.');
+    return result;
+  });
+}
+
+/**
  * Compute cell-centred divergence from one conservative, owner-oriented
  * volumetric flux per mesh face. Internal face fluxes are applied with equal
  * and opposite signs to adjacent cells; the result is div(u) in 1/s.
