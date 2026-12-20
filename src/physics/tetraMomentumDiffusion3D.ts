@@ -155,6 +155,23 @@ export function solveTetraImplicitMomentumDiffusion3D(
     }
   }
 
+  if (options.faceMassFlowKgPerS !== undefined) {
+    for (let faceIndex = 0; faceIndex < topology.faces.length; faceIndex++) {
+      const face = topology.faces[faceIndex];
+      if (face.neighborCell !== null || !face.boundaryName || wall[face.boundaryName] === undefined) continue;
+      const wallVelocity = wall[face.boundaryName];
+      const expectedWallMassFlow = rho * face.areaM2 *
+        wallVelocity.reduce((sum, component, axis) => sum + component * face.outwardNormal[axis], 0);
+      const actualMassFlow = options.faceMassFlowKgPerS[faceIndex];
+      const tolerance = Math.max(1e-12, massFlowContinuityRelativeTolerance *
+        Math.max(Math.abs(expectedWallMassFlow), Math.abs(actualMassFlow)));
+      if (Math.abs(actualMassFlow - expectedWallMassFlow) > tolerance) {
+        throw new Error('Momentum face mass flow on no-slip wall "' + face.boundaryName +
+          '" is inconsistent with its prescribed wall-normal velocity.');
+      }
+    }
+  }
+
   const rows = Array.from({ length: count }, () => new Map<number, number>());
   const rhs = [new Float64Array(count), new Float64Array(count), new Float64Array(count)];
   const add = (row: number, column: number, value: number) =>
@@ -345,6 +362,16 @@ export function validateTetraImplicitMomentumDiffusion3D(): {
       return false;
     } catch { return true; }
   })();
+  const stationaryWallLeakRejected = (() => {
+    try {
+      solveTetraImplicitMomentumDiffusion3D(mesh, topology, initial, {
+        densityKgM3: 1, dynamicViscosityPaS: 0.01, timeStepS: 0.1,
+        wallVelocityByBoundaryNameMps: { wall: [0, 0, 0] }, zeroGradientBoundaryNames: [],
+        faceMassFlowKgPerS: [1, -1, 0, 0],
+      });
+      return false;
+    } catch { return true; }
+  })();
   const missingInletRejected = (() => {
     try {
       solveTetraImplicitMomentumDiffusion3D(mesh, topology, initial, {
@@ -451,6 +478,7 @@ export function validateTetraImplicitMomentumDiffusion3D(): {
     { name: 'Conservative upwind convection preserves uniform velocity at balanced mass flux', passed: convectiveUniformError < 1e-10, value: convectiveUniformError, limit: 1e-10 },
     { name: 'Internal-face upwind flux is conservative across two tetrahedral cells', passed: twoCellConvectionError < 1e-10, value: twoCellConvectionError, limit: 1e-10 },
     { name: 'Cell mass-flow imbalance is rejected before momentum update', passed: unbalancedMassFlowRejected, value: unbalancedMassFlowRejected ? 0 : 1, limit: 0 },
+    { name: 'Mass leakage through a stationary no-slip wall is rejected', passed: stationaryWallLeakRejected, value: stationaryWallLeakRejected ? 0 : 1, limit: 0 },
     { name: 'Boundary inflow without prescribed velocity is rejected', passed: missingInletRejected, value: missingInletRejected ? 0 : 1, limit: 0 },
     { name: 'Inconsistent tetrahedral face orientation is rejected', passed: badOrientationRejected, value: badOrientationRejected ? 0 : 1, limit: 0 },
     { name: 'Unspecified momentum boundary conditions are rejected', passed: undeclaredBoundaryRejected, value: undeclaredBoundaryRejected ? 0 : 1, limit: 0 },
