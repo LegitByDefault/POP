@@ -486,6 +486,32 @@ export function validateTetraCellScalarGradient3D(): {
     totalVolumeM3: 1 / 6, minimumCellVolumeM3: 1 / 6, maximumCellVolumeM3: 1 / 6,
     connectedComponents: 1, minimumCellQuality: 1, metersPerNativeUnit: 1,
   };
+  const greenGaussMesh: MetricGmshFluidMesh = {
+    ...isolatedMesh,
+    boundaryFaces: [
+      { nodeIds: [1, 2, 3], physicalTag: 1, physicalName: 'face0' },
+      { nodeIds: [1, 2, 4], physicalTag: 2, physicalName: 'face1' },
+      { nodeIds: [2, 3, 4], physicalTag: 3, physicalName: 'face2' },
+      { nodeIds: [3, 1, 4], physicalTag: 4, physicalName: 'face3' },
+    ],
+    physicalNames: new Map([['face0', 1], ['face1', 2], ['face2', 3], ['face3', 4]]),
+    boundaryFaceCounts: { face0: 1, face1: 1, face2: 1, face3: 1 },
+  };
+  const greenGaussTopology = buildGmshFiniteVolumeTopology(greenGaussMesh);
+  const affinePressureGradient: Vector3M = [2.5, -1.25, 0.75];
+  const affinePressureAt = (point: Vector3M) =>
+    4 + point.reduce((sum, value, axis) => sum + affinePressureGradient[axis] * value, 0);
+  const affineCellPressure = [affinePressureAt([0.25, 0.25, 0.25])];
+  const affineBoundaryPressure = Object.fromEntries(greenGaussTopology.faces.map(face => [
+    face.boundaryName!, affinePressureAt(face.centerM),
+  ]));
+  const greenGaussRecovered = reconstructTetraCellScalarGradientsGreenGauss3D(
+    greenGaussMesh, greenGaussTopology, affineCellPressure, affineBoundaryPressure);
+  const greenGaussAffineError = Math.hypot(...greenGaussRecovered[0].map(
+    (value, axis) => value - affinePressureGradient[axis]));
+  const greenGaussConstant = reconstructTetraCellScalarGradientsGreenGauss3D(
+    greenGaussMesh, greenGaussTopology, [7], { face0: 7, face1: 7, face2: 7, face3: 7 });
+  const greenGaussConstantError = Math.hypot(...greenGaussConstant[0]);
   const isolatedTopology: GmshFiniteVolumeTopology = {
     faces: [0, 1, 2, 3].map(() => ({
       nodeIds: [1, 2, 3] as [number, number, number], ownerCell: 0, neighborCell: null,
@@ -558,6 +584,8 @@ export function validateTetraCellScalarGradient3D(): {
   const divergenceGradientError = Math.max(...divergenceReconstruction.divergenceGradientPerMpsM.map(
     gradient => Math.hypot(...gradient)));
   const checks = [
+    { name: 'Green–Gauss recovers an affine pressure gradient on a boundary tetrahedron', passed: greenGaussAffineError < 1e-10, value: greenGaussAffineError, limit: 1e-10 },
+    { name: 'Green–Gauss preserves a constant pressure field', passed: greenGaussConstantError < 1e-12, value: greenGaussConstantError, limit: 1e-12 },
     { name: 'Affine scalar gradients are exactly recovered on full-rank cell stencils', passed: error < 1e-10, value: error, limit: 1e-10 },
     { name: 'Topology-derived boundary stencils without enough neighbors are rejected', passed: topologyStencilRejected, value: topologyStencilRejected ? 0 : 1, limit: 0 },
     { name: 'Internal face flux contributes equal and opposite cell divergence', passed: twoCellDivergenceError < 1e-12, value: twoCellDivergenceError, limit: 1e-12 },
