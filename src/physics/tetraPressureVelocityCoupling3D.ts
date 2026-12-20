@@ -371,6 +371,30 @@ export function validateTetraPressureVelocityCoupling3D(): {
       }
     }
   }
+  const ductAdjacency = Array.from({ length: ductTetrahedra.length }, () => [] as number[]);
+  for (const owners of ductFaceOwners.values()) {
+    if (owners.length === 2) {
+      ductAdjacency[owners[0]].push(owners[1]);
+      ductAdjacency[owners[1]].push(owners[0]);
+    }
+  }
+  const ductVisited = new Set<number>();
+  let ductConnectedComponents = 0;
+  for (let start = 0; start < ductTetrahedra.length; start++) {
+    if (ductVisited.has(start)) continue;
+    ductConnectedComponents++;
+    const stack = [start];
+    ductVisited.add(start);
+    while (stack.length) {
+      const cell = stack.pop()!;
+      for (const neighbor of ductAdjacency[cell]) {
+        if (!ductVisited.has(neighbor)) {
+          ductVisited.add(neighbor);
+          stack.push(neighbor);
+        }
+      }
+    }
+  }
   const ductBoundaryFaces: MetricGmshFluidMesh['boundaryFaces'] = [];
   const ductBoundaryFaceCounts: Record<string, number> = {};
   for (const key of ductFaceOwners.keys()) {
@@ -409,7 +433,7 @@ export function validateTetraPressureVelocityCoupling3D(): {
     boundaryFaceCounts: ductBoundaryFaceCounts,
     totalVolumeM3: ductVolumes.reduce((sum, value) => sum + value, 0),
     minimumCellVolumeM3: Math.min(...ductVolumes), maximumCellVolumeM3: Math.max(...ductVolumes),
-    connectedComponents: 1, minimumCellQuality: Math.min(...ductCellQualities), metersPerNativeUnit: 1,
+    connectedComponents: ductConnectedComponents, minimumCellQuality: Math.min(...ductCellQualities), metersPerNativeUnit: 1,
   };
   const ductTopology = buildGmshFiniteVolumeTopology(ductMesh);
   // Match the pressure-projection operator's exact cell-centre/face-normal
@@ -513,7 +537,7 @@ export function validateTetraPressureVelocityCoupling3D(): {
     { name: 'Two-cell pressure difference drives flow through the shared-face mesh', passed: multiCellBoundaryFlux > 1e-12, value: multiCellBoundaryFlux, limit: 1e-12 },
     { name: 'Two-cell coupling retains one finite shared internal-face flux', passed: internalFaceIndices.length === 1 && Number.isFinite(multiCellInternalFlux), value: internalFaceIndices.length, limit: 1 },
     { name: 'Two-cell pressure-driven projection preserves cell continuity', passed: multiCellResult.maximumAbsoluteContinuityResidualM3PerS <= 1e-12, value: multiCellResult.maximumAbsoluteContinuityResidualM3PerS, limit: 1e-12 },
-    { name: 'One-hundred-twenty-cell refined 3D triangular duct fixture has the expected connected tetrahedral topology', passed: ductCrossSectionTriangles.length === 4 && ductTetrahedra.length === 120 && ductTopology.interiorFaceCount === 176 && ductBoundaryFaceCounts.inlet === 4 && ductBoundaryFaceCounts.outlet === 4 && ductBoundaryFaceCounts.wall === 120, value: ductTopology.interiorFaceCount, limit: 176 },
+    { name: 'One-hundred-twenty-cell refined 3D triangular duct fixture has the expected connected tetrahedral topology', passed: ductCrossSectionTriangles.length === 4 && ductTetrahedra.length === 120 && ductConnectedComponents === 1 && ductTopology.interiorFaceCount === 176 && ductBoundaryFaceCounts.inlet === 4 && ductBoundaryFaceCounts.outlet === 4 && ductBoundaryFaceCounts.wall === 120, value: ductConnectedComponents, limit: 1 },
     { name: 'Refined triangular duct face geometry satisfies the pressure-projection non-orthogonality limit', passed: Number.isFinite(ductMaximumNonOrthogonality) && ductMaximumNonOrthogonality <= ductOptions.maximumNonOrthogonality! && Math.abs(ductMaximumNonOrthogonality - ductGeometryProjection.maximumNonOrthogonality) <= 1e-12, value: ductGeometryProjection.maximumNonOrthogonality, limit: ductOptions.maximumNonOrthogonality! },
     { name: 'Refined triangular duct cells have finite non-degenerate mean-ratio shape quality', passed: ductCellQualities.length === 120 && ductCellQualities.every(quality => Number.isFinite(quality) && quality >= 0.05 && quality <= 1 + 1e-12) && Math.abs(ductMesh.minimumCellQuality - Math.min(...ductCellQualities)) <= 1e-12, value: ductMesh.minimumCellQuality, limit: 0.05 },
     { name: 'Triangular duct inlet and outlet boundary areas match the analytical cross-section', passed: Math.abs(ductBoundaryAreas.inlet - 0.5 * ductHeightM * ductHeightM) <= 1e-12 && Math.abs(ductBoundaryAreas.outlet - 0.5 * ductHeightM * ductHeightM) <= 1e-12, value: Math.max(Math.abs(ductBoundaryAreas.inlet - 0.5 * ductHeightM * ductHeightM), Math.abs(ductBoundaryAreas.outlet - 0.5 * ductHeightM * ductHeightM)), limit: 1e-12 },
