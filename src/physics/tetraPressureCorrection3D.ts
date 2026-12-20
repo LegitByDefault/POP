@@ -299,11 +299,36 @@ export function validateTetraPressureCorrection3D(): {
   }, { relativeTolerance: 1e-12, absoluteTolerance: 1e-16, maximumIterations: 20 });
   const before = Math.max(...solved.cellDivergenceBeforeM3PerS.map(Math.abs));
   const after = Math.max(...solved.cellDivergenceAfterM3PerS.map(Math.abs));
+  const wallIndex = topology.faces.findIndex(face => face.neighborCell === null && face.boundaryName === 'wall');
+  const nonzeroWallFlux = Float64Array.from(predicted);
+  nonzeroWallFlux[wallIndex] = 1e-9;
+  let nonzeroWallRejected = false;
+  try {
+    projectTetraFaceFluxes3D(mesh, topology, nonzeroWallFlux, {
+      densityKgM3: 1.2, timeStepS: 1e-3,
+      fixedCorrectionNames: ['inlet', 'outlet'], zeroGradientNames: ['wall'],
+      maximumNonOrthogonality: 0.99,
+    }, { relativeTolerance: 1e-12, absoluteTolerance: 1e-16, maximumIterations: 20 });
+  } catch (error) {
+    nonzeroWallRejected = error instanceof Error && error.message.includes('nonzero predicted face flux');
+  }
+  let missingAnchorRejected = false;
+  try {
+    projectTetraFaceFluxes3D(mesh, topology, predicted, {
+      densityKgM3: 1.2, timeStepS: 1e-3,
+      fixedCorrectionNames: ['inlet'], zeroGradientNames: ['wall', 'outlet'],
+      maximumNonOrthogonality: 0.99,
+    }, { relativeTolerance: 1e-12, absoluteTolerance: 1e-16, maximumIterations: 20 });
+  } catch (error) {
+    missingAnchorRejected = error instanceof Error && error.message.includes('no fixed-correction boundary');
+  }
   const checks = [
     { name: 'Two-cell pressure-correction system converges', passed: solved.linearSolve.converged, value: solved.linearSolve.residualNorm, limit: 1e-12 },
     { name: 'Predicted internal face flux is equal-and-opposite in cell balances', passed: before > 0, value: before, limit: Number.MIN_VALUE },
     { name: 'Corrected cell-by-cell volume divergence is near zero', passed: after < 1e-12, value: after, limit: 1e-12 },
     { name: 'Internal face correction remains a single conservative shared flux', passed: solved.correctedFaceVolumeFluxM3PerS.length === topology.faces.length && Number.isFinite(solved.correctedFaceVolumeFluxM3PerS[sharedIndex]), value: solved.correctedFaceVolumeFluxM3PerS[sharedIndex], limit: Number.MAX_VALUE },
+    { name: 'Nonzero predicted flow through an impermeable wall is rejected', passed: nonzeroWallRejected, value: nonzeroWallRejected ? 1 : 0, limit: 1 },
+    { name: 'A pressure projection without a fixed-pressure anchor is rejected', passed: missingAnchorRejected, value: missingAnchorRejected ? 1 : 0, limit: 1 },
   ];
   return { passed: checks.every(check => check.passed), checks };
 }
