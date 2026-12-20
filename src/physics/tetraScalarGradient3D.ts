@@ -131,6 +131,93 @@ export function reconstructTetraVelocityDivergenceGradient3D(
 }
 
 /**
+ * Compute cell-centred divergence from one conservative, owner-oriented
+ * volumetric flux per mesh face. Internal face fluxes are applied with equal
+ * and opposite signs to adjacent cells; the result is div(u) in 1/s.
+ */
+export function computeTetraFaceFluxDivergence3D(
+  mesh: MetricGmshFluidMesh,
+  topology: GmshFiniteVolumeTopology,
+  faceVolumeFluxM3PerS: ArrayLike<number>,
+): number[] {
+  const count = mesh.tetrahedra.length;
+  if (!count || faceVolumeFluxM3PerS.length !== topology.faces.length ||
+      topology.cellFaceIndices.length !== count ||
+      topology.cellFaceOrientations.length !== count) {
+    throw new RangeError('Face-flux divergence requires one finite volume flux per face and complete tetrahedral incidence.');
+  }
+  const netOutflow = new Float64Array(count);
+  const incidence = topology.faces.map(() => new Map<number, number>());
+  for (let cell = 0; cell < count; cell++) {
+    const faceIndices = topology.cellFaceIndices[cell];
+    const orientations = topology.cellFaceOrientations[cell];
+    if (!Array.isArray(faceIndices) || faceIndices.length !== 4 ||
+        !Array.isArray(orientations) || orientations.length !== 4 ||
+        new Set(faceIndices).size !== 4) {
+      throw new Error('Face-flux divergence requires four distinct oriented faces per tetrahedron.');
+    }
+    for (let local = 0; local < 4; local++) {
+      const faceIndex = faceIndices[local];
+      const orientation = orientations[local];
+      if (!Number.isInteger(faceIndex) || faceIndex < 0 || faceIndex >= topology.faces.length ||
+          (orientation !== 1 && orientation !== -1) || incidence[faceIndex].has(cell)) {
+        throw new Error('Face-flux divergence found invalid cell-face incidence.');
+      }
+      incidence[faceIndex].set(cell, orientation);
+    }
+  }
+  for (let faceIndex = 0; faceIndex < topology.faces.length; faceIndex++) {
+    const face = topology.faces[faceIndex];
+    const flux = faceVolumeFluxM3PerS[faceIndex];
+    if (!Number.isFinite(flux) || incidence[faceIndex].get(face.ownerCell) !== 1) {
+      throw new Error('Face-flux divergence found a non-finite flux or invalid owner orientation.');
+    }
+    netOutflow[face.ownerCell] += flux;
+    if (face.neighborCell === null) {
+      if (incidence[faceIndex].size !== 1) throw new Error('Boundary face has inconsistent flux-divergence incidence.');
+    } else {
+      if (!Number.isInteger(face.neighborCell) || face.neighborCell < 0 ||
+          face.neighborCell >= count || face.neighborCell === face.ownerCell ||
+          incidence[faceIndex].get(face.neighborCell) !== -1 || incidence[faceIndex].size !== 2) {
+        throw new Error('Internal face has inconsistent owner/neighbor flux-divergence incidence.');
+      }
+      netOutflow[face.neighborCell] -= flux;
+    }
+  }
+  return mesh.tetrahedra.map((cell, index) => {
+    if (!(cell.volumeM3 > 0) || !Number.isFinite(cell.volumeM3)) {
+      throw new Error('Face-flux divergence requires positive finite cell volume at cell ' + index + '.');
+    }
+    const divergence = netOutflow[index] / cell.volumeM3;
+    if (!Number.isFinite(divergence)) throw new Error('Face-flux divergence is non-finite.');
+    return divergence;
+  });
+}
+
+/**
+ * Reconstruct ∇(∇·u) from a conservative face-volume-flux field. Divergence
+ * is first formed by shared-face finite-volume balance, then its gradient
+ * is reconstructed with the validated topology-derived least-squares stencil.
+ */
+export function reconstructTetraFaceFluxDivergenceGradientFromTopology3D(
+  mesh: MetricGmshFluidMesh,
+  topology: GmshFiniteVolumeTopology,
+  faceVolumeFluxM3PerS: ArrayLike<number>,
+): {
+  divergencePerS: number[];
+  divergenceGradientPerMpsM: Vector3M[];
+  maximumConditionPivotRatio: number;
+} {
+  const divergencePerS = computeTetraFaceFluxDivergence3D(mesh, topology, faceVolumeFluxM3PerS);
+  const gradient = reconstructTetraCellScalarGradientsFromTopology3D(mesh, topology, divergencePerS);
+  return {
+    divergencePerS,
+    divergenceGradientPerMpsM: gradient.gradientsPerM,
+    maximumConditionPivotRatio: gradient.maximumConditionPivotRatio,
+  };
+}
+
+/**
  * Reconstruct velocity divergence and its gradient using two face-connected
  * neighbor rings from the actual tetrahedral topology. The wider stencil
  * improves boundary coverage while retaining mesh-connected samples; any
