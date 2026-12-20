@@ -177,8 +177,10 @@ export function validateTetraRectangularDuctPressureDrop3D(
       if (face.neighborCell !== null || face.boundaryName !== 'outlet') return sum;
       const left = sampleStates[face.ownerCell];
       const right = subsonicPressureBoundaryState3D(left, face.outwardNormal, outletPressurePa, gamma);
-      return sum + slau2EulerFlux3D(left, right, face.outwardNormal, gamma).flux[0] * face.areaM2;
-    }, 0)) / outletDensity;
+      const massFlow = slau2EulerFlux3D(left, right, face.outwardNormal, gamma).flux[0] * face.areaM2;
+      const upwindDensity = massFlow >= 0 ? left.densityKgM3 : right.densityKgM3;
+      return sum + massFlow / upwindDensity;
+    }, 0));
     const sampleTimesS = [0.0005, 0.001, 0.0015, simulationDurationS];
     const result = solveTransientTetraEuler(mesh, topology, initial, {
       finalTimeS: simulationDurationS, cfl: 0.18, viscousCfl: 0.18, gamma, maximumSteps: 200000,
@@ -198,15 +200,13 @@ export function validateTetraRectangularDuctPressureDrop3D(
       },
     });
     const computedPressureDropPa = fitPressureDropPa(mesh, result.cellStates, lengthM);
-    const outletFlow = result.boundaryMassFlow.outlet?.averageMassFlowKgPerS ?? 0;
-    const timeAveragedVolumetricFlowM3PerS = Math.abs(outletFlow) / outletDensity;
-    const finalOutletMassFlowKgPerS = topology.faces.reduce((sum, face) => {
-      if (face.neighborCell !== null || face.boundaryName !== 'outlet') return sum;
-      const left = result.cellStates[face.ownerCell];
-      const right = subsonicPressureBoundaryState3D(left, face.outwardNormal, outletPressurePa, gamma);
-      return sum + slau2EulerFlux3D(left, right, face.outwardNormal, gamma).flux[0] * face.areaM2;
-    }, 0);
-    const volumetricFlowM3PerS = Math.abs(finalOutletMassFlowKgPerS) / outletDensity;
+    // Use the solver's time-integrated boundary volume flux directly. Dividing
+    // integrated mass by a fixed reference density is not equivalent when the
+    // characteristic outlet state varies during the transient.
+    const timeAveragedVolumetricFlowM3PerS = Math.abs(
+      (result.boundaryVolumeFluxM3.outlet ?? 0) / result.timeS
+    );
+    const volumetricFlowM3PerS = flowFromSample(result.cellStates);
     const finalToMeanFlowRatio = timeAveragedVolumetricFlowM3PerS > 0
       ? volumetricFlowM3PerS / timeAveragedVolumetricFlowM3PerS : Number.POSITIVE_INFINITY;
     if (!(volumetricFlowM3PerS > 0) || !Number.isFinite(volumetricFlowM3PerS)) {
@@ -264,11 +264,12 @@ export function validateTetraRectangularDuctPressureDrop3D(
     const pressureDropPa = fitPressureDropPa(timeStepMesh, result.cellStates, lengthM);
     const wallShearPa = result.boundaryWallShearPa?.wall?.areaWeightedMeanPa ?? Number.NaN;
     const outletDensity = outletPressurePa / (gasConstant * temperatureK);
-    const finalMassFlow = timeStepTopology.faces.reduce((sum, face) => {
+    const finalVolumeFlow = timeStepTopology.faces.reduce((sum, face) => {
       if (face.neighborCell !== null || face.boundaryName !== 'outlet') return sum;
       const left = result.cellStates[face.ownerCell];
       const right = subsonicPressureBoundaryState3D(left, face.outwardNormal, outletPressurePa, gamma);
-      return sum + slau2EulerFlux3D(left, right, face.outwardNormal, gamma).flux[0] * face.areaM2;
+      const massFlow = slau2EulerFlux3D(left, right, face.outwardNormal, gamma).flux[0] * face.areaM2;
+      return sum + massFlow / (massFlow >= 0 ? left.densityKgM3 : right.densityKgM3);
     }, 0);
     const initialDensity = timeStepInitial[0].densityKgM3;
     const initialPressure = timeStepInitial[0].pressurePa;
@@ -285,7 +286,7 @@ export function validateTetraRectangularDuctPressureDrop3D(
     timeStepStateRuns.push(result.cellStates);
     return {
       cfl, steps: result.steps, pressureDropPa, wallShearPa,
-      volumetricFlowM3PerS: Math.abs(finalMassFlow) / outletDensity,
+      volumetricFlowM3PerS: Math.abs(finalVolumeFlow),
       combinedRelativeDifference: 0, stateRelativeDifference: 0, transientStateChange,
     };
   });
