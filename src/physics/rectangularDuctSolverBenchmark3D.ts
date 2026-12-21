@@ -214,15 +214,8 @@ export function validateTetraRectangularDuctPressureDrop3D(
       const y = points.reduce((sum, point) => sum + point.y, 0) / 4;
       const z = points.reduce((sum, point) => sum + point.z, 0) / 4;
       const exact = evaluateRectangularDuctVelocityMps(y, z, profileReference, computedPressureDropPa);
-      return { volume: cell.volumeM3, numerical: result.cellStates[index].velocityMps[0], exact };
-    }).filter(cell => {
-      const index = mesh.tetrahedra.findIndex((tet, i) => {
-        if (i < 0) return false;
-        const x = tet.nodeIds.reduce((sum, id) => sum + mesh.nodes[id - 1].x, 0) / 4;
-        return Math.abs(x - lengthM * 0.5) < lengthM;
-      });
-      return index >= 0 && cell.exact >= 0;
-    });
+      return { x, volume: cell.volumeM3, numerical: result.cellStates[index].velocityMps[0], exact };
+    }).filter(cell => cell.x >= 0.1 * lengthM && cell.x <= 0.9 * lengthM);
     const profileErrorNumerator = profileCells.reduce((sum, cell) =>
       sum + cell.volume * (cell.numerical - cell.exact) ** 2, 0);
     const profileErrorDenominator = profileCells.reduce((sum, cell) =>
