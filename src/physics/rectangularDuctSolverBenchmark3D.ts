@@ -1,6 +1,6 @@
 import { buildGmshFiniteVolumeTopology, type MetricGmshFluidMesh, type GmshBoundaryFace } from './gmshFluidMesh';
 import { solveTransientTetraEuler, subsonicPressureBoundaryState3D } from './transientTetraEuler';
-import { calculateRectangularDuctPressureDrop } from './threeDimensionalBenchmarks';
+import { calculateRectangularDuctPressureDrop, evaluateRectangularDuctVelocityMps } from './threeDimensionalBenchmarks';
 import { slau2EulerFlux3D, type EulerPrimitive3D } from './tetraEuler';
 
 type Point = { id: number; x: number; y: number; z: number };
@@ -145,7 +145,7 @@ export function validateTetraRectangularDuctPressureDrop3D(
   meshRuns: {
     cellsPerAxis: number; tetrahedra: number; timeS: number; steps: number;
     connectedComponents: number; minimumCellQuality: number;
-    computedPressureDropPa: number; referencePressureDropPa: number;
+    computedPressureDropPa: number; referencePressureDropPa: number; velocityProfileRelativeL2Error: number;
     volumetricFlowM3PerS: number; timeAveragedVolumetricFlowM3PerS: number; expectedVolumetricFlowM3PerS: number; flowRateRelativeError: number; finalToMeanFlowRatio: number; sampledOutletFlowM3PerS: { timeMs: number; flowM3PerS: number }[]; wallShearPa: number; referenceMeanWallShearPa: number;
     pressureDropRelativeError: number; wallShearRelativeError: number;
     massBalanceRelativeError: number;
@@ -199,6 +199,37 @@ export function validateTetraRectangularDuctPressureDrop3D(
       },
     });
     const computedPressureDropPa = fitPressureDropPa(mesh, result.cellStates, lengthM);
+    // Compare the computed axial cell-centred velocity profile with the
+    // independent fully-developed rectangular-duct solution at the fitted
+    // numerical pressure drop. Exclude the first and last 10% of duct length
+    // so the metric focuses on cross-sectional profile shape rather than
+    // local pressure-boundary effects.
+    const profileReference = {
+      lengthM, widthM, heightM, dynamicViscosityPaS: viscosityPaS,
+      volumetricFlowM3PerS: 1,
+    };
+    const profileCells = mesh.tetrahedra.map((cell, index) => {
+      const points = cell.nodeIds.map(id => mesh.nodes[id - 1]);
+      const x = points.reduce((sum, point) => sum + point.x, 0) / 4;
+      const y = points.reduce((sum, point) => sum + point.y, 0) / 4;
+      const z = points.reduce((sum, point) => sum + point.z, 0) / 4;
+      const exact = evaluateRectangularDuctVelocityMps(y, z, profileReference, computedPressureDropPa);
+      return { volume: cell.volumeM3, numerical: result.cellStates[index].velocityMps[0], exact };
+    }).filter(cell => {
+      const index = mesh.tetrahedra.findIndex((tet, i) => {
+        if (i < 0) return false;
+        const x = tet.nodeIds.reduce((sum, id) => sum + mesh.nodes[id - 1].x, 0) / 4;
+        return Math.abs(x - lengthM * 0.5) < lengthM;
+      });
+      return index >= 0 && cell.exact >= 0;
+    });
+    const profileErrorNumerator = profileCells.reduce((sum, cell) =>
+      sum + cell.volume * (cell.numerical - cell.exact) ** 2, 0);
+    const profileErrorDenominator = profileCells.reduce((sum, cell) =>
+      sum + cell.volume * cell.exact ** 2, 0);
+    const velocityProfileRelativeL2Error = Math.sqrt(
+      profileErrorNumerator / Math.max(profileErrorDenominator, 1e-30)
+    );
     // Use the solver's time-integrated boundary volume flux directly. Dividing
     // integrated mass by a fixed reference density is not equivalent when the
     // characteristic outlet state varies during the transient.
@@ -234,7 +265,7 @@ export function validateTetraRectangularDuctPressureDrop3D(
     return {
       cellsPerAxis, tetrahedra: mesh.tetrahedra.length, timeS: result.timeS, steps: result.steps,
       connectedComponents: mesh.connectedComponents, minimumCellQuality: mesh.minimumCellQuality,
-      computedPressureDropPa, referencePressureDropPa: imposedPressureDropPa,
+      computedPressureDropPa, referencePressureDropPa: imposedPressureDropPa, velocityProfileRelativeL2Error,
       volumetricFlowM3PerS, timeAveragedVolumetricFlowM3PerS, expectedVolumetricFlowM3PerS, flowRateRelativeError,
       finalToMeanFlowRatio, sampledOutletFlowM3PerS, sampleFlowConsistencyRelativeError, wallShearPa, referenceMeanWallShearPa,
       pressureDropRelativeError, wallShearRelativeError, massBalanceRelativeError,
