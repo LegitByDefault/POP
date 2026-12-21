@@ -799,11 +799,42 @@ export function validateTetraViscousFaceAssembly3D(): {
     { wallBoundaryNames: ['wall'], cellCentersM: [[0, 1, 0]] },
   );
   const wallNormalShearError = Math.abs(correctedWall.integratedFaceFluxes[0][1] + transport.dynamicViscosityPaS);
+  // Repeat the no-slip check on a rotated face with a moving wall and a
+  // velocity component normal to the wall. This exercises the full tensor
+  // correction rather than only one axis-aligned shear component.
+  const rotatedNormal = [1 / Math.sqrt(14), 2 / Math.sqrt(14), 3 / Math.sqrt(14)] as [number, number, number];
+  const rotatedOwnerCenter = rotatedNormal.map(value => -0.5 * value) as [number, number, number];
+  const rotatedOwnerVelocity: [number, number, number] = [1, -2, 0.5];
+  const rotatedWallVelocity: [number, number, number] = [0.2, 0.3, -0.1];
+  const rotatedWall = assembleTetraViscousFaceFluxes3D({
+    faces: [{
+      ownerCell: 0, neighborCell: null, boundaryName: 'moving-wall',
+      centerM: [0, 0, 0], outwardNormal: rotatedNormal, areaM2: 1,
+    }],
+  } as unknown as import('./gmshFluidMesh').GmshFiniteVolumeTopology,
+  [{ densityKgM3: 1, velocityMps: rotatedOwnerVelocity, pressurePa: 101325 }],
+  [zeroGradient], transport, {
+    wallBoundaryNames: ['moving-wall'],
+    wallVelocityByBoundaryNameMps: { 'moving-wall': rotatedWallVelocity },
+    cellCentersM: [rotatedOwnerCenter],
+  });
+  const deltaVelocity = rotatedWallVelocity.map((value, axis) => value - rotatedOwnerVelocity[axis]);
+  const normalVelocityDifference = deltaVelocity.reduce((sum, value, axis) => sum + value * rotatedNormal[axis], 0);
+  const expectedRotatedTraction = [0, 1, 2].map(component => {
+    const gradientNormal = deltaVelocity[component] / 0.5;
+    const transposeContribution = rotatedNormal[component] * normalVelocityDifference / 0.5;
+    const isotropicContribution = (2 / 3) * normalVelocityDifference / 0.5 * rotatedNormal[component];
+    return transport.dynamicViscosityPaS * (gradientNormal + transposeContribution - isotropicContribution);
+  });
+  const rotatedWallStressError = Math.hypot(...expectedRotatedTraction.map((value, axis) =>
+    rotatedWall.integratedFaceFluxes[0][axis + 1] - value
+  ));
   const checks = [
     { name: 'Interior viscous face contributes equal and opposite cell residuals', passed: equalOppositeError < 1e-12, value: equalOppositeError, limit: 1e-12 },
     { name: 'Unspecified outlet viscous boundary flux is not fabricated', passed: openBoundaryFluxMagnitude === 0, value: openBoundaryFluxMagnitude, limit: 0 },
     { name: 'Integrated viscous face flux is finite and nonzero for the shear fixture', passed: assembled.integratedFaceFluxes[0].every(Number.isFinite) && Math.abs(assembled.integratedFaceFluxes[0][1]) > 0, value: Math.abs(assembled.integratedFaceFluxes[0][1]), limit: 0 },
     { name: 'Wall face applies exact owner-to-wall no-slip normal velocity gradient', passed: wallNormalShearError < 1e-12, value: wallNormalShearError, limit: 1e-12 },
+    { name: 'Rotated moving wall applies the full no-slip viscous stress tensor', passed: rotatedWallStressError < 1e-12, value: rotatedWallStressError, limit: 1e-12 },
   ];
   return { passed: checks.every(check => check.passed), checks };
 }
