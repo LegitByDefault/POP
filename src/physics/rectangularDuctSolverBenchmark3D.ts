@@ -147,7 +147,7 @@ export function validateTetraRectangularDuctPressureDrop3D(
     cellsPerAxis: number; tetrahedra: number; timeS: number; steps: number;
     connectedComponents: number; minimumCellQuality: number;
     computedPressureDropPa: number; referencePressureDropPa: number; velocityProfileRelativeL2Error: number;
-    volumetricFlowM3PerS: number; timeAveragedVolumetricFlowM3PerS: number; interiorBulkFlowM3PerS: number; interiorToFinalOutletFlowRatio: number; expectedVolumetricFlowM3PerS: number; flowRateRelativeError: number; finalToMeanFlowRatio: number; sampledOutletFlowM3PerS: { timeMs: number; flowM3PerS: number }[]; wallShearPa: number; referenceMeanWallShearPa: number;
+    volumetricFlowM3PerS: number; timeAveragedVolumetricFlowM3PerS: number; interiorBulkFlowM3PerS: number; interiorToFinalOutletFlowRatio: number; centroidSampledReferenceFlowM3PerS: number; interiorToSampledReferenceFlowRatio: number; expectedVolumetricFlowM3PerS: number; flowRateRelativeError: number; finalToMeanFlowRatio: number; sampledOutletFlowM3PerS: { timeMs: number; flowM3PerS: number }[]; wallShearPa: number; referenceMeanWallShearPa: number;
     pressureDropRelativeError: number; wallShearRelativeError: number;
     massBalanceRelativeError: number;
   }[];
@@ -217,6 +217,12 @@ export function validateTetraRectangularDuctPressureDrop3D(
       const exact = evaluateRectangularDuctVelocityMps(y, z, profileReference, computedPressureDropPa);
       return { x, volume: cell.volumeM3, numerical: result.cellStates[index].velocityMps[0], exact };
     }).filter(cell => cell.x >= 0.1 * lengthM && cell.x <= 0.9 * lengthM);
+    // Integrate the exact analytical profile at the same tetrahedron centroids
+    // and with the same cell volumes used by the finite-volume solution. This
+    // isolates mesh-centroid quadrature bias from a genuine numerical-flow error.
+    const centroidSampledReferenceFlowM3PerS = profileCells.reduce(
+      (sum, cell) => sum + cell.volume * cell.exact, 0,
+    ) / lengthM;
     const profileErrorNumerator = profileCells.reduce((sum, cell) =>
       sum + cell.volume * (cell.numerical - cell.exact) ** 2, 0);
     const profileErrorDenominator = profileCells.reduce((sum, cell) =>
@@ -241,6 +247,8 @@ export function validateTetraRectangularDuctPressureDrop3D(
     ) / lengthM;
     const interiorToFinalOutletFlowRatio = volumetricFlowM3PerS > 0
       ? interiorBulkFlowM3PerS / volumetricFlowM3PerS : Number.POSITIVE_INFINITY;
+    const interiorToSampledReferenceFlowRatio = centroidSampledReferenceFlowM3PerS > 0
+      ? interiorBulkFlowM3PerS / centroidSampledReferenceFlowM3PerS : Number.POSITIVE_INFINITY;
     const finalToMeanFlowRatio = timeAveragedVolumetricFlowM3PerS > 0
       ? volumetricFlowM3PerS / timeAveragedVolumetricFlowM3PerS : Number.POSITIVE_INFINITY;
     const finalSample = sampledOutletFlowM3PerS[sampledOutletFlowM3PerS.length - 1];
@@ -270,7 +278,7 @@ export function validateTetraRectangularDuctPressureDrop3D(
       cellsPerAxis, tetrahedra: mesh.tetrahedra.length, timeS: result.timeS, steps: result.steps,
       connectedComponents: mesh.connectedComponents, minimumCellQuality: mesh.minimumCellQuality,
       computedPressureDropPa, referencePressureDropPa: imposedPressureDropPa, velocityProfileRelativeL2Error,
-      volumetricFlowM3PerS, timeAveragedVolumetricFlowM3PerS, interiorBulkFlowM3PerS, interiorToFinalOutletFlowRatio, expectedVolumetricFlowM3PerS, flowRateRelativeError,
+      volumetricFlowM3PerS, timeAveragedVolumetricFlowM3PerS, interiorBulkFlowM3PerS, interiorToFinalOutletFlowRatio, centroidSampledReferenceFlowM3PerS, interiorToSampledReferenceFlowRatio, expectedVolumetricFlowM3PerS, flowRateRelativeError,
       finalToMeanFlowRatio, sampledOutletFlowM3PerS, sampleFlowConsistencyRelativeError, wallShearPa, referenceMeanWallShearPa,
       pressureDropRelativeError, wallShearRelativeError, massBalanceRelativeError,
     };
