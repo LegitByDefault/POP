@@ -1,6 +1,6 @@
 import { validateTetraRectangularDuctPressureDrop3D } from '../physics/rectangularDuctSolverBenchmark3D';
 
-const WORKER_BUILD_ID = 'ff90c3b-rectangular-duct-flow-history-check';
+const WORKER_BUILD_ID = '22f32aad-no-slip-wall-gradient-v2';
 const FINAL_TIME_S = 0.002;
 
 const workerScope = self as unknown as {
