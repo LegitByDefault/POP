@@ -146,7 +146,7 @@ export function validateTetraRectangularDuctPressureDrop3D(
   meshRuns: {
     cellsPerAxis: number; tetrahedra: number; timeS: number; steps: number;
     connectedComponents: number; minimumCellQuality: number;
-    computedPressureDropPa: number; referencePressureDropPa: number; velocityProfileRelativeL2Error: number; viscousGradientRelativeL2Error: number;
+    computedPressureDropPa: number; referencePressureDropPa: number; velocityProfileRelativeL2Error: number; viscousGradientRelativeL2Error: number; analyticalStencilGradientRelativeL2Error: number;
     volumetricFlowM3PerS: number; timeAveragedVolumetricFlowM3PerS: number; interiorBulkFlowM3PerS: number; interiorToFinalOutletFlowRatio: number; centroidSampledReferenceFlowM3PerS: number; interiorToSampledReferenceFlowRatio: number; expectedVolumetricFlowM3PerS: number; flowRateRelativeError: number; finalToMeanFlowRatio: number; sampledOutletFlowM3PerS: { timeMs: number; flowM3PerS: number }[]; wallShearPa: number; referenceMeanWallShearPa: number;
     pressureDropRelativeError: number; wallShearRelativeError: number;
     massBalanceRelativeError: number;
@@ -266,6 +266,50 @@ export function validateTetraRectangularDuctPressureDrop3D(
       gradientErrorTerms.reduce((sum, term) => sum + term.volume * term.errorSquared, 0) /
       Math.max(gradientErrorTerms.reduce((sum, term) => sum + term.volume * term.referenceSquared, 0), 1e-30)
     );
+    // Separate mesh/stencil error from errors in the evolved flow field. Feed
+    // the exact analytical duct profile through the same least-squares and
+    // reflected-wall reconstruction, then compare its recovered gradients
+    // with analytical derivatives at the same tetrahedron centroids.
+    const analyticalStates = mesh.tetrahedra.map(cell => {
+      const points = cell.nodeIds.map(id => mesh.nodes[id - 1]);
+      const y = points.reduce((sum, point) => sum + point.y, 0) / 4;
+      const z = points.reduce((sum, point) => sum + point.z, 0) / 4;
+      return {
+        densityKgM3: initialDensity,
+        pressurePa: initialPressure,
+        velocityMps: [evaluateRectangularDuctVelocityMps(y, z, profileReference, computedPressureDropPa), 0, 0] as [number, number, number],
+      };
+    });
+    const analyticalStencils = buildTetraWallGradientStencils3D(mesh, topology, analyticalStates, {
+      wallBoundaryNames: ['wall'],
+      zeroGradientBoundaryNames: ['inlet', 'outlet'],
+      thermalBoundary: { mode: 'adiabatic' },
+    });
+    const analyticalGradientErrorTerms = profileCells.map(cell => {
+      const index = allProfileCells.indexOf(cell);
+      const center = analyticalStencils[index].centerM;
+      const h = Math.min(heightM, widthM) * 1e-4;
+      const exactY = (
+        evaluateRectangularDuctVelocityMps(center[1] + h, center[2], profileReference, computedPressureDropPa) -
+        evaluateRectangularDuctVelocityMps(center[1] - h, center[2], profileReference, computedPressureDropPa)
+      ) / (2 * h);
+      const exactZ = (
+        evaluateRectangularDuctVelocityMps(center[1], center[2] + h, profileReference, computedPressureDropPa) -
+        evaluateRectangularDuctVelocityMps(center[1], center[2] - h, profileReference, computedPressureDropPa)
+      ) / (2 * h);
+      const reconstructed = reconstructPrimitiveGradients3D(
+        analyticalStencils[index].centerM, analyticalStates[index], analyticalStencils[index].samples,
+      ).velocityGradientPerS[0];
+      return {
+        volume: cell.volume,
+        errorSquared: (reconstructed[1] - exactY) ** 2 + (reconstructed[2] - exactZ) ** 2,
+        referenceSquared: exactY ** 2 + exactZ ** 2,
+      };
+    });
+    const analyticalStencilGradientRelativeL2Error = Math.sqrt(
+      analyticalGradientErrorTerms.reduce((sum, term) => sum + term.volume * term.errorSquared, 0) /
+      Math.max(analyticalGradientErrorTerms.reduce((sum, term) => sum + term.volume * term.referenceSquared, 0), 1e-30)
+    );
     // Use the solver's time-integrated boundary volume flux directly. Dividing
     // integrated mass by a fixed reference density is not equivalent when the
     // characteristic outlet state varies during the transient.
@@ -313,7 +357,7 @@ export function validateTetraRectangularDuctPressureDrop3D(
     return {
       cellsPerAxis, tetrahedra: mesh.tetrahedra.length, timeS: result.timeS, steps: result.steps,
       connectedComponents: mesh.connectedComponents, minimumCellQuality: mesh.minimumCellQuality,
-      computedPressureDropPa, referencePressureDropPa: imposedPressureDropPa, velocityProfileRelativeL2Error, viscousGradientRelativeL2Error,
+      computedPressureDropPa, referencePressureDropPa: imposedPressureDropPa, velocityProfileRelativeL2Error, viscousGradientRelativeL2Error, analyticalStencilGradientRelativeL2Error,
       volumetricFlowM3PerS, timeAveragedVolumetricFlowM3PerS, interiorBulkFlowM3PerS, interiorToFinalOutletFlowRatio, centroidSampledReferenceFlowM3PerS, interiorToSampledReferenceFlowRatio, expectedVolumetricFlowM3PerS, flowRateRelativeError,
       finalToMeanFlowRatio, sampledOutletFlowM3PerS, sampleFlowConsistencyRelativeError, wallShearPa, referenceMeanWallShearPa,
       pressureDropRelativeError, wallShearRelativeError, massBalanceRelativeError,
