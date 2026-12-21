@@ -42,9 +42,14 @@ function readStoredDuctBenchmarkRun(): StoredDuctBenchmarkRun | null {
     const raw = window.localStorage.getItem(DUCT_BENCHMARK_STORAGE_KEY);
     if (!raw) return null;
     const saved = JSON.parse(raw) as StoredDuctBenchmarkRun;
-    if (!saved || saved.buildId !== DUCT_WORKER_BUILD_ID ||
+    if (!saved ||
         !['running', 'completed', 'failed', 'cancelled', 'interrupted'].includes(saved.status) ||
-        typeof saved.startedAt !== 'string' || typeof saved.updatedAt !== 'string') return null;
+        typeof saved.buildId !== 'string' || saved.buildId.length === 0 ||
+        typeof saved.startedAt !== 'string' || typeof saved.updatedAt !== 'string' ||
+        (saved.progress !== null && saved.progress !== undefined &&
+          (!Number.isFinite(saved.progress.steps) || !Number.isFinite(saved.progress.timeS)))) return null;
+    // Keep recovery records across app and worker upgrades. A build mismatch
+    // is provenance for diagnosis, not a reason to discard the saved evidence.
     return saved.status === 'running' ? { ...saved, status: 'interrupted' } : saved;
   } catch {
     return null;
@@ -86,7 +91,7 @@ export default function FluidVolumeSolverPanel({ ambientPressureKPa }: { ambient
   });
   const [recoveredDuctRun, setRecoveredDuctRun] = useState<StoredDuctBenchmarkRun | null>(() => {
     const saved = readStoredDuctBenchmarkRun();
-    return saved?.status === 'interrupted' || saved?.status === 'failed' ? saved : null;
+    return saved?.status === 'interrupted' || saved?.status === 'failed' || saved?.status === 'cancelled' ? saved : null;
   });
   const [ductBenchmarkProgress, setDuctBenchmarkProgress] = useState<DuctBenchmarkProgress | null>(null);
   const [ductBenchmarkRunning, setDuctBenchmarkRunning] = useState(false);
@@ -542,7 +547,7 @@ export default function FluidVolumeSolverPanel({ ambientPressureKPa }: { ambient
     <button onClick={runDuctSolver3DValidation} disabled={ductBenchmarkRunning}>Run pressure-driven 3D tetrahedral duct benchmark</button>
     {recoveredDuctRun && <>
       <div className="metric"><span>Previous 3D duct benchmark</span><b>{recoveredDuctRun.status === 'interrupted' ? 'INTERRUPTED · no completed result was saved' : 'FAILED · no completed result was saved'}</b></div>
-      <p className="subtle">{recoveredDuctRun.status === 'interrupted' ? 'The page was reopened while this worker run was marked active.' : 'The previous worker run reported an error before producing a completed result.'} Last saved checkpoint: {recoveredDuctRun.progress?.phase ?? 'before worker progress'} at {format(recoveredDuctRun.progress?.steps ?? 0, 0)} steps and {format((recoveredDuctRun.progress?.timeS ?? 0) * 1000, 5)} ms simulated time. {recoveredDuctRun.error ? 'Error: ' + recoveredDuctRun.error + ' ' : ''}This is a recovery record, not a resumable solver checkpoint. Worker build: {recoveredDuctRun.buildId}. Started: {new Date(recoveredDuctRun.startedAt).toLocaleString()}.</p>
+      <p className="subtle">{recoveredDuctRun.status === 'interrupted' ? 'The previous page session ended while this worker run was marked active.' : recoveredDuctRun.status === 'cancelled' ? 'The previous worker run was cancelled before producing a completed result.' : 'The previous worker run reported an error before producing a completed result.'} Last saved checkpoint: {recoveredDuctRun.progress?.phase ?? 'before worker progress'} at {format(recoveredDuctRun.progress?.steps ?? 0, 0)} steps and {format((recoveredDuctRun.progress?.timeS ?? 0) * 1000, 5)} ms simulated time. {recoveredDuctRun.error ? 'Error: ' + recoveredDuctRun.error + ' ' : ''}This is a recovery record, not a resumable solver checkpoint. Worker build: {recoveredDuctRun.buildId}{recoveredDuctRun.buildId !== DUCT_WORKER_BUILD_ID ? ' (different from the currently loaded app; retained for diagnosis)' : ''}. Started: {new Date(recoveredDuctRun.startedAt).toLocaleString()}.</p>
       <button onClick={() => { try { window.localStorage.removeItem(DUCT_BENCHMARK_STORAGE_KEY); } catch {} setRecoveredDuctRun(null); }}>Dismiss previous-run notice</button>
     </>}
     {ductBenchmarkRunning && ductBenchmarkProgress && <>
