@@ -648,6 +648,12 @@ export function assembleTetraViscousFaceFluxes3D(
   if (!cellStates.length || cellGradients.length !== cellStates.length) {
     throw new Error('Viscous face assembly requires one state and gradient per tetrahedral cell.');
   }
+  if (options.cellCentersM && (
+    options.cellCentersM.length !== cellStates.length ||
+    options.cellCentersM.some(center => !center || center.length !== 3 || !center.every(Number.isFinite))
+  )) {
+    throw new RangeError('Viscous wall correction requires one finite SI cell centre per tetrahedral cell.');
+  }
   const wallNames = new Set(options.wallBoundaryNames ?? ['wall', 'piston']);
   const wallVelocity = options.wallVelocityMps ?? [0, 0, 0];
   if (!wallVelocity.every(Number.isFinite) ||
@@ -692,17 +698,20 @@ export function assembleTetraViscousFaceFluxes3D(
     const faceWallVelocity = options.wallVelocityByBoundaryNameMps?.[face.boundaryName ?? ''] ?? wallVelocity;
     const fluxState = isWall ? { ...state, velocityMps: [...faceWallVelocity] as [number, number, number] } : state;
     let faceGradients = gradients;
-    if (isWall && options.cellCentersM?.[owner]) {
+    if (isWall && options.cellCentersM) {
+      if (!face.centerM?.every(Number.isFinite)) {
+        throw new Error('Wall viscous flux requires a finite wall-face centre when cell centres are supplied.');
+      }
       const center = options.cellCentersM[owner];
       const signedDistance = center.reduce(
         (sum, value, axis) => sum + (value - face.centerM[axis]) * face.outwardNormal[axis], 0,
       );
-      const distance = Math.abs(signedDistance);
-      if (!Number.isFinite(distance) || distance <= 1e-14) {
-        throw new Error('Wall viscous flux requires a positive owner-centroid-to-face distance.');
+      if (!Number.isFinite(signedDistance) || signedDistance >= -1e-14) {
+        throw new Error('Wall viscous flux requires the owner-cell centre to lie strictly inside the wall face.');
       }
+      const distance = -signedDistance;
       // Enforce the exact normal derivative implied by the no-slip face value.
-      // The tangential part remains the limited least-squares reconstruction.
+      // The tangential part remains the reconstructed least-squares gradient.
       const velocityGradientPerS = gradients.velocityGradientPerS.map((row, component) => {
         const reconstructedNormal = row.reduce((sum, value, axis) => sum + value * face.outwardNormal[axis], 0);
         const targetNormal = (faceWallVelocity[component] - cellStates[owner].velocityMps[component]) / distance;
