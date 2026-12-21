@@ -2,7 +2,7 @@ import { buildGmshFiniteVolumeTopology, type MetricGmshFluidMesh, type GmshBound
 import { solveTransientTetraEuler, subsonicPressureBoundaryState3D } from './transientTetraEuler';
 import { calculateRectangularDuctPressureDrop, evaluateRectangularDuctVelocityMps } from './threeDimensionalBenchmarks';
 import { slau2EulerFlux3D, type EulerPrimitive3D } from './tetraEuler';
-import { validateViscousGradientSmoothExtrema3D } from './tetraNavierStokes';
+import { buildTetraWallGradientStencils3D, reconstructPrimitiveGradients3D, validateViscousGradientSmoothExtrema3D } from './tetraNavierStokes';
 
 type Point = { id: number; x: number; y: number; z: number };
 const faceKey = (ids: number[]) => [...ids].sort((a, b) => a - b).join(':');
@@ -230,6 +230,41 @@ export function validateTetraRectangularDuctPressureDrop3D(
       sum + cell.volume * cell.exact ** 2, 0);
     const velocityProfileRelativeL2Error = Math.sqrt(
       profileErrorNumerator / Math.max(profileErrorDenominator, 1e-30)
+    );
+    // Independently inspect the velocity gradients that feed Newtonian stress.
+    // Reconstruct them from the final numerical cell states using the exact
+    // same tetrahedral face-neighbor and reflected wall/open-boundary stencils
+    // used by the transient viscous operator, then compare against derivatives
+    // of the analytical fully-developed profile at the same cell centroids.
+    const gradientStencils = buildTetraWallGradientStencils3D(mesh, topology, result.cellStates, {
+      wallBoundaryNames: ['wall'],
+      zeroGradientBoundaryNames: ['inlet', 'outlet'],
+      thermalBoundary: { mode: 'adiabatic' },
+    });
+    const gradientErrorTerms = profileCells.map(cell => {
+      const index = allProfileCells.indexOf(cell);
+      const center = gradientStencils[index].centerM;
+      const h = Math.min(heightM, widthM) * 1e-4;
+      const exactY = (
+        evaluateRectangularDuctVelocityMps(center[1] + h, center[2], profileReference, computedPressureDropPa) -
+        evaluateRectangularDuctVelocityMps(center[1] - h, center[2], profileReference, computedPressureDropPa)
+      ) / (2 * h);
+      const exactZ = (
+        evaluateRectangularDuctVelocityMps(center[1], center[2] + h, profileReference, computedPressureDropPa) -
+        evaluateRectangularDuctVelocityMps(center[1], center[2] - h, profileReference, computedPressureDropPa)
+      ) / (2 * h);
+      const reconstructed = reconstructPrimitiveGradients3D(
+        gradientStencils[index].centerM, result.cellStates[index], gradientStencils[index].samples,
+      ).velocityGradientPerS[0];
+      return {
+        volume: cell.volume,
+        errorSquared: (reconstructed[1] - exactY) ** 2 + (reconstructed[2] - exactZ) ** 2,
+        referenceSquared: exactY ** 2 + exactZ ** 2,
+      };
+    });
+    const viscousGradientRelativeL2Error = Math.sqrt(
+      gradientErrorTerms.reduce((sum, term) => sum + term.volume * term.errorSquared, 0) /
+      Math.max(gradientErrorTerms.reduce((sum, term) => sum + term.volume * term.referenceSquared, 0), 1e-30)
     );
     // Use the solver's time-integrated boundary volume flux directly. Dividing
     // integrated mass by a fixed reference density is not equivalent when the
