@@ -64,7 +64,24 @@ function saveStoredDuctBenchmarkRun(run: StoredDuctBenchmarkRun) {
 export default function FluidVolumeSolverPanel({ ambientPressureKPa }: { ambientPressureKPa: number }) {
   const fileRef = useRef<HTMLInputElement>(null);
   const ductWorkerRef = useRef<Worker | null>(null);
+  const activeDuctRunRef = useRef<StoredDuctBenchmarkRun | null>(null);
   const expansionWorkerRef = useRef<Worker | null>(null);
+  useEffect(() => () => {
+    // If this panel is conditionally removed while its worker is running,
+    // preserve the last checkpoint and stop the orphaned worker explicitly.
+    const activeRun = activeDuctRunRef.current;
+    if (ductWorkerRef.current && activeRun) {
+      ductWorkerRef.current.terminate();
+      ductWorkerRef.current = null;
+      saveStoredDuctBenchmarkRun({
+        ...activeRun,
+        status: 'interrupted',
+        updatedAt: new Date().toISOString(),
+        error: 'Benchmark panel unmounted while the worker was running.',
+      });
+    }
+    activeDuctRunRef.current = null;
+  }, []);
   const [fileName, setFileName] = useState('');
   const [nativeMesh, setNativeMesh] = useState<GmshFluidMesh | null>(null);
   const [metricMesh, setMetricMesh] = useState<MetricGmshFluidMesh | null>(null);
@@ -191,7 +208,9 @@ export default function FluidVolumeSolverPanel({ ambientPressureKPa }: { ambient
     let lastProgress: DuctBenchmarkProgress = { phase: 'Starting benchmark', timeS: 0, finalTimeS: 0.002, steps: 0, maximumSteps: 200000 };
     let lastPersistedAt = Date.now();
     let lastPersistedSteps = 0;
-    saveStoredDuctBenchmarkRun({ status: 'running', buildId: DUCT_WORKER_BUILD_ID, startedAt, updatedAt: startedAt, progress: lastProgress });
+    const activeRun: StoredDuctBenchmarkRun = { status: 'running', buildId: DUCT_WORKER_BUILD_ID, startedAt, updatedAt: startedAt, progress: lastProgress };
+    activeDuctRunRef.current = activeRun;
+    saveStoredDuctBenchmarkRun(activeRun);
     setDuctBenchmarkProgress(lastProgress);
     setDuctBenchmarkRunning(true);
     const worker = new Worker(new URL('./workers/ductBenchmark.worker.ts', import.meta.url), { type: 'module' });
@@ -199,6 +218,7 @@ export default function FluidVolumeSolverPanel({ ambientPressureKPa }: { ambient
     const finish = () => {
       worker.terminate();
       ductWorkerRef.current = null;
+      activeDuctRunRef.current = null;
       setDuctBenchmarkRunning(false);
     };
     const persistFailure = (message: string) => saveStoredDuctBenchmarkRun({
@@ -220,6 +240,9 @@ export default function FluidVolumeSolverPanel({ ambientPressureKPa }: { ambient
         }
         verifiedWorkerHandshake = true;
         lastProgress = { phase: 'Verified worker · ' + message.buildId, timeS: 0, finalTimeS: message.finalTimeS ?? 0.002, steps: 0, maximumSteps: 200000 };
+        activeRun.progress = lastProgress;
+        activeRun.updatedAt = new Date().toISOString();
+        activeDuctRunRef.current = activeRun;
         setDuctBenchmarkProgress(lastProgress);
         saveStoredDuctBenchmarkRun({ status: 'running', buildId: expectedWorkerBuildId, startedAt, updatedAt: new Date().toISOString(), progress: lastProgress });
       } else if (message.type === 'progress' && message.progress) {
@@ -232,6 +255,9 @@ export default function FluidVolumeSolverPanel({ ambientPressureKPa }: { ambient
           return;
         }
         lastProgress = message.progress;
+        activeRun.progress = lastProgress;
+        activeRun.updatedAt = new Date().toISOString();
+        activeDuctRunRef.current = activeRun;
         setDuctBenchmarkProgress(message.progress);
         if (message.progress.steps - lastPersistedSteps >= 500 || Date.now() - lastPersistedAt >= 1000) {
           saveStoredDuctBenchmarkRun({ status: 'running', buildId: expectedWorkerBuildId, startedAt, updatedAt: new Date().toISOString(), progress: lastProgress });
@@ -268,12 +294,20 @@ export default function FluidVolumeSolverPanel({ ambientPressureKPa }: { ambient
       setDuctBenchmarkProgress(null);
       finish();
     };
+    worker.onmessageerror = () => {
+      const failure = 'Pressure-driven 3D tetrahedral duct benchmark sent a message the page could not decode.';
+      persistFailure(failure);
+      setError(failure);
+      setDuctBenchmarkProgress(null);
+      finish();
+    };
     worker.postMessage({ type: 'run' });
   };
 
   const cancelDuctSolver3DValidation = () => {
     ductWorkerRef.current?.terminate();
     ductWorkerRef.current = null;
+    activeDuctRunRef.current = null;
     setDuctBenchmarkRunning(false);
     setDuctBenchmarkProgress(null);
     const saved = readStoredDuctBenchmarkRun();
