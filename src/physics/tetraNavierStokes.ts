@@ -772,10 +772,29 @@ export function validateTetraViscousFaceAssembly3D(): {
     Math.abs(value + assembled.cellResiduals[1][index])
   ));
   const openBoundaryFluxMagnitude = Math.max(...assembled.integratedFaceFluxes[1].map(Math.abs));
+  const wallTopology = {
+    faces: [{
+      ownerCell: 0, neighborCell: null, boundaryName: 'wall',
+      centerM: [0, 0, 0], outwardNormal: [0, 1, 0], areaM2: 1,
+    }],
+  } as unknown as import('./gmshFluidMesh').GmshFiniteVolumeTopology;
+  const wallState: EulerPrimitive3D = {
+    densityKgM3: 1, velocityMps: [1, 0, 0], pressurePa: 101325,
+  };
+  const zeroGradient: PrimitiveGradients3D = {
+    velocityGradientPerS: [[0, 0, 0], [0, 0, 0], [0, 0, 0]],
+    temperatureGradientKPerM: [0, 0, 0],
+  };
+  const correctedWall = assembleTetraViscousFaceFluxes3D(
+    wallTopology, [wallState], [zeroGradient], transport,
+    { wallBoundaryNames: ['wall'], cellCentersM: [[0, 1, 0]] },
+  );
+  const wallNormalShearError = Math.abs(correctedWall.integratedFaceFluxes[0][1] + transport.dynamicViscosityPaS);
   const checks = [
     { name: 'Interior viscous face contributes equal and opposite cell residuals', passed: equalOppositeError < 1e-12, value: equalOppositeError, limit: 1e-12 },
     { name: 'Unspecified outlet viscous boundary flux is not fabricated', passed: openBoundaryFluxMagnitude === 0, value: openBoundaryFluxMagnitude, limit: 0 },
     { name: 'Integrated viscous face flux is finite and nonzero for the shear fixture', passed: assembled.integratedFaceFluxes[0].every(Number.isFinite) && Math.abs(assembled.integratedFaceFluxes[0][1]) > 0, value: Math.abs(assembled.integratedFaceFluxes[0][1]), limit: 0 },
+    { name: 'Wall face applies exact owner-to-wall no-slip normal velocity gradient', passed: wallNormalShearError < 1e-12, value: wallNormalShearError, limit: 1e-12 },
   ];
   return { passed: checks.every(check => check.passed), checks };
 }
