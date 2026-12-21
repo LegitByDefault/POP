@@ -2,6 +2,7 @@ import { buildGmshFiniteVolumeTopology, type MetricGmshFluidMesh, type GmshBound
 import { solveTransientTetraEuler, subsonicPressureBoundaryState3D } from './transientTetraEuler';
 import { calculateRectangularDuctPressureDrop, evaluateRectangularDuctVelocityMps } from './threeDimensionalBenchmarks';
 import { slau2EulerFlux3D, type EulerPrimitive3D } from './tetraEuler';
+import { validateViscousGradientSmoothExtrema3D } from './tetraNavierStokes';
 
 type Point = { id: number; x: number; y: number; z: number };
 const faceKey = (ids: number[]) => [...ids].sort((a, b) => a - b).join(':');
@@ -349,7 +350,9 @@ export function validateTetraRectangularDuctPressureDrop3D(
   const meshShearErrorsDecrease = meshRuns.slice(1).every((run, index) =>
     run.wallShearRelativeError < meshRuns[index].wallShearRelativeError
   );
+  const smoothViscousGradient = validateViscousGradientSmoothExtrema3D();
   const checks = [
+    ...smoothViscousGradient.checks,
     { name: 'Pressure-driven 3D tetrahedral solver produces finite positive flow and pressure drop on every mesh', passed: meshRuns.every(run => run.volumetricFlowM3PerS > 0 && run.computedPressureDropPa > 0 && Number.isFinite(run.computedPressureDropPa)), value: meshRuns.reduce((sum,run)=>sum+run.volumetricFlowM3PerS,0), limit: 0 },
     { name: 'Every benchmark mesh is one connected region with finite non-degenerate tetrahedron quality', passed: meshRuns.every(run => run.connectedComponents === 1 && Number.isFinite(run.minimumCellQuality) && run.minimumCellQuality > 0.05 && run.minimumCellQuality <= 1), value: Math.min(...meshRuns.map(run => run.minimumCellQuality)), limit: 0.05 },
     { name: 'Computed axial pressure drop agrees with the independently imposed pressure difference', passed: finest.pressureDropRelativeError < 0.35, value: finest.pressureDropRelativeError, limit: 0.35 },
