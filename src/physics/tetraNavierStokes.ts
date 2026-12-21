@@ -532,6 +532,55 @@ export function limitLeastSquaresGradient3D(
   };
 }
 
+/**
+ * A smooth quadratic duct-like velocity profile is not locally linear. The
+ * least-squares derivative at an off-centre sample is exact for this symmetric
+ * stencil, but a monotonicity limiter clips it because its linear extrapolation
+ * overshoots the neighboring maximum. That clipping changes the viscous shear
+ * and must not be used for the Navier–Stokes gradient path.
+ */
+export function validateViscousGradientSmoothExtrema3D(): {
+  passed: boolean;
+  checks: { name: string; passed: boolean; value: number; limit: number }[];
+} {
+  const originM: [number, number, number] = [0.25, 0.25, 0.25];
+  const profile = (y: number) => 1 - y * y;
+  const positions: [number, number, number][] = [
+    [0.25, 0, 0.25], [0.25, 0.5, 0.25],
+    [0, 0.25, 0.25], [0.5, 0.25, 0.25],
+    [0.25, 0.25, 0], [0.25, 0.25, 0.5],
+  ];
+  const samples = positions.map(positionM => ({
+    positionM,
+    value: profile(positionM[1]),
+  }));
+  const originValue = profile(originM[1]);
+  const exactDerivative = -2 * originM[1];
+  const reconstructed = reconstructLeastSquaresGradient3D(
+    originM, originValue, samples,
+  );
+  const limited = limitLeastSquaresGradient3D(
+    originM, originValue, reconstructed, samples,
+  );
+  const rawError = Math.abs(reconstructed[1] - exactDerivative);
+  const limitedError = Math.abs(limited.gradient[1] - exactDerivative);
+  const checks = [
+    {
+      name: 'Least-squares reconstruction retains the exact derivative of a smooth quadratic duct profile',
+      passed: rawError < 1e-10,
+      value: rawError,
+      limit: 1e-10,
+    },
+    {
+      name: 'Monotonicity limiting demonstrably clips a physically valid viscous gradient at a smooth profile',
+      passed: limited.limiterCoefficient < 0.999 && limitedError > rawError + 0.1,
+      value: limitedError,
+      limit: rawError + 0.1,
+    },
+  ];
+  return { passed: checks.every(check => check.passed), checks };
+}
+
 /** Regression checks for local boundedness and preservation of admissible affine gradients. */
 export function validateTetraGradientLimiter3D(): {
   passed: boolean;
