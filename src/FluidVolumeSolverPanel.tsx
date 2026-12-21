@@ -26,6 +26,35 @@ import { validateSuddenExpansionGeometry3D, type SuddenExpansionProgress, type S
 type LengthUnit = 'm' | 'cm' | 'mm';
 const scaleForUnit: Record<LengthUnit, number> = { m: 1, cm: 0.01, mm: 0.001 };
 const format = (value: number, digits = 5) => value.toLocaleString(undefined, { maximumFractionDigits: digits });
+const DUCT_BENCHMARK_STORAGE_KEY = 'pop.duct-benchmark.last-run.v1';
+const DUCT_WORKER_BUILD_ID = 'ff90c3b-rectangular-duct-flow-history-check';
+type StoredDuctBenchmarkRun = {
+  status: 'running' | 'completed' | 'failed' | 'cancelled' | 'interrupted';
+  buildId: string;
+  startedAt: string;
+  updatedAt: string;
+  progress: DuctBenchmarkProgress | null;
+  result?: ReturnType<typeof validateTetraRectangularDuctPressureDrop3D>;
+  error?: string;
+};
+function readStoredDuctBenchmarkRun(): StoredDuctBenchmarkRun | null {
+  try {
+    const raw = window.localStorage.getItem(DUCT_BENCHMARK_STORAGE_KEY);
+    if (!raw) return null;
+    const saved = JSON.parse(raw) as StoredDuctBenchmarkRun;
+    if (!saved || saved.buildId !== DUCT_WORKER_BUILD_ID ||
+        !['running', 'completed', 'failed', 'cancelled', 'interrupted'].includes(saved.status) ||
+        typeof saved.startedAt !== 'string' || typeof saved.updatedAt !== 'string') return null;
+    return saved.status === 'running' ? { ...saved, status: 'interrupted' } : saved;
+  } catch {
+    return null;
+  }
+}
+function saveStoredDuctBenchmarkRun(run: StoredDuctBenchmarkRun) {
+  try { window.localStorage.setItem(DUCT_BENCHMARK_STORAGE_KEY, JSON.stringify(run)); }
+  catch { /* Benchmark execution must continue if browser storage is unavailable. */ }
+}
+
 
 export default function FluidVolumeSolverPanel({ ambientPressureKPa }: { ambientPressureKPa: number }) {
   const fileRef = useRef<HTMLInputElement>(null);
@@ -51,7 +80,14 @@ export default function FluidVolumeSolverPanel({ ambientPressureKPa }: { ambient
   const [poiseuilleValidation, setPoiseuilleValidation] = useState<PoiseuilleBenchmarkResult | null>(null);
   const [ductReferenceValidation, setDuctReferenceValidation] = useState<ReturnType<typeof validateRectangularDuctPressureDropReference> | null>(null);
   const [wallShear3DValidation, setWallShear3DValidation] = useState<ReturnType<typeof validateTetraCouetteWallShear3D> | null>(null);
-  const [ductSolver3DValidation, setDuctSolver3DValidation] = useState<ReturnType<typeof validateTetraRectangularDuctPressureDrop3D> | null>(null);
+  const [ductSolver3DValidation, setDuctSolver3DValidation] = useState<ReturnType<typeof validateTetraRectangularDuctPressureDrop3D> | null>(() => {
+    const saved = readStoredDuctBenchmarkRun();
+    return saved?.status === 'completed' ? saved.result ?? null : null;
+  });
+  const [recoveredDuctRun, setRecoveredDuctRun] = useState<StoredDuctBenchmarkRun | null>(() => {
+    const saved = readStoredDuctBenchmarkRun();
+    return saved?.status === 'interrupted' ? saved : null;
+  });
   const [ductBenchmarkProgress, setDuctBenchmarkProgress] = useState<DuctBenchmarkProgress | null>(null);
   const [ductBenchmarkRunning, setDuctBenchmarkRunning] = useState(false);
   const [suddenExpansionGeometry, setSuddenExpansionGeometry] = useState<ReturnType<typeof validateSuddenExpansionGeometry3D> | null>(null);
@@ -135,7 +171,12 @@ export default function FluidVolumeSolverPanel({ ambientPressureKPa }: { ambient
     if (ductWorkerRef.current) return;
     setError('');
     setDuctSolver3DValidation(null);
-    setDuctBenchmarkProgress({ phase: 'Starting benchmark', timeS: 0, finalTimeS: 0.002, steps: 0, maximumSteps: 200000 });
+    setRecoveredDuctRun(null);
+    const startedAt = new Date().toISOString();
+    let lastProgress: DuctBenchmarkProgress = { phase: 'Starting benchmark', timeS: 0, finalTimeS: 0.002, steps: 0, maximumSteps: 200000 };
+    let lastPersistedAt = Date.now();
+    saveStoredDuctBenchmarkRun({ status: 'running', buildId: DUCT_WORKER_BUILD_ID, startedAt, updatedAt: startedAt, progress: lastProgress });
+    setDuctBenchmarkProgress(lastProgress);
     setDuctBenchmarkRunning(true);
     const worker = new Worker(new URL('./workers/ductBenchmark.worker.ts', import.meta.url), { type: 'module' });
     ductWorkerRef.current = worker;
@@ -144,7 +185,7 @@ export default function FluidVolumeSolverPanel({ ambientPressureKPa }: { ambient
       ductWorkerRef.current = null;
       setDuctBenchmarkRunning(false);
     };
-    const expectedWorkerBuildId = 'ff90c3b-rectangular-duct-flow-history-check';
+    const expectedWorkerBuildId = DUCT_WORKER_BUILD_ID;
     let verifiedWorkerHandshake = false;
     worker.onmessage = (event: MessageEvent) => {
       const message = event.data as { type: string; buildId?: string; finalTimeS?: number; progress?: DuctBenchmarkProgress; result?: ReturnType<typeof validateTetraRectangularDuctPressureDrop3D>; message?: string };
@@ -156,7 +197,9 @@ export default function FluidVolumeSolverPanel({ ambientPressureKPa }: { ambient
           return;
         }
         verifiedWorkerHandshake = true;
-        setDuctBenchmarkProgress({ phase: 'Verified worker · ' + message.buildId, timeS: 0, finalTimeS: message.finalTimeS ?? 0.002, steps: 0, maximumSteps: 200000 });
+        lastProgress = { phase: 'Verified worker · ' + message.buildId, timeS: 0, finalTimeS: message.finalTimeS ?? 0.002, steps: 0, maximumSteps: 200000 };
+        setDuctBenchmarkProgress(lastProgress);
+        saveStoredDuctBenchmarkRun({ status: 'running', buildId: expectedWorkerBuildId, startedAt, updatedAt: new Date().toISOString(), progress: lastProgress });
       } else if (message.type === 'progress' && message.progress) {
         if (!verifiedWorkerHandshake || message.buildId !== expectedWorkerBuildId) {
           setError('Rejected progress from an unverified rectangular-duct worker. No benchmark result will be accepted.');
@@ -164,7 +207,12 @@ export default function FluidVolumeSolverPanel({ ambientPressureKPa }: { ambient
           finish();
           return;
         }
+        lastProgress = message.progress;
         setDuctBenchmarkProgress(message.progress);
+        if (message.progress.steps - (readStoredDuctBenchmarkRun()?.progress?.steps ?? 0) >= 500 || Date.now() - lastPersistedAt >= 1000) {
+          saveStoredDuctBenchmarkRun({ status: 'running', buildId: expectedWorkerBuildId, startedAt, updatedAt: new Date().toISOString(), progress: lastProgress });
+          lastPersistedAt = Date.now();
+        }
       } else if (message.type === 'result' && message.result) {
         if (!verifiedWorkerHandshake || message.buildId !== expectedWorkerBuildId) {
           setError('Rejected rectangular-duct result from an unverified worker. Expected ' + expectedWorkerBuildId + ', received ' + (message.buildId ?? 'no build ID') + '.');
@@ -173,6 +221,8 @@ export default function FluidVolumeSolverPanel({ ambientPressureKPa }: { ambient
           return;
         }
         setDuctSolver3DValidation(message.result);
+        setRecoveredDuctRun(null);
+        saveStoredDuctBenchmarkRun({ status: 'completed', buildId: expectedWorkerBuildId, startedAt, updatedAt: new Date().toISOString(), progress: lastProgress, result: message.result });
         setError(message.result.passed ? '' : 'The pressure-driven 3D tetrahedral duct benchmark did not meet every acceptance check.');
         setDuctBenchmarkProgress(null);
         finish();
@@ -195,6 +245,8 @@ export default function FluidVolumeSolverPanel({ ambientPressureKPa }: { ambient
     ductWorkerRef.current = null;
     setDuctBenchmarkRunning(false);
     setDuctBenchmarkProgress(null);
+    const saved = readStoredDuctBenchmarkRun();
+    saveStoredDuctBenchmarkRun({ status: 'cancelled', buildId: DUCT_WORKER_BUILD_ID, startedAt: saved?.startedAt ?? new Date().toISOString(), updatedAt: new Date().toISOString(), progress: saved?.progress ?? null, error: '3D duct benchmark cancelled.' });
     setError('3D duct benchmark cancelled.');
   };
 
@@ -462,6 +514,11 @@ export default function FluidVolumeSolverPanel({ ambientPressureKPa }: { ambient
     </>}
     <button onClick={runDuctReferenceValidation}>Run analytical 3D rectangular-duct reference checks</button>
     <button onClick={runDuctSolver3DValidation} disabled={ductBenchmarkRunning}>Run pressure-driven 3D tetrahedral duct benchmark</button>
+    {recoveredDuctRun?.status === 'interrupted' && <>
+      <div className="metric"><span>Previous 3D duct benchmark</span><b>INTERRUPTED · no completed result was saved</b></div>
+      <p className="subtle">The page was reopened while this worker run was marked active. The last saved checkpoint was {recoveredDuctRun.progress?.phase ?? 'before worker progress'} at {format(recoveredDuctRun.progress?.steps ?? 0, 0)} steps and {format((recoveredDuctRun.progress?.timeS ?? 0) * 1000, 5)} ms simulated time. This is a recovery note, not a resumable solver checkpoint. Worker build: {recoveredDuctRun.buildId}. Started: {new Date(recoveredDuctRun.startedAt).toLocaleString()}.</p>
+      <button onClick={() => { try { window.localStorage.removeItem(DUCT_BENCHMARK_STORAGE_KEY); } catch {} setRecoveredDuctRun(null); }}>Dismiss interruption notice</button>
+    </>}
     {ductBenchmarkRunning && ductBenchmarkProgress && <>
       <div className="metric"><span>Benchmark phase</span><b>{ductBenchmarkProgress.phase}</b></div>
       <div className="metric"><span>Current solver steps</span><b>{format(ductBenchmarkProgress.steps, 0)} · max {format(ductBenchmarkProgress.maximumSteps, 0)}</b></div>
