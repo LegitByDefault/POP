@@ -209,18 +209,19 @@ export function validateTetraRectangularDuctPressureDrop3D(
       lengthM, widthM, heightM, dynamicViscosityPaS: viscosityPaS,
       volumetricFlowM3PerS: 1,
     };
-    const profileCells = mesh.tetrahedra.map((cell, index) => {
+    const allProfileCells = mesh.tetrahedra.map((cell, index) => {
       const points = cell.nodeIds.map(id => mesh.nodes[id - 1]);
       const x = points.reduce((sum, point) => sum + point.x, 0) / 4;
       const y = points.reduce((sum, point) => sum + point.y, 0) / 4;
       const z = points.reduce((sum, point) => sum + point.z, 0) / 4;
       const exact = evaluateRectangularDuctVelocityMps(y, z, profileReference, computedPressureDropPa);
       return { x, volume: cell.volumeM3, numerical: result.cellStates[index].velocityMps[0], exact };
-    }).filter(cell => cell.x >= 0.1 * lengthM && cell.x <= 0.9 * lengthM);
+    });
+    const profileCells = allProfileCells.filter(cell => cell.x >= 0.1 * lengthM && cell.x <= 0.9 * lengthM);
     // Integrate the exact analytical profile at the same tetrahedron centroids
     // and with the same cell volumes used by the finite-volume solution. This
     // isolates mesh-centroid quadrature bias from a genuine numerical-flow error.
-    const centroidSampledReferenceFlowM3PerS = profileCells.reduce(
+    const centroidSampledReferenceFlowM3PerS = allProfileCells.reduce(
       (sum, cell) => sum + cell.volume * cell.exact, 0,
     ) / lengthM;
     const profileErrorNumerator = profileCells.reduce((sum, cell) =>
