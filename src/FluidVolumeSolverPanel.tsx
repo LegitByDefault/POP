@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   parseGmsh22FluidMesh,
   validateGmshFluidMesh,
@@ -94,6 +94,16 @@ export default function FluidVolumeSolverPanel({ ambientPressureKPa }: { ambient
   const [suddenExpansionResult, setSuddenExpansionResult] = useState<SuddenExpansionSolverBenchmarkResult | null>(null);
   const [suddenExpansionProgress, setSuddenExpansionProgress] = useState<SuddenExpansionProgress | null>(null);
   const [suddenExpansionRunning, setSuddenExpansionRunning] = useState(false);
+  useEffect(() => {
+    if (!ductBenchmarkRunning) return;
+    const warnBeforeLeaving = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = '';
+    };
+    window.addEventListener('beforeunload', warnBeforeLeaving);
+    return () => window.removeEventListener('beforeunload', warnBeforeLeaving);
+  }, [ductBenchmarkRunning]);
+
 
   const runSolverValidation = () => {
     try {
