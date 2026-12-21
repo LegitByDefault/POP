@@ -406,7 +406,13 @@ function residuals(
       return reconstructed;
     });
     const viscous = assembleTetraViscousFaceFluxes3D(
-      topology, states, gradients, options.viscousTransport, options.viscousWallOptions,
+      topology, states, gradients, options.viscousTransport, {
+        ...options.viscousWallOptions,
+        // The face-flux kernel needs the actual owner-cell centroids to enforce
+        // the no-slip normal derivative at each individual wall face. The
+        // reflected ghost samples above still supply the tangential gradient.
+        cellCentersM: stencils.map(stencil => stencil.centerM),
+      },
     );
     viscous.cellResiduals.forEach((cellResidual, cell) => {
       for (let component = 0; component < 5; component++) residual[cell][component] += cellResidual[component];
