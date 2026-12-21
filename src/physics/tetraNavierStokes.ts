@@ -587,7 +587,7 @@ export type TetraViscousAssembly3D = {
  * viscous boundary conditions are supplied. Caller subtracts this residual
  * from the inviscid Euler residual.
  *
- * This is a face-assembly kernel, not yet connected to the transient integrator.
+ * The transient tetrahedral integrator calls this kernel for its viscous residual.
  */
 export function assembleTetraViscousFaceFluxes3D(
   topology: import('./gmshFluidMesh').GmshFiniteVolumeTopology,
