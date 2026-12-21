@@ -147,7 +147,7 @@ export function validateTetraRectangularDuctPressureDrop3D(
     cellsPerAxis: number; tetrahedra: number; timeS: number; steps: number;
     connectedComponents: number; minimumCellQuality: number;
     computedPressureDropPa: number; referencePressureDropPa: number; velocityProfileRelativeL2Error: number;
-    volumetricFlowM3PerS: number; timeAveragedVolumetricFlowM3PerS: number; expectedVolumetricFlowM3PerS: number; flowRateRelativeError: number; finalToMeanFlowRatio: number; sampledOutletFlowM3PerS: { timeMs: number; flowM3PerS: number }[]; wallShearPa: number; referenceMeanWallShearPa: number;
+    volumetricFlowM3PerS: number; timeAveragedVolumetricFlowM3PerS: number; interiorBulkFlowM3PerS: number; interiorToOutletFlowRatio: number; expectedVolumetricFlowM3PerS: number; flowRateRelativeError: number; finalToMeanFlowRatio: number; sampledOutletFlowM3PerS: { timeMs: number; flowM3PerS: number }[]; wallShearPa: number; referenceMeanWallShearPa: number;
     pressureDropRelativeError: number; wallShearRelativeError: number;
     massBalanceRelativeError: number;
   }[];
@@ -231,6 +231,16 @@ export function validateTetraRectangularDuctPressureDrop3D(
       (result.boundaryVolumeFluxM3.outlet ?? 0) / result.timeS
     );
     const volumetricFlowM3PerS = flowFromSample(result.cellStates);
+    // Independent bulk-flow estimate from the volume integral of cell-centred
+    // axial velocity: Q_bulk = (1/L) * integral_V(u_x dV). This is not the
+    // boundary numerical flux, so disagreement helps isolate outlet-flux
+    // reconstruction from an interior velocity-profile/viscous-operator error.
+    const interiorBulkFlowM3PerS = mesh.tetrahedra.reduce(
+      (sum, cell, index) => sum + result.cellStates[index].velocityMps[0] * cell.volumeM3,
+      0,
+    ) / lengthM;
+    const interiorToOutletFlowRatio = timeAveragedVolumetricFlowM3PerS > 0
+      ? interiorBulkFlowM3PerS / timeAveragedVolumetricFlowM3PerS : Number.POSITIVE_INFINITY;
     const finalToMeanFlowRatio = timeAveragedVolumetricFlowM3PerS > 0
       ? volumetricFlowM3PerS / timeAveragedVolumetricFlowM3PerS : Number.POSITIVE_INFINITY;
     const finalSample = sampledOutletFlowM3PerS[sampledOutletFlowM3PerS.length - 1];
@@ -260,7 +270,7 @@ export function validateTetraRectangularDuctPressureDrop3D(
       cellsPerAxis, tetrahedra: mesh.tetrahedra.length, timeS: result.timeS, steps: result.steps,
       connectedComponents: mesh.connectedComponents, minimumCellQuality: mesh.minimumCellQuality,
       computedPressureDropPa, referencePressureDropPa: imposedPressureDropPa, velocityProfileRelativeL2Error,
-      volumetricFlowM3PerS, timeAveragedVolumetricFlowM3PerS, expectedVolumetricFlowM3PerS, flowRateRelativeError,
+      volumetricFlowM3PerS, timeAveragedVolumetricFlowM3PerS, interiorBulkFlowM3PerS, interiorToOutletFlowRatio, expectedVolumetricFlowM3PerS, flowRateRelativeError,
       finalToMeanFlowRatio, sampledOutletFlowM3PerS, sampleFlowConsistencyRelativeError, wallShearPa, referenceMeanWallShearPa,
       pressureDropRelativeError, wallShearRelativeError, massBalanceRelativeError,
     };
