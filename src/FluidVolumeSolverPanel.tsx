@@ -86,7 +86,7 @@ export default function FluidVolumeSolverPanel({ ambientPressureKPa }: { ambient
   });
   const [recoveredDuctRun, setRecoveredDuctRun] = useState<StoredDuctBenchmarkRun | null>(() => {
     const saved = readStoredDuctBenchmarkRun();
-    return saved?.status === 'interrupted' ? saved : null;
+    return saved?.status === 'interrupted' || saved?.status === 'failed' ? saved : null;
   });
   const [ductBenchmarkProgress, setDuctBenchmarkProgress] = useState<DuctBenchmarkProgress | null>(null);
   const [ductBenchmarkRunning, setDuctBenchmarkRunning] = useState(false);
@@ -530,10 +530,10 @@ export default function FluidVolumeSolverPanel({ ambientPressureKPa }: { ambient
     </>}
     <button onClick={runDuctReferenceValidation}>Run analytical 3D rectangular-duct reference checks</button>
     <button onClick={runDuctSolver3DValidation} disabled={ductBenchmarkRunning}>Run pressure-driven 3D tetrahedral duct benchmark</button>
-    {recoveredDuctRun?.status === 'interrupted' && <>
-      <div className="metric"><span>Previous 3D duct benchmark</span><b>INTERRUPTED · no completed result was saved</b></div>
-      <p className="subtle">The page was reopened while this worker run was marked active. The last saved checkpoint was {recoveredDuctRun.progress?.phase ?? 'before worker progress'} at {format(recoveredDuctRun.progress?.steps ?? 0, 0)} steps and {format((recoveredDuctRun.progress?.timeS ?? 0) * 1000, 5)} ms simulated time. This is a recovery note, not a resumable solver checkpoint. Worker build: {recoveredDuctRun.buildId}. Started: {new Date(recoveredDuctRun.startedAt).toLocaleString()}.</p>
-      <button onClick={() => { try { window.localStorage.removeItem(DUCT_BENCHMARK_STORAGE_KEY); } catch {} setRecoveredDuctRun(null); }}>Dismiss interruption notice</button>
+    {recoveredDuctRun && <>
+      <div className="metric"><span>Previous 3D duct benchmark</span><b>{recoveredDuctRun.status === 'interrupted' ? 'INTERRUPTED · no completed result was saved' : 'FAILED · no completed result was saved'}</b></div>
+      <p className="subtle">{recoveredDuctRun.status === 'interrupted' ? 'The page was reopened while this worker run was marked active.' : 'The previous worker run reported an error before producing a completed result.'} Last saved checkpoint: {recoveredDuctRun.progress?.phase ?? 'before worker progress'} at {format(recoveredDuctRun.progress?.steps ?? 0, 0)} steps and {format((recoveredDuctRun.progress?.timeS ?? 0) * 1000, 5)} ms simulated time. {recoveredDuctRun.error ? 'Error: ' + recoveredDuctRun.error + ' ' : ''}This is a recovery record, not a resumable solver checkpoint. Worker build: {recoveredDuctRun.buildId}. Started: {new Date(recoveredDuctRun.startedAt).toLocaleString()}.</p>
+      <button onClick={() => { try { window.localStorage.removeItem(DUCT_BENCHMARK_STORAGE_KEY); } catch {} setRecoveredDuctRun(null); }}>Dismiss previous-run notice</button>
     </>}
     {ductBenchmarkRunning && ductBenchmarkProgress && <>
       <div className="metric"><span>Benchmark phase</span><b>{ductBenchmarkProgress.phase}</b></div>
