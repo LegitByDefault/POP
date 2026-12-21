@@ -10,7 +10,7 @@ import {
 } from './physics/gmshFluidMesh';
 import { initializeTetraAir, validateTetraAirInitialization } from './physics/initialAir';
 import { solveTransientTetraEuler, validateTransientTetraEuler, type TransientTetraEulerResult } from './physics/transientTetraEuler';
-import { validateNewtonianViscousFlux3D, validateTetraGradientReconstruction3D, validateTetraCellGradientStencils3D, validateTetraWallGradientStencils3D, validateTetraGradientLimiter3D, validateTetraViscousFaceAssembly3D, validateViscousTimeStepLimit3D } from './physics/tetraNavierStokes';
+import { validateNewtonianViscousFlux3D, validateTetraGradientReconstruction3D, validateTetraCellGradientStencils3D, validateTetraWallGradientStencils3D, validateTetraGradientLimiter3D, validateViscousGradientSmoothExtrema3D, validateTetraViscousFaceAssembly3D, validateViscousTimeStepLimit3D } from './physics/tetraNavierStokes';
 import { validatePlanarCouetteBenchmark, validatePlanarPoiseuilleBenchmark, type CouetteBenchmarkResult, type PoiseuilleBenchmarkResult } from './physics/laminarBenchmarks';
 import { validateRectangularDuctPressureDropReference } from './physics/threeDimensionalBenchmarks';
 import { validateTetraCouetteWallShear3D } from './physics/wallShearBenchmarks3D';
@@ -97,10 +97,11 @@ export default function FluidVolumeSolverPanel({ ambientPressureKPa }: { ambient
       const meshStencils = validateTetraCellGradientStencils3D();
       const wallStencils = validateTetraWallGradientStencils3D();
       const limiter = validateTetraGradientLimiter3D();
+      const smoothViscousGradient = validateViscousGradientSmoothExtrema3D();
       const faceAssembly = validateTetraViscousFaceAssembly3D();
       const timeStep = validateViscousTimeStepLimit3D();
-      const checks = [...flux.checks, ...gradients.checks, ...meshStencils.checks, ...wallStencils.checks, ...limiter.checks, ...faceAssembly.checks, ...timeStep.checks];
-      const passed = flux.passed && gradients.passed && meshStencils.passed && wallStencils.passed && limiter.passed && faceAssembly.passed && timeStep.passed;
+      const checks = [...flux.checks, ...gradients.checks, ...meshStencils.checks, ...wallStencils.checks, ...limiter.checks, ...smoothViscousGradient.checks, ...faceAssembly.checks, ...timeStep.checks];
+      const passed = flux.passed && gradients.passed && meshStencils.passed && wallStencils.passed && limiter.passed && smoothViscousGradient.passed && faceAssembly.passed && timeStep.passed;
       setViscousValidation({ passed, checks });
       setError(passed ? '' : 'One or more viscous-kernel regression checks failed.');
     } catch (cause) {
