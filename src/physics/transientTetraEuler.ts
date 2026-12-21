@@ -2,7 +2,6 @@ import { buildGmshFiniteVolumeTopology, type MetricGmshFluidMesh, type GmshFinit
 import {
   buildTetraWallGradientStencils3D,
   reconstructPrimitiveGradients3D,
-  limitLeastSquaresGradient3D,
   assembleTetraViscousFaceFluxes3D,
   computeViscousTimeStepLimit3D,
   type LaminarTransportProperties,
@@ -397,20 +396,14 @@ function residuals(
     const gradients = stencils.map((stencil, cellIndex) => {
       const origin = states[cellIndex];
       const reconstructed = reconstructPrimitiveGradients3D(stencil.centerM, origin, stencil.samples);
-      const scalarSamples = (value: (state: EulerPrimitive3D) => number) =>
-        stencil.samples.map(sample => ({ positionM: sample.positionM, value: value(sample.state) }));
-      const velocityGradientPerS = reconstructed.velocityGradientPerS.map((gradient, component) =>
-        limitLeastSquaresGradient3D(
-          stencil.centerM, origin.velocityMps[component], gradient,
-          scalarSamples(state => state.velocityMps[component]),
-        ).gradient
-      ) as typeof reconstructed.velocityGradientPerS;
-      const temperature = (state: EulerPrimitive3D) => state.pressurePa / (state.densityKgM3 * 287.05);
-      const temperatureGradientKPerM = limitLeastSquaresGradient3D(
-        stencil.centerM, temperature(origin), reconstructed.temperatureGradientKPerM,
-        scalarSamples(temperature),
-      ).gradient;
-      return { velocityGradientPerS, temperatureGradientKPerM };
+      // Viscous stresses require the physical velocity/temperature derivatives,
+      // including smooth extrema in a developed duct profile. A monotonicity
+      // limiter is appropriate for inviscid face-state reconstruction, but
+      // clipping these derivatives suppresses curvature and changes the
+      // effective viscous operator (often flattening the centreline profile).
+      // Use the full least-squares gradients with explicit wall/open-boundary
+      // ghost samples assembled above.
+      return reconstructed;
     });
     const viscous = assembleTetraViscousFaceFluxes3D(
       topology, states, gradients, options.viscousTransport, options.viscousWallOptions,
