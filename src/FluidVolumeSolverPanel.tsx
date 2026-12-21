@@ -213,7 +213,18 @@ export default function FluidVolumeSolverPanel({ ambientPressureKPa }: { ambient
     saveStoredDuctBenchmarkRun(activeRun);
     setDuctBenchmarkProgress(lastProgress);
     setDuctBenchmarkRunning(true);
-    const worker = new Worker(new URL('./workers/ductBenchmark.worker.ts', import.meta.url), { type: 'module' });
+    let worker: Worker;
+    try {
+      worker = new Worker(new URL('./workers/ductBenchmark.worker.ts', import.meta.url), { type: 'module', name: 'pop-duct-benchmark' });
+    } catch (cause) {
+      const failure = 'Could not create the pressure-driven 3D tetrahedral duct benchmark worker: ' + (cause instanceof Error ? cause.message : String(cause));
+      saveStoredDuctBenchmarkRun({ status: 'failed', buildId: DUCT_WORKER_BUILD_ID, startedAt, updatedAt: new Date().toISOString(), progress: lastProgress, error: failure });
+      setError(failure);
+      setDuctBenchmarkProgress(null);
+      setDuctBenchmarkRunning(false);
+      activeDuctRunRef.current = null;
+      return;
+    }
     ductWorkerRef.current = worker;
     const finish = () => {
       worker.terminate();
@@ -301,7 +312,15 @@ export default function FluidVolumeSolverPanel({ ambientPressureKPa }: { ambient
       setDuctBenchmarkProgress(null);
       finish();
     };
-    worker.postMessage({ type: 'run' });
+    try {
+      worker.postMessage({ type: 'run' });
+    } catch (cause) {
+      const failure = 'Could not start the pressure-driven 3D tetrahedral duct benchmark worker: ' + (cause instanceof Error ? cause.message : String(cause));
+      persistFailure(failure);
+      setError(failure);
+      setDuctBenchmarkProgress(null);
+      finish();
+    }
   };
 
   const cancelDuctSolver3DValidation = () => {
