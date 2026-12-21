@@ -146,7 +146,7 @@ export function validateTetraRectangularDuctPressureDrop3D(
   meshRuns: {
     cellsPerAxis: number; tetrahedra: number; timeS: number; steps: number;
     connectedComponents: number; minimumCellQuality: number;
-    computedPressureDropPa: number; referencePressureDropPa: number; velocityProfileRelativeL2Error: number;
+    computedPressureDropPa: number; referencePressureDropPa: number; velocityProfileRelativeL2Error: number; viscousGradientRelativeL2Error: number;
     volumetricFlowM3PerS: number; timeAveragedVolumetricFlowM3PerS: number; interiorBulkFlowM3PerS: number; interiorToFinalOutletFlowRatio: number; centroidSampledReferenceFlowM3PerS: number; interiorToSampledReferenceFlowRatio: number; expectedVolumetricFlowM3PerS: number; flowRateRelativeError: number; finalToMeanFlowRatio: number; sampledOutletFlowM3PerS: { timeMs: number; flowM3PerS: number }[]; wallShearPa: number; referenceMeanWallShearPa: number;
     pressureDropRelativeError: number; wallShearRelativeError: number;
     massBalanceRelativeError: number;
@@ -313,7 +313,7 @@ export function validateTetraRectangularDuctPressureDrop3D(
     return {
       cellsPerAxis, tetrahedra: mesh.tetrahedra.length, timeS: result.timeS, steps: result.steps,
       connectedComponents: mesh.connectedComponents, minimumCellQuality: mesh.minimumCellQuality,
-      computedPressureDropPa, referencePressureDropPa: imposedPressureDropPa, velocityProfileRelativeL2Error,
+      computedPressureDropPa, referencePressureDropPa: imposedPressureDropPa, velocityProfileRelativeL2Error, viscousGradientRelativeL2Error,
       volumetricFlowM3PerS, timeAveragedVolumetricFlowM3PerS, interiorBulkFlowM3PerS, interiorToFinalOutletFlowRatio, centroidSampledReferenceFlowM3PerS, interiorToSampledReferenceFlowRatio, expectedVolumetricFlowM3PerS, flowRateRelativeError,
       finalToMeanFlowRatio, sampledOutletFlowM3PerS, sampleFlowConsistencyRelativeError, wallShearPa, referenceMeanWallShearPa,
       pressureDropRelativeError, wallShearRelativeError, massBalanceRelativeError,
