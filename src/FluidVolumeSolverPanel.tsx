@@ -175,6 +175,7 @@ export default function FluidVolumeSolverPanel({ ambientPressureKPa }: { ambient
     const startedAt = new Date().toISOString();
     let lastProgress: DuctBenchmarkProgress = { phase: 'Starting benchmark', timeS: 0, finalTimeS: 0.002, steps: 0, maximumSteps: 200000 };
     let lastPersistedAt = Date.now();
+    let lastPersistedSteps = 0;
     saveStoredDuctBenchmarkRun({ status: 'running', buildId: DUCT_WORKER_BUILD_ID, startedAt, updatedAt: startedAt, progress: lastProgress });
     setDuctBenchmarkProgress(lastProgress);
     setDuctBenchmarkRunning(true);
@@ -185,13 +186,19 @@ export default function FluidVolumeSolverPanel({ ambientPressureKPa }: { ambient
       ductWorkerRef.current = null;
       setDuctBenchmarkRunning(false);
     };
+    const persistFailure = (message: string) => saveStoredDuctBenchmarkRun({
+      status: 'failed', buildId: DUCT_WORKER_BUILD_ID, startedAt,
+      updatedAt: new Date().toISOString(), progress: lastProgress, error: message,
+    });
     const expectedWorkerBuildId = DUCT_WORKER_BUILD_ID;
     let verifiedWorkerHandshake = false;
     worker.onmessage = (event: MessageEvent) => {
       const message = event.data as { type: string; buildId?: string; finalTimeS?: number; progress?: DuctBenchmarkProgress; result?: ReturnType<typeof validateTetraRectangularDuctPressureDrop3D>; message?: string };
       if (message.type === 'ready') {
         if (message.buildId !== expectedWorkerBuildId || Math.abs((message.finalTimeS ?? 0) - 0.002) > 1e-12) {
-          setError('Rectangular-duct worker version mismatch. Expected ' + expectedWorkerBuildId + ' at 2 ms, received ' + (message.buildId ?? 'no build ID') + ' at ' + ((message.finalTimeS ?? 0) * 1000).toFixed(5) + ' ms. No benchmark was run.');
+          const failure = 'Rectangular-duct worker version mismatch. Expected ' + expectedWorkerBuildId + ' at 2 ms, received ' + (message.buildId ?? 'no build ID') + ' at ' + ((message.finalTimeS ?? 0) * 1000).toFixed(5) + ' ms. No benchmark was run.';
+          persistFailure(failure);
+          setError(failure);
           setDuctBenchmarkProgress(null);
           finish();
           return;
@@ -202,20 +209,25 @@ export default function FluidVolumeSolverPanel({ ambientPressureKPa }: { ambient
         saveStoredDuctBenchmarkRun({ status: 'running', buildId: expectedWorkerBuildId, startedAt, updatedAt: new Date().toISOString(), progress: lastProgress });
       } else if (message.type === 'progress' && message.progress) {
         if (!verifiedWorkerHandshake || message.buildId !== expectedWorkerBuildId) {
-          setError('Rejected progress from an unverified rectangular-duct worker. No benchmark result will be accepted.');
+          const failure = 'Rejected progress from an unverified rectangular-duct worker. No benchmark result will be accepted.';
+          persistFailure(failure);
+          setError(failure);
           setDuctBenchmarkProgress(null);
           finish();
           return;
         }
         lastProgress = message.progress;
         setDuctBenchmarkProgress(message.progress);
-        if (message.progress.steps - (readStoredDuctBenchmarkRun()?.progress?.steps ?? 0) >= 500 || Date.now() - lastPersistedAt >= 1000) {
+        if (message.progress.steps - lastPersistedSteps >= 500 || Date.now() - lastPersistedAt >= 1000) {
           saveStoredDuctBenchmarkRun({ status: 'running', buildId: expectedWorkerBuildId, startedAt, updatedAt: new Date().toISOString(), progress: lastProgress });
           lastPersistedAt = Date.now();
+          lastPersistedSteps = message.progress.steps;
         }
       } else if (message.type === 'result' && message.result) {
         if (!verifiedWorkerHandshake || message.buildId !== expectedWorkerBuildId) {
-          setError('Rejected rectangular-duct result from an unverified worker. Expected ' + expectedWorkerBuildId + ', received ' + (message.buildId ?? 'no build ID') + '.');
+          const failure = 'Rejected rectangular-duct result from an unverified worker. Expected ' + expectedWorkerBuildId + ', received ' + (message.buildId ?? 'no build ID') + '.';
+          persistFailure(failure);
+          setError(failure);
           setDuctBenchmarkProgress(null);
           finish();
           return;
@@ -227,13 +239,17 @@ export default function FluidVolumeSolverPanel({ ambientPressureKPa }: { ambient
         setDuctBenchmarkProgress(null);
         finish();
       } else if (message.type === 'error') {
-        setError(message.message ?? 'Pressure-driven 3D tetrahedral duct benchmark could not complete.');
+        const failure = message.message ?? 'Pressure-driven 3D tetrahedral duct benchmark could not complete.';
+        persistFailure(failure);
+        setError(failure);
         setDuctBenchmarkProgress(null);
         finish();
       }
     };
     worker.onerror = event => {
-      setError(event.message || 'Pressure-driven 3D tetrahedral duct benchmark worker failed.');
+      const failure = event.message || 'Pressure-driven 3D tetrahedral duct benchmark worker failed.';
+      persistFailure(failure);
+      setError(failure);
       setDuctBenchmarkProgress(null);
       finish();
     };
