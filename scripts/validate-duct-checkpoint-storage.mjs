@@ -1,9 +1,8 @@
 import assert from 'node:assert/strict';
 import { createServer } from 'vite';
+import { indexedDB } from 'fake-indexeddb';
 
-if (!globalThis.indexedDB) {
-  throw new Error('Node runtime does not provide IndexedDB; checkpoint storage integration tests cannot run.');
-}
+globalThis.indexedDB = indexedDB;
 
 const server = await createServer({ server: { middlewareMode: true }, appType: 'custom' });
 try {
