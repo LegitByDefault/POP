@@ -157,6 +157,10 @@ export function diagnoseRectangularDuctGradientStencil3D(cellsPerAxis: number): 
   axialFaceViscousDivergenceErrorRelativeL2: number;
   crossSectionFaceViscousDivergenceErrorRelativeL2: number;
   inletOutletFaceViscousDivergenceErrorRelativeL2: number;
+  wallYFaceViscousDivergenceErrorRelativeL2: number;
+  wallZFaceViscousDivergenceErrorRelativeL2: number;
+  crossSectionYFaceViscousDivergenceErrorRelativeL2: number;
+  crossSectionZFaceViscousDivergenceErrorRelativeL2: number;
   weightingRelativeL2Errors: { distanceWeightPower: number; oneRing: number; twoRing: number; threeRing: number }[];
 } {
   if (!Number.isInteger(cellsPerAxis) || cellsPerAxis < 2 || cellsPerAxis > 12) {
@@ -458,6 +462,10 @@ export function diagnoseRectangularDuctGradientStencil3D(cellsPerAxis: number): 
     axial: mesh.tetrahedra.map(() => 0),
     crossSection: mesh.tetrahedra.map(() => 0),
     inletOutlet: mesh.tetrahedra.map(() => 0),
+    wallY: mesh.tetrahedra.map(() => 0),
+    wallZ: mesh.tetrahedra.map(() => 0),
+    crossSectionY: mesh.tetrahedra.map(() => 0),
+    crossSectionZ: mesh.tetrahedra.map(() => 0),
   };
   for (let faceIndex = 0; faceIndex < topology.faces.length; faceIndex++) {
     const face = topology.faces[faceIndex];
@@ -476,8 +484,14 @@ export function diagnoseRectangularDuctGradientStencil3D(cellsPerAxis: number): 
       applyError(faceErrorByGroup.interior);
       applyError(Math.abs(face.outwardNormal[0]) >= 0.9
         ? faceErrorByGroup.axial : faceErrorByGroup.crossSection);
+      if (Math.abs(face.outwardNormal[0]) < 0.9) {
+        applyError(Math.abs(face.outwardNormal[1]) >= Math.abs(face.outwardNormal[2])
+          ? faceErrorByGroup.crossSectionY : faceErrorByGroup.crossSectionZ);
+      }
     } else if (face.boundaryName === 'wall') {
       applyError(faceErrorByGroup.wall);
+      applyError(Math.abs(face.outwardNormal[1]) >= 0.9
+        ? faceErrorByGroup.wallY : faceErrorByGroup.wallZ);
     } else if (face.boundaryName === 'inlet' || face.boundaryName === 'outlet') {
       applyError(faceErrorByGroup.inletOutlet);
     }
@@ -515,6 +529,10 @@ export function diagnoseRectangularDuctGradientStencil3D(cellsPerAxis: number): 
   const axialFaceViscousDivergenceErrorRelativeL2 = groupError(faceErrorByGroup.axial);
   const crossSectionFaceViscousDivergenceErrorRelativeL2 = groupError(faceErrorByGroup.crossSection);
   const inletOutletFaceViscousDivergenceErrorRelativeL2 = groupError(faceErrorByGroup.inletOutlet);
+  const wallYFaceViscousDivergenceErrorRelativeL2 = groupError(faceErrorByGroup.wallY);
+  const wallZFaceViscousDivergenceErrorRelativeL2 = groupError(faceErrorByGroup.wallZ);
+  const crossSectionYFaceViscousDivergenceErrorRelativeL2 = groupError(faceErrorByGroup.crossSectionY);
+  const crossSectionZFaceViscousDivergenceErrorRelativeL2 = groupError(faceErrorByGroup.crossSectionZ);
   const productionPowerIndex = powers.indexOf(2);
   return {
     cellsPerAxis,
@@ -544,6 +562,10 @@ export function diagnoseRectangularDuctGradientStencil3D(cellsPerAxis: number): 
     axialFaceViscousDivergenceErrorRelativeL2,
     crossSectionFaceViscousDivergenceErrorRelativeL2,
     inletOutletFaceViscousDivergenceErrorRelativeL2,
+    wallYFaceViscousDivergenceErrorRelativeL2,
+    wallZFaceViscousDivergenceErrorRelativeL2,
+    crossSectionYFaceViscousDivergenceErrorRelativeL2,
+    crossSectionZFaceViscousDivergenceErrorRelativeL2,
     weightingRelativeL2Errors: powers.map((distanceWeightPower, index) => ({
       distanceWeightPower,
       oneRing: relativeErrors[index][0],
