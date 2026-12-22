@@ -190,8 +190,16 @@ function readDuctSolverCheckpoint(startedAt: string, buildId: string): Promise<S
           getRequest.onsuccess = () => {
             const matches = (getRequest.result as StoredDuctSolverCheckpoint[])
               .filter(record => record && record.startedAt === startedAt && record.buildId === buildId &&
-                typeof record.stageId === 'string' && record.checkpoint &&
-                typeof record.checkpoint.runSignature === 'string')
+                typeof record.stageId === 'string' &&
+                /^(mesh-(2|4|6)|timestep-(0\\.18|0\\.09|0\\.045|0\\.0225))$/.test(record.stageId) &&
+                typeof record.savedAt === 'string' &&
+                record.checkpoint && typeof record.checkpoint.runSignature === 'string' &&
+                Number.isFinite(record.checkpoint.timeS) &&
+                Number.isInteger(record.checkpoint.steps) && record.checkpoint.steps >= 0 &&
+                Array.isArray(record.checkpoint.cellStates) &&
+                Array.isArray(record.checkpoint.completedSamples) &&
+                Number.isInteger(record.checkpoint.nextSampleIndex) &&
+                record.checkpoint.completedSamples.length === record.checkpoint.nextSampleIndex)
               .sort((a, b) => b.savedAt.localeCompare(a.savedAt));
             db.close();
             resolve(matches[0] ?? null);
