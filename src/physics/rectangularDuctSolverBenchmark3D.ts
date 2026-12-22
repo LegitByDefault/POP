@@ -149,6 +149,7 @@ export function diagnoseRectangularDuctGradientStencil3D(cellsPerAxis: number): 
   maximumInteriorFaceViscousFluxErrorPa: number;
   productionCellViscousDivergenceRelativeL2Error: number;
   exactFaceQuadratureDivergenceRelativeL2Error: number;
+  productionWallViscousTractionRelativeL2Error: number;
   weightingRelativeL2Errors: { distanceWeightPower: number; oneRing: number; twoRing: number; threeRing: number }[];
 } {
   if (!Number.isInteger(cellsPerAxis) || cellsPerAxis < 2 || cellsPerAxis > 12) {
@@ -386,6 +387,26 @@ export function diagnoseRectangularDuctGradientStencil3D(cellsPerAxis: number): 
     { wallBoundaryNames: ['wall'], cellCentersM: stencils.map(stencil => stencil.centerM),
       zeroGradientBoundaryNames: ['inlet', 'outlet'], thermalBoundary: { mode: 'adiabatic' } },
   );
+  let productionWallTractionErrorSquared = 0;
+  let productionWallTractionReferenceSquared = 0;
+  for (let faceIndex = 0; faceIndex < topology.faces.length; faceIndex++) {
+    const face = topology.faces[faceIndex];
+    if (face.neighborCell !== null || face.boundaryName !== 'wall') continue;
+    const exactY = derivativeAt(face.centerM[1], face.centerM[2], 'y');
+    const exactZ = derivativeAt(face.centerM[1], face.centerM[2], 'z');
+    const exactTraction = viscosityPaS * (
+      exactY * face.outwardNormal[1] + exactZ * face.outwardNormal[2]
+    );
+    const productionTraction = assembledViscous.integratedFaceFluxes[faceIndex][1] / face.areaM2;
+    productionWallTractionErrorSquared += face.areaM2 * (productionTraction - exactTraction) ** 2;
+    productionWallTractionReferenceSquared += face.areaM2 * exactTraction ** 2;
+  }
+  if (!(productionWallTractionReferenceSquared > 0)) {
+    throw new Error('Production wall-traction diagnostic produced no physical comparison area.');
+  }
+  const productionWallViscousTractionRelativeL2Error = Math.sqrt(
+    productionWallTractionErrorSquared / productionWallTractionReferenceSquared,
+  );
   const exactFaceDivergence = mesh.tetrahedra.map(() => 0);
   for (const face of topology.faces) {
     const exactY = derivativeAt(face.centerM[1], face.centerM[2], 'y');
@@ -440,6 +461,7 @@ export function diagnoseRectangularDuctGradientStencil3D(cellsPerAxis: number): 
     maximumInteriorFaceViscousFluxErrorPa,
     productionCellViscousDivergenceRelativeL2Error,
     exactFaceQuadratureDivergenceRelativeL2Error,
+    productionWallViscousTractionRelativeL2Error,
     weightingRelativeL2Errors: powers.map((distanceWeightPower, index) => ({
       distanceWeightPower,
       oneRing: relativeErrors[index][0],
@@ -798,4 +820,3 @@ export function validateTetraRectangularDuctPressureDrop3D(
     { name: 'Outlet-flow history includes all four exact sample times and agrees with the final-state flux', passed: meshRuns.every(run => run.sampledOutletFlowM3PerS.length === 4 && run.sampleFlowConsistencyRelativeError <= 1e-8), value: Math.max(...meshRuns.map(run => run.sampleFlowConsistencyRelativeError)), limit: 1e-8 },
   ];
   return { passed: checks.every(check=>check.passed), meshRuns, timeStepRuns, checks };
-}
