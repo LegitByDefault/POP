@@ -150,7 +150,11 @@ export function reconstructLeastSquaresGradient3D(
   originM: [number, number, number],
   originValue: number,
   samples: ScalarGradientSample3D[],
+  distanceWeightPower = 2,
 ): [number, number, number] {
+  if (!Number.isFinite(distanceWeightPower) || distanceWeightPower < 0 || distanceWeightPower > 6) {
+    throw new RangeError('Gradient distance-weight power must be finite and between zero and six.');
+  }
   if (!originM.every(Number.isFinite) || !Number.isFinite(originValue) || samples.length < 3 ||
       samples.some(sample => !sample.positionM.every(Number.isFinite) || !Number.isFinite(sample.value))) {
     throw new RangeError('Gradient reconstruction requires finite origin data and at least three finite neighboring samples.');
@@ -161,7 +165,7 @@ export function reconstructLeastSquaresGradient3D(
     const delta = sample.positionM.map((value, axis) => value - originM[axis]);
     const distanceSquared = delta.reduce((sum, value) => sum + value * value, 0);
     if (!Number.isFinite(distanceSquared) || distanceSquared <= 0) throw new RangeError('Gradient sample locations must differ from the origin.');
-    const weight = 1 / distanceSquared;
+    const weight = 1 / Math.pow(distanceSquared, distanceWeightPower / 2);
     const difference = sample.value - originValue;
     for (let i = 0; i < 3; i++) {
       rhs[i] += weight * delta[i] * difference;
@@ -177,6 +181,7 @@ export function reconstructPrimitiveGradients3D(
   origin: EulerPrimitive3D,
   samples: { positionM: [number, number, number]; state: EulerPrimitive3D }[],
   specificGasConstantJPerKgK = 287.05,
+  distanceWeightPower = 2,
 ): PrimitiveGradients3D {
   if (!Number.isFinite(specificGasConstantJPerKgK) || specificGasConstantJPerKgK <= 0) {
     throw new RangeError('Specific gas constant must be finite and positive.');
@@ -196,11 +201,13 @@ export function reconstructPrimitiveGradients3D(
     reconstructLeastSquaresGradient3D(
       originM, origin.velocityMps[component],
       samples.map(sample => ({ positionM: sample.positionM, value: sample.state.velocityMps[component] })),
+      distanceWeightPower,
     )
   ) as PrimitiveGradients3D['velocityGradientPerS'];
   const temperatureGradientKPerM = reconstructLeastSquaresGradient3D(
     originM, temperature(origin),
     samples.map(sample => ({ positionM: sample.positionM, value: temperature(sample.state) })),
+    distanceWeightPower,
   );
   return { velocityGradientPerS, temperatureGradientKPerM };
 }
