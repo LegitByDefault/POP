@@ -212,17 +212,17 @@ function isValidDuctSolverCheckpoint(checkpoint: unknown): checkpoint is Transie
     (isFiniteNumber(value.minimumViscousTimeStepS) && value.minimumViscousTimeStepS > 0 ||
       value.minimumViscousTimeStepS === Number.POSITIVE_INFINITY);
 }
-function readDuctSolverCheckpoint(startedAt: string, buildId: string): Promise<StoredDuctSolverCheckpoint | null> {
+function readDuctSolverCheckpoint(startedAt: string, buildId: string): Promise<{ checkpoint: StoredDuctSolverCheckpoint | null; accessible: boolean }> {
   return new Promise(resolve => {
     try {
-      if (!('indexedDB' in window)) { resolve(null); return; }
+      if (!('indexedDB' in window)) { resolve({ checkpoint: null, accessible: false }); return; }
       const request = window.indexedDB.open(DUCT_SOLVER_CHECKPOINT_DB, 1);
-      request.onerror = () => resolve(null);
-      request.onblocked = () => resolve(null);
+      request.onerror = () => resolve({ checkpoint: null, accessible: false });
+      request.onblocked = () => resolve({ checkpoint: null, accessible: false });
       request.onsuccess = () => {
         const db = request.result;
         try {
-          if (!db.objectStoreNames.contains(DUCT_SOLVER_CHECKPOINT_STORE)) { db.close(); resolve(null); return; }
+          if (!db.objectStoreNames.contains(DUCT_SOLVER_CHECKPOINT_STORE)) { db.close(); resolve({ checkpoint: null, accessible: true }); return; }
           const transaction = db.transaction(DUCT_SOLVER_CHECKPOINT_STORE, 'readonly');
           const getRequest = transaction.objectStore(DUCT_SOLVER_CHECKPOINT_STORE).getAll();
           getRequest.onsuccess = () => {
@@ -234,16 +234,16 @@ function readDuctSolverCheckpoint(startedAt: string, buildId: string): Promise<S
                 isValidDuctSolverCheckpoint(record.checkpoint))
               .sort((a, b) => b.savedAt.localeCompare(a.savedAt));
             db.close();
-            resolve(matches[0] ?? null);
+            resolve({ checkpoint: matches[0] ?? null, accessible: true });
           };
-          getRequest.onerror = () => { db.close(); resolve(null); };
+          getRequest.onerror = () => { db.close(); resolve({ checkpoint: null, accessible: false }); };
         } catch {
           db.close();
-          resolve(null);
+          resolve({ checkpoint: null, accessible: false });
         }
       };
     } catch {
-      resolve(null);
+      resolve({ checkpoint: null, accessible: false });
     }
   });
 }
@@ -410,7 +410,9 @@ export default function FluidVolumeSolverPanel({ ambientPressureKPa }: { ambient
     let startedAt = canResumePreviousRun ? previousRun.startedAt : new Date().toISOString();
     let resumeCheckpoint: StoredDuctSolverCheckpoint | null = null;
     if (canResumePreviousRun) {
-      resumeCheckpoint = await readDuctSolverCheckpoint(startedAt, DUCT_WORKER_BUILD_ID);
+      const recoveryRead = await readDuctSolverCheckpoint(startedAt, DUCT_WORKER_BUILD_ID);
+      resumeCheckpoint = recoveryRead.checkpoint;
+      if (!recoveryRead.accessible) setRecoveryStorageWarning(true);
     }
     // The panel may have unmounted while IndexedDB was being read. Do not
     // create a worker or update component state for an obsolete launch.
