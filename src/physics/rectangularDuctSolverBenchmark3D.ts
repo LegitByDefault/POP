@@ -142,6 +142,7 @@ export type DuctBenchmarkProgress = {
 export function validateTetraRectangularDuctPressureDrop3D(
   onProgress?: (progress: DuctBenchmarkProgress) => void,
   onSolverCheckpoint?: (stageId: string, checkpoint: TransientTetraEulerCheckpoint) => void,
+  resume?: { stageId: string; checkpoint: TransientTetraEulerCheckpoint },
 ): {
   passed: boolean;
   meshRuns: {
@@ -192,6 +193,7 @@ export function validateTetraRectangularDuctPressureDrop3D(
       onProgress: progress => onProgress?.({ ...progress, phase: `Mesh ${cellsPerAxis * 2}×${cellsPerAxis}×${cellsPerAxis} blocks` }),
       checkpointEverySteps: 1000,
       onCheckpoint: checkpoint => onSolverCheckpoint?.(`mesh-${cellsPerAxis}`, checkpoint),
+      resumeFrom: resume?.stageId === `mesh-${cellsPerAxis}` ? resume.checkpoint : undefined,
       boundaryModes: { inlet: 'transmissive', outlet: 'transmissive', wall: 'slip-wall' },
       boundaryPressuresPa: { inlet: inletPressurePa, outlet: outletPressurePa },
       viscousTransport: { dynamicViscosityPaS: viscosityPaS, thermalConductivityWPerMK: 0 },
@@ -383,6 +385,7 @@ export function validateTetraRectangularDuctPressureDrop3D(
       onProgress: progress => onProgress?.({ ...progress, phase: `Time-step refinement · CFL ${cfl}` }),
       checkpointEverySteps: 1000,
       onCheckpoint: checkpoint => onSolverCheckpoint?.(`timestep-${cfl}`, checkpoint),
+      resumeFrom: resume?.stageId === `timestep-${cfl}` ? resume.checkpoint : undefined,
       boundaryModes: { inlet: 'transmissive', outlet: 'transmissive', wall: 'slip-wall' },
       boundaryPressuresPa: { inlet: inletPressurePa, outlet: outletPressurePa },
       viscousTransport: { dynamicViscosityPaS: viscosityPaS, thermalConductivityWPerMK: 0 },
