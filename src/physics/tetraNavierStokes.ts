@@ -947,7 +947,36 @@ export function validateTetraViscousFaceAssembly3D(): {
   const skewedWallTractionError = Math.abs(
     skewedWall.integratedFaceFluxes[0][1] - skewedExpectedTraction
   );
+  // Verify the interior-face stress contraction against an independently
+  // evaluated affine velocity-gradient tensor on a skew face. Both cells
+  // carry the same exact affine gradient, so face averaging must preserve it.
+  const affineGradient: PrimitiveGradients3D = {
+    velocityGradientPerS: [[1, 2, 3], [4, -1, 5], [6, 7, 0.5]],
+    temperatureGradientKPerM: [0, 0, 0],
+  };
+  const affineNormal: [number, number, number] = [1 / 3, 2 / 3, 2 / 3];
+  const affineArea = 0.7;
+  const affineAssembly = assembleTetraViscousFaceFluxes3D({
+    faces: [{
+      ownerCell: 0, neighborCell: 1, boundaryName: null,
+      outwardNormal: affineNormal, areaM2: affineArea,
+    }],
+  } as unknown as import('./gmshFluidMesh').GmshFiniteVolumeTopology,
+  [states[0], states[1]], [affineGradient, affineGradient], transport);
+  const affineDivergence = 1 - 1 + 0.5;
+  const affineStress = affineGradient.velocityGradientPerS.map((row, i) =>
+    row.map((value, j) => transport.dynamicViscosityPaS *
+      (value + affineGradient.velocityGradientPerS[j][i] -
+        (i === j ? (2 / 3) * affineDivergence : 0)))
+  );
+  const affineExpected = [0, 1, 2].map(i =>
+    affineArea * affineStress[i].reduce((sum, value, axis) => sum + value * affineNormal[axis], 0)
+  );
+  const affineInteriorTractionError = Math.hypot(...affineExpected.map((value, axis) =>
+    affineAssembly.integratedFaceFluxes[0][axis + 1] - value
+  ));
   const checks = [
+    { name: 'Skew interior face preserves the analytic affine Newtonian traction', passed: affineInteriorTractionError < 1e-12, value: affineInteriorTractionError, limit: 1e-12 },
     { name: 'Interior viscous face contributes equal and opposite cell residuals', passed: equalOppositeError < 1e-12, value: equalOppositeError, limit: 1e-12 },
     { name: 'Unspecified outlet viscous boundary flux is not fabricated', passed: openBoundaryFluxMagnitude === 0, value: openBoundaryFluxMagnitude, limit: 0 },
     { name: 'Integrated viscous face flux is finite and nonzero for the shear fixture', passed: assembled.integratedFaceFluxes[0].every(Number.isFinite) && Math.abs(assembled.integratedFaceFluxes[0][1]) > 0, value: Math.abs(assembled.integratedFaceFluxes[0][1]), limit: 0 },
