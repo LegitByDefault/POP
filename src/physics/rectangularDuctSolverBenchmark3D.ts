@@ -178,8 +178,7 @@ export function validateTetraRectangularDuctPressureDrop3D(
       const left = sampleStates[face.ownerCell];
       const right = subsonicPressureBoundaryState3D(left, face.outwardNormal, outletPressurePa, gamma);
       const massFlow = physicalNormalFlux3D(right, face.outwardNormal, gamma)[0] * face.areaM2;
-      const upwindDensity = massFlow >= 0 ? left.densityKgM3 : right.densityKgM3;
-      return sum + massFlow / upwindDensity;
+      return sum + massFlow / right.densityKgM3;
     }, 0));
     const sampleTimesS = [0.0005, 0.001, 0.0015, simulationDurationS];
     const result = solveTransientTetraEuler(mesh, topology, initial, {
@@ -394,7 +393,7 @@ export function validateTetraRectangularDuctPressureDrop3D(
       const left = result.cellStates[face.ownerCell];
       const right = subsonicPressureBoundaryState3D(left, face.outwardNormal, outletPressurePa, gamma);
       const massFlow = physicalNormalFlux3D(right, face.outwardNormal, gamma)[0] * face.areaM2;
-      return sum + massFlow / (massFlow >= 0 ? left.densityKgM3 : right.densityKgM3);
+      return sum + massFlow / right.densityKgM3;
     }, 0);
     const initialDensity = timeStepInitial[0].densityKgM3;
     const initialPressure = timeStepInitial[0].pressurePa;
