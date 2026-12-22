@@ -141,6 +141,7 @@ function saveDuctSolverCheckpoint(record: StoredDuctSolverCheckpoint): Promise<b
         }
       };
       request.onerror = () => resolve(false);
+      request.onblocked = () => resolve(false);
       request.onsuccess = () => {
         const db = request.result;
         try {
@@ -217,6 +218,7 @@ function readDuctSolverCheckpoint(startedAt: string, buildId: string): Promise<S
       if (!('indexedDB' in window)) { resolve(null); return; }
       const request = window.indexedDB.open(DUCT_SOLVER_CHECKPOINT_DB, 1);
       request.onerror = () => resolve(null);
+      request.onblocked = () => resolve(null);
       request.onsuccess = () => {
         const db = request.result;
         try {
