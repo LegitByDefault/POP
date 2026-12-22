@@ -1153,6 +1153,34 @@ export function validateTransientTetraEuler(): { passed: boolean; checks: { name
         ),
       )
     : Number.POSITIVE_INFINITY;
+  const checkpointSignatureMismatchRejected = (() => {
+    if (!checkpointCapture.value) return false;
+    try {
+      solveTransientTetraEuler(mesh, topology, [{
+        densityKgM3: 1.2, velocityMps: [3, -2, 1], pressurePa: 101325,
+      }], {
+        ...checkpointOptions,
+        resumeFrom: { ...checkpointCapture.value, runSignature: 'deliberately-mismatched-run-signature' },
+      });
+      return false;
+    } catch {
+      return true;
+    }
+  })();
+  const checkpointSampleCorruptionRejected = (() => {
+    if (!checkpointCapture.value) return false;
+    try {
+      solveTransientTetraEuler(mesh, topology, [{
+        densityKgM3: 1.2, velocityMps: [3, -2, 1], pressurePa: 101325,
+      }], {
+        ...checkpointOptions,
+        resumeFrom: { ...checkpointCapture.value, nextSampleIndex: checkpointCapture.value.nextSampleIndex + 1 },
+      });
+      return false;
+    } catch {
+      return true;
+    }
+  })();
   const viscousEquilibrium = solveTransientTetraEuler(mesh, topology, [initial], {
     finalTimeS: 1e-5,
     // Explicit zero-gradient samples on the open faces complete this
@@ -1271,6 +1299,8 @@ export function validateTransientTetraEuler(): { passed: boolean; checks: { name
     { name: 'Transient solver resumes from a complete step-boundary checkpoint with uninterrupted-run equivalence', passed: checkpointCapture.value !== null && resumedCheckpointRun !== null && checkpointResumeError < 1e-12, value: checkpointResumeError, limit: 1e-12 },
     { name: 'Transient solver restores all previously emitted sample states after checkpoint resume', passed: checkpointSampleResumeError < 1e-12, value: checkpointSampleResumeError, limit: 1e-12 },
     { name: 'Transient solver restores every integrated boundary budget after checkpoint resume', passed: checkpointBoundaryBudgetError < 1e-12, value: checkpointBoundaryBudgetError, limit: 1e-12 },
+    { name: 'Transient solver rejects checkpoints from a different mesh or run configuration', passed: checkpointSignatureMismatchRejected, value: checkpointSignatureMismatchRejected ? 1 : 0, limit: 1 },
+    { name: 'Transient solver rejects inconsistent checkpoint sample progress', passed: checkpointSampleCorruptionRejected, value: checkpointSampleCorruptionRejected ? 1 : 0, limit: 1 },
     { name: 'Closed-wall mass is conserved', passed: Math.abs(closed.massChangeKg) < 1e-12, value: Math.abs(closed.massChangeKg), limit: 1e-12 },
     { name: 'Closed-wall total energy is conserved', passed: Math.abs(closed.energyBalanceErrorJ) < 1e-10 && Math.abs(closed.finalTotalEnergyJ - closed.initialTotalEnergyJ) < 1e-10, value: Math.abs(closed.energyBalanceErrorJ), limit: 1e-10 },
     { name: 'Integrated boundary mass balance closes', passed: Math.abs(closed.massBalanceErrorKg) < 1e-12, value: Math.abs(closed.massBalanceErrorKg), limit: 1e-12 },
