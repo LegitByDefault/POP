@@ -60,7 +60,7 @@ requireSource(recovery, '.objectStore(DUCT_SOLVER_CHECKPOINT_STORE).getAll()',
   'App does not read saved solver checkpoints from IndexedDB.');
 requireSource(panel, 'resume: resumeCheckpoint ? { stageId: resumeCheckpoint.stageId, checkpoint: resumeCheckpoint.checkpoint } : undefined',
   'App does not pass the selected saved checkpoint back to the worker.');
-requireSource(recovery, 'record.startedAt === startedAt && record.buildId === buildId',
+requireSource(recovery, 'Date.parse(record.startedAt) === Date.parse(startedAt) && record.buildId === buildId',
   'App does not bind a stored checkpoint to the interrupted run and worker build.');
 requireSource(solver, 'checkpoint.runSignature !== runSignature',
   'Solver does not reject checkpoints whose mesh/configuration signature differs.');
