@@ -1,5 +1,5 @@
 import { buildGmshFiniteVolumeTopology, type MetricGmshFluidMesh, type GmshBoundaryFace } from './gmshFluidMesh';
-import { solveTransientTetraEuler, subsonicPressureBoundaryState3D } from './transientTetraEuler';
+import { solveTransientTetraEuler, subsonicPressureBoundaryState3D, type TransientTetraEulerCheckpoint } from './transientTetraEuler';
 import { calculateRectangularDuctPressureDrop, evaluateRectangularDuctVelocityMps } from './threeDimensionalBenchmarks';
 import { physicalNormalFlux3D, type EulerPrimitive3D } from './tetraEuler';
 import { buildTetraWallGradientStencils3D, reconstructPrimitiveGradients3D, validateViscousGradientSmoothExtrema3D } from './tetraNavierStokes';
@@ -141,6 +141,7 @@ export type DuctBenchmarkProgress = {
  */
 export function validateTetraRectangularDuctPressureDrop3D(
   onProgress?: (progress: DuctBenchmarkProgress) => void,
+  onSolverCheckpoint?: (stageId: string, checkpoint: TransientTetraEulerCheckpoint) => void,
 ): {
   passed: boolean;
   meshRuns: {
@@ -189,6 +190,8 @@ export function validateTetraRectangularDuctPressureDrop3D(
         flowM3PerS: flowFromSample(sample.cellStates),
       }),
       onProgress: progress => onProgress?.({ ...progress, phase: `Mesh ${cellsPerAxis * 2}×${cellsPerAxis}×${cellsPerAxis} blocks` }),
+      checkpointEverySteps: 1000,
+      onCheckpoint: checkpoint => onSolverCheckpoint?.(`mesh-${cellsPerAxis}`, checkpoint),
       boundaryModes: { inlet: 'transmissive', outlet: 'transmissive', wall: 'slip-wall' },
       boundaryPressuresPa: { inlet: inletPressurePa, outlet: outletPressurePa },
       viscousTransport: { dynamicViscosityPaS: viscosityPaS, thermalConductivityWPerMK: 0 },
@@ -378,6 +381,8 @@ export function validateTetraRectangularDuctPressureDrop3D(
     const result = solveTransientTetraEuler(timeStepMesh, timeStepTopology, timeStepInitial, {
       finalTimeS: simulationDurationS, cfl, viscousCfl: cfl, gamma, maximumSteps: 200000,
       onProgress: progress => onProgress?.({ ...progress, phase: `Time-step refinement · CFL ${cfl}` }),
+      checkpointEverySteps: 1000,
+      onCheckpoint: checkpoint => onSolverCheckpoint?.(`timestep-${cfl}`, checkpoint),
       boundaryModes: { inlet: 'transmissive', outlet: 'transmissive', wall: 'slip-wall' },
       boundaryPressuresPa: { inlet: inletPressurePa, outlet: outletPressurePa },
       viscousTransport: { dynamicViscosityPaS: viscosityPaS, thermalConductivityWPerMK: 0 },
