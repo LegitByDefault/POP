@@ -280,15 +280,20 @@ export function diagnoseRectangularDuctGradientStencil3D(cellsPerAxis: number): 
         points.reduce((sum, point) => sum + (axis === 0 ? point.x : axis === 1 ? point.y : point.z), 0) / 4
       ) as [number, number, number];
     };
-    return [2, 3].map(ringCount => ({
-      samples: [
-        ...stencil.samples,
-        ...byRing.slice(0, ringCount - 1).flat().map(index => ({
-          positionM: position(index),
-          state: states[index],
-        })),
-      ],
-    }));
+    return [2, 3].map(ringCount => {
+      const seenPositions = new Set(stencil.samples.map(sample => sample.positionM.join(',')));
+      const extraSamples = byRing.slice(0, ringCount - 1).flat().flatMap(index => {
+        const positionM = position(index);
+        const distanceSquared = positionM.reduce(
+          (sum, value, axis) => sum + (value - stencil.centerM[axis]) ** 2, 0,
+        );
+        const key = positionM.join(',');
+        if (distanceSquared <= 1e-24 || seenPositions.has(key)) return [];
+        seenPositions.add(key);
+        return [{ positionM, state: states[index] }];
+      });
+      return { samples: [...stencil.samples, ...extraSamples] };
+    });
   });
   const interiorStencilEntries = stencils.map((stencil, index) => ({ stencil, index })).filter(({ stencil }) =>
     stencil.centerM[0] >= 0.1 * lengthM && stencil.centerM[0] <= 0.9 * lengthM
