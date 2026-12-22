@@ -9,7 +9,8 @@
     "preview": "vite preview",
     "tauri": "tauri",
     "validate:transient-solver": "node scripts/validate-transient-solver.mjs",
-    "validate:duct-recovery-contract": "node scripts/validate-duct-recovery-contract.mjs"
+    "validate:duct-recovery-contract": "node scripts/validate-duct-recovery-contract.mjs",
+    "validate:duct-checkpoint-storage": "node scripts/validate-duct-checkpoint-storage.mjs"
   },
   "dependencies": {
     "react": "^19.0.0",
