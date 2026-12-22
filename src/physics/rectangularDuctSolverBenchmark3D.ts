@@ -309,12 +309,22 @@ export function diagnoseRectangularDuctGradientStencil3D(cellsPerAxis: number): 
     const exactY = derivativeAt(face.centerM[1], face.centerM[2], 'y');
     const exactZ = derivativeAt(face.centerM[1], face.centerM[2], 'z');
     const exactNormal = exactY * face.outwardNormal[1] + exactZ * face.outwardNormal[2];
-    // This is the exact production wall correction: no-slip face value
-    // minus owner-cell value divided by the normal centroid-to-face distance.
-    const productionNormal = -states[face.ownerCell].velocityMps[0] / distance;
     const rawGradient = reconstructPrimitiveGradients3D(
       center, states[face.ownerCell], stencils[face.ownerCell].samples,
     ).velocityGradientPerS[0];
+    // Match production's skew-aware no-slip correction: first account for
+    // the tangential centroid-to-face-centroid extrapolation, then enforce
+    // the remaining wall-value difference along the face normal.
+    const faceOffset = face.centerM.map((value, axis) => value - center[axis]);
+    const tangentialOffset = faceOffset.map((value, axis) =>
+      value - distance * face.outwardNormal[axis]
+    );
+    const tangentialExtrapolation = rawGradient.reduce(
+      (sum, value, axis) => sum + value * tangentialOffset[axis], 0,
+    );
+    const productionNormal = (
+      -states[face.ownerCell].velocityMps[0] - tangentialExtrapolation
+    ) / distance;
     const reconstructedNormal = rawGradient[1] * face.outwardNormal[1] + rawGradient[2] * face.outwardNormal[2];
     const error = productionNormal - exactNormal;
     const reconstructedError = reconstructedNormal - exactNormal;
