@@ -1,0 +1,78 @@
+import assert from 'node:assert/strict';
+import { createServer } from 'vite';
+
+if (!globalThis.indexedDB) {
+  throw new Error('Node runtime does not provide IndexedDB; checkpoint storage integration tests cannot run.');
+}
+
+const server = await createServer({ server: { middlewareMode: true }, appType: 'custom' });
+try {
+  const recovery = await server.ssrLoadModule('/src/ductBenchmarkRecovery.ts');
+  const { isValidDuctSolverCheckpoint, readDuctSolverCheckpoint, saveDuctSolverCheckpoint } = recovery;
+  const makeCheckpoint = (steps, timeS = steps / 1000000) => ({
+    runSignature: 'integration-test-run-signature',
+    timeS,
+    steps,
+    cellStates: [{ densityKgM3: 1.2, velocityMps: [0, 0, 0], pressurePa: 101325 }],
+    nextSampleIndex: 0,
+    completedSamples: [],
+    netBoundaryMassOutflowKg: 0,
+    netBoundaryEnergyOutflowJ: 0,
+    integratedBoundaryEnergyOutflowJ: {},
+    integratedBoundaryPressureWorkJ: {},
+    integratedBoundaryAdvectedInternalEnergyJ: {},
+    integratedBoundaryAdvectedKineticEnergyJ: {},
+    integratedBoundaryVolumeFluxM3: {},
+    integratedBoundaryMassOutflowKg: {},
+    maximumWaveSpeedMps: 340,
+    maximumViscousMomentumFluxMagnitude: 0,
+    minimumViscousTimeStepS: Number.POSITIVE_INFINITY,
+  });
+  const makeRecord = (startedAt, stageId, steps, savedAt = startedAt) => ({
+    buildId: 'integration-test-worker-v1',
+    startedAt,
+    stageId,
+    savedAt,
+    checkpoint: makeCheckpoint(steps),
+  });
+
+  const first = makeRecord('2026-12-21T10:00:00.000Z', 'mesh-2', 1000, '2026-12-21T10:00:01.000Z');
+  assert.equal(isValidDuctSolverCheckpoint(first.checkpoint), true, 'valid solver checkpoint should pass schema validation');
+  assert.equal(await saveDuctSolverCheckpoint(first), true, 'first checkpoint should commit to IndexedDB');
+
+  const restored = await readDuctSolverCheckpoint(first.startedAt, first.buildId);
+  assert.equal(restored.accessible, true, 'checkpoint database should be readable');
+  assert.equal(restored.checkpoint?.checkpoint.steps, 1000, 'saved solver step count should survive a database read');
+  assert.equal(restored.checkpoint?.stageId, 'mesh-2', 'saved stage identity should survive a database read');
+
+  const wrongRun = await readDuctSolverCheckpoint('2026-12-21T11:00:00.000Z', first.buildId);
+  assert.equal(wrongRun.checkpoint, null, 'checkpoint from another run must not be selected');
+  const wrongBuild = await readDuctSolverCheckpoint(first.startedAt, 'different-worker-build');
+  assert.equal(wrongBuild.checkpoint, null, 'checkpoint from another worker build must not be selected');
+
+  const olderSameRun = makeRecord(first.startedAt, 'mesh-2', 500, '2026-12-21T10:00:02.000Z');
+  assert.equal(await saveDuctSolverCheckpoint(olderSameRun), true, 'stale checkpoint write should complete without replacing newer data');
+  const afterStaleWrite = await readDuctSolverCheckpoint(first.startedAt, first.buildId);
+  assert.equal(afterStaleWrite.checkpoint?.checkpoint.steps, 1000, 'older same-run step count must not replace newer data');
+
+  const laterRun = makeRecord('2026-12-21T11:00:00.000Z', 'mesh-2', 250, '2026-12-21T11:00:01.000Z');
+  assert.equal(await saveDuctSolverCheckpoint(laterRun), true, 'newer run should replace the prior stage record');
+  const oldRunAfterReplacement = await readDuctSolverCheckpoint(first.startedAt, first.buildId);
+  assert.equal(oldRunAfterReplacement.checkpoint, null, 'prior run must not recover a checkpoint overwritten by a newer run');
+  const newRun = await readDuctSolverCheckpoint(laterRun.startedAt, laterRun.buildId);
+  assert.equal(newRun.checkpoint?.checkpoint.steps, 250, 'newer run checkpoint should be recoverable');
+
+  const otherStage = makeRecord(laterRun.startedAt, 'mesh-4', 800, '2026-12-21T11:00:02.000Z');
+  assert.equal(await saveDuctSolverCheckpoint(otherStage), true, 'a separate solver stage should persist independently');
+  const newestStage = await readDuctSolverCheckpoint(laterRun.startedAt, laterRun.buildId);
+  assert.equal(newestStage.checkpoint?.stageId, 'mesh-4', 'latest saved stage should be selected for recovery');
+
+  const malformed = makeRecord('2026-12-21T12:00:00.000Z', 'mesh-2', 10);
+  malformed.checkpoint.cellStates[0].densityKgM3 = -1;
+  assert.equal(isValidDuctSolverCheckpoint(malformed.checkpoint), false, 'nonphysical checkpoint state should fail validation');
+  assert.equal(await saveDuctSolverCheckpoint(malformed), false, 'malformed checkpoint must not be persisted');
+
+  process.stdout.write('Duct checkpoint IndexedDB integration: PASS · write/read, run/build isolation, stale-write ordering, stage selection, and malformed-state rejection.\\n');
+} finally {
+  await server.close();
+}
