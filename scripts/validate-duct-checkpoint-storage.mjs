@@ -93,6 +93,15 @@ try {
   const offsetOrdered = await readDuctSolverCheckpoint(laterInstant.startedAt, laterInstant.buildId);
   assert.equal(offsetOrdered.checkpoint?.checkpoint.steps, 900, 'run ordering must compare timestamp instants rather than lexical strings');
 
+  const equivalentRunStart = '2026-12-21T10:00:00.000-05:00';
+  const equivalentRunLatest = makeRecord(equivalentRunStart, 'mesh-4', 800, '2026-12-21T10:00:01.000-05:00');
+  const equivalentRunStale = makeRecord('2026-12-21T15:00:00.000Z', 'mesh-4', 600, '2026-12-21T15:00:02.000Z');
+  equivalentRunStale.buildId = equivalentRunLatest.buildId;
+  assert.equal(await saveDuctSolverCheckpoint(equivalentRunLatest), true, 'offset-form run timestamp should persist');
+  assert.equal(await saveDuctSolverCheckpoint(equivalentRunStale), true, 'equivalent-instant stale write should complete');
+  const equivalentRunRead = await readDuctSolverCheckpoint(equivalentRunStart, equivalentRunLatest.buildId);
+  assert.equal(equivalentRunRead.checkpoint?.checkpoint.steps, 800, 'equivalent timestamp offsets must identify the same run and preserve its newer steps');
+
   const sameInstant = '2026-12-21T15:00:00.000Z';
   const laterSavedAt = makeRecord(
     sameInstant, 'timestep-0.18', 100, '2026-12-21T10:30:00.000-05:00',
