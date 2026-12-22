@@ -224,7 +224,17 @@ export function validateTetraGradientReconstruction3D(): {
     value: 7 + positionM.reduce((sum, value, axis) => sum + gradient[axis] * value, 0),
   }));
   const recovered = reconstructLeastSquaresGradient3D([0,0,0], 7, samples);
+  const uniformWeighted = reconstructLeastSquaresGradient3D([0,0,0], 7, samples, 0);
+  const stronglyWeighted = reconstructLeastSquaresGradient3D([0,0,0], 7, samples, 4);
   const error = Math.hypot(...recovered.map((value, axis) => value - gradient[axis]));
+  const uniformWeightError = Math.hypot(...uniformWeighted.map((value, axis) => value - gradient[axis]));
+  const strongWeightError = Math.hypot(...stronglyWeighted.map((value, axis) => value - gradient[axis]));
+  const invalidWeightRejected = (() => {
+    try {
+      reconstructLeastSquaresGradient3D([0,0,0], 7, samples, 7);
+      return false;
+    } catch { return true; }
+  })();
   const rankDeficientRejected = (() => {
     try {
       reconstructLeastSquaresGradient3D([0,0,0], 0, [
@@ -236,7 +246,10 @@ export function validateTetraGradientReconstruction3D(): {
     } catch { return true; }
   })();
   const checks = [
-    { name: 'Weighted least-squares reconstruction exactly recovers an affine 3D field', passed: error < 1e-10, value: error, limit: 1e-10 },
+    { name: 'Inverse-square weighted least-squares reconstruction exactly recovers an affine 3D field', passed: error < 1e-10, value: error, limit: 1e-10 },
+    { name: 'Uniform distance weighting exactly recovers an affine 3D field', passed: uniformWeightError < 1e-10, value: uniformWeightError, limit: 1e-10 },
+    { name: 'Fourth-power distance weighting exactly recovers an affine 3D field', passed: strongWeightError < 1e-10, value: strongWeightError, limit: 1e-10 },
+    { name: 'Unsupported distance-weight powers are rejected', passed: invalidWeightRejected, value: invalidWeightRejected ? 0 : 1, limit: 0 },
     { name: 'Rank-deficient stencils are rejected instead of returning a false gradient', passed: rankDeficientRejected, value: rankDeficientRejected ? 0 : 1, limit: 0 },
   ];
   return { passed: checks.every(check => check.passed), checks };
