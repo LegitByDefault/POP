@@ -71,6 +71,16 @@ try {
   assert.equal(isValidDuctSolverCheckpoint(malformed.checkpoint), false, 'nonphysical checkpoint state should fail validation');
   assert.equal(await saveDuctSolverCheckpoint(malformed), false, 'malformed checkpoint must not be persisted');
 
+  const invalidMetadata = [
+    { ...makeRecord('2026-12-21T13:00:00.000Z', 'mesh-2', 20), buildId: '   ' },
+    { ...makeRecord('not-a-date', 'mesh-2', 20), savedAt: '2026-12-21T13:00:01.000Z' },
+    { ...makeRecord('2026-12-21T13:00:00.000Z', 'mesh-2', 20), savedAt: '2026-12-21T12:59:59.000Z' },
+    { ...makeRecord('2026-12-21T13:00:00.000Z', 'unknown-stage', 20) },
+  ];
+  for (const record of invalidMetadata) {
+    assert.equal(await saveDuctSolverCheckpoint(record), false, 'invalid checkpoint run metadata must not be persisted');
+  }
+
   process.stdout.write('Duct checkpoint IndexedDB integration: PASS · write/read, run/build isolation, stale-write ordering, stage selection, and malformed-state rejection.\\n');
 } finally {
   await server.close();
