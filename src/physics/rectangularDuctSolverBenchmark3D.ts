@@ -872,6 +872,7 @@ export function validateTetraRectangularDuctPressureDrop3D(
     // used by the transient viscous operator, then compare against derivatives
     // of the analytical fully-developed profile at the same cell centroids.
     const gradientStencils = buildTetraWallGradientStencils3D(mesh, topology, result.cellStates, {
+      neighborRings: 2,
       wallBoundaryNames: ['wall'],
       zeroGradientBoundaryNames: ['inlet', 'outlet'],
       thermalBoundary: { mode: 'adiabatic' },
@@ -916,6 +917,7 @@ export function validateTetraRectangularDuctPressureDrop3D(
       };
     });
     const analyticalStencils = buildTetraWallGradientStencils3D(mesh, topology, analyticalStates, {
+      neighborRings: 2,
       wallBoundaryNames: ['wall'],
       zeroGradientBoundaryNames: ['inlet', 'outlet'],
       thermalBoundary: { mode: 'adiabatic' },
