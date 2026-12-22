@@ -152,6 +152,11 @@ export function diagnoseRectangularDuctGradientStencil3D(cellsPerAxis: number): 
   productionWallViscousTractionRelativeL2Error: number;
   productionAxialFaceViscousTractionRmsPa: number;
   maximumProductionAxialFaceViscousTractionPa: number;
+  wallFaceViscousDivergenceErrorRelativeL2: number;
+  interiorFaceViscousDivergenceErrorRelativeL2: number;
+  axialFaceViscousDivergenceErrorRelativeL2: number;
+  crossSectionFaceViscousDivergenceErrorRelativeL2: number;
+  inletOutletFaceViscousDivergenceErrorRelativeL2: number;
   weightingRelativeL2Errors: { distanceWeightPower: number; oneRing: number; twoRing: number; threeRing: number }[];
 } {
   if (!Number.isInteger(cellsPerAxis) || cellsPerAxis < 2 || cellsPerAxis > 12) {
@@ -447,6 +452,36 @@ export function diagnoseRectangularDuctGradientStencil3D(cellsPerAxis: number): 
   let productionDivergenceErrorSquared = 0;
   let exactQuadratureErrorSquared = 0;
   let divergenceReferenceSquared = 0;
+  const faceErrorByGroup = {
+    wall: mesh.tetrahedra.map(() => 0),
+    interior: mesh.tetrahedra.map(() => 0),
+    axial: mesh.tetrahedra.map(() => 0),
+    crossSection: mesh.tetrahedra.map(() => 0),
+    inletOutlet: mesh.tetrahedra.map(() => 0),
+  };
+  for (let faceIndex = 0; faceIndex < topology.faces.length; faceIndex++) {
+    const face = topology.faces[faceIndex];
+    const exactY = derivativeAt(face.centerM[1], face.centerM[2], 'y');
+    const exactZ = derivativeAt(face.centerM[1], face.centerM[2], 'z');
+    const exactTraction = viscosityPaS * (
+      exactY * face.outwardNormal[1] + exactZ * face.outwardNormal[2]
+    );
+    const productionTraction = assembledViscous.integratedFaceFluxes[faceIndex][1] / face.areaM2;
+    const integratedError = (productionTraction - exactTraction) * face.areaM2;
+    const applyError = (target: number[]) => {
+      target[face.ownerCell] += integratedError;
+      if (face.neighborCell !== null) target[face.neighborCell] -= integratedError;
+    };
+    if (face.neighborCell !== null) {
+      applyError(faceErrorByGroup.interior);
+      applyError(Math.abs(face.outwardNormal[0]) >= 0.9
+        ? faceErrorByGroup.axial : faceErrorByGroup.crossSection);
+    } else if (face.boundaryName === 'wall') {
+      applyError(faceErrorByGroup.wall);
+    } else if (face.boundaryName === 'inlet' || face.boundaryName === 'outlet') {
+      applyError(faceErrorByGroup.inletOutlet);
+    }
+  }
   for (let index = 0; index < mesh.tetrahedra.length; index++) {
     const center = stencils[index].centerM;
     if (center[0] < 0.1 * lengthM || center[0] > 0.9 * lengthM) continue;
@@ -466,6 +501,20 @@ export function diagnoseRectangularDuctGradientStencil3D(cellsPerAxis: number): 
   const exactFaceQuadratureDivergenceRelativeL2Error = Math.sqrt(
     exactQuadratureErrorSquared / divergenceReferenceSquared,
   );
+  const groupError = (values: number[]) => {
+    let squared = 0;
+    for (let index = 0; index < values.length; index++) {
+      const center = stencils[index].centerM;
+      if (center[0] < 0.1 * lengthM || center[0] > 0.9 * lengthM) continue;
+      squared += values[index] ** 2;
+    }
+    return Math.sqrt(squared / divergenceReferenceSquared);
+  };
+  const wallFaceViscousDivergenceErrorRelativeL2 = groupError(faceErrorByGroup.wall);
+  const interiorFaceViscousDivergenceErrorRelativeL2 = groupError(faceErrorByGroup.interior);
+  const axialFaceViscousDivergenceErrorRelativeL2 = groupError(faceErrorByGroup.axial);
+  const crossSectionFaceViscousDivergenceErrorRelativeL2 = groupError(faceErrorByGroup.crossSection);
+  const inletOutletFaceViscousDivergenceErrorRelativeL2 = groupError(faceErrorByGroup.inletOutlet);
   const productionPowerIndex = powers.indexOf(2);
   return {
     cellsPerAxis,
@@ -490,6 +539,11 @@ export function diagnoseRectangularDuctGradientStencil3D(cellsPerAxis: number): 
     productionWallViscousTractionRelativeL2Error,
     productionAxialFaceViscousTractionRmsPa,
     maximumProductionAxialFaceViscousTractionPa,
+    wallFaceViscousDivergenceErrorRelativeL2,
+    interiorFaceViscousDivergenceErrorRelativeL2,
+    axialFaceViscousDivergenceErrorRelativeL2,
+    crossSectionFaceViscousDivergenceErrorRelativeL2,
+    inletOutletFaceViscousDivergenceErrorRelativeL2,
     weightingRelativeL2Errors: powers.map((distanceWeightPower, index) => ({
       distanceWeightPower,
       oneRing: relativeErrors[index][0],
