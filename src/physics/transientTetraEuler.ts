@@ -882,7 +882,7 @@ export function solveTransientTetraEuler(
     if (steps > maximumSteps) throw new Error('Transient 3D Euler solver exceeded its configured step limit.');
     if (steps % checkpointEverySteps === 0 || time >= input.finalTimeS) {
       input.onProgress?.({ timeS: time, finalTimeS: input.finalTimeS, steps, maximumSteps });
-      input.onCheckpoint?.({
+      if (time < input.finalTimeS) input.onCheckpoint?.({
         runSignature, timeS: time, steps, cellStates: states.map(cloneState), nextSampleIndex,
         netBoundaryMassOutflowKg: netBoundaryMassOutflow,
         netBoundaryEnergyOutflowJ: netBoundaryEnergyOutflow,
