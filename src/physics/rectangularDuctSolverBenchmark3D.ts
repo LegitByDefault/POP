@@ -2,7 +2,7 @@ import { buildGmshFiniteVolumeTopology, type MetricGmshFluidMesh, type GmshBound
 import { solveTransientTetraEuler, subsonicPressureBoundaryState3D, type TransientTetraEulerCheckpoint } from './transientTetraEuler';
 import { calculateRectangularDuctPressureDrop, evaluateRectangularDuctVelocityMps } from './threeDimensionalBenchmarks';
 import { physicalNormalFlux3D, type EulerPrimitive3D } from './tetraEuler';
-import { buildTetraWallGradientStencils3D, evaluateNewtonianViscousFlux3D, reconstructPrimitiveGradients3D, validateViscousGradientSmoothExtrema3D } from './tetraNavierStokes';
+import { buildTetraWallGradientStencils3D, reconstructPrimitiveGradients3D, validateViscousGradientSmoothExtrema3D } from './tetraNavierStokes';
 
 type Point = { id: number; x: number; y: number; z: number };
 const faceKey = (ids: number[]) => [...ids].sort((a, b) => a - b).join(':');
