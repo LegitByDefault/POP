@@ -753,9 +753,12 @@ export function solveTransientTetraEuler(
         })) {
       throw new Error('Transient tetrahedral checkpoint is malformed or incompatible with this run.');
     }
-    if (checkpoint.nextSampleIndex > 0 &&
-        sampleTimes[checkpoint.nextSampleIndex - 1] > checkpoint.timeS + 1e-12 * Math.max(1, input.finalTimeS)) {
-      throw new Error('Transient tetrahedral checkpoint sample index is ahead of its saved simulation time.');
+    const sampleTimeTolerance = 1e-12 * Math.max(1, input.finalTimeS);
+    if ((checkpoint.nextSampleIndex > 0 &&
+         sampleTimes[checkpoint.nextSampleIndex - 1] > checkpoint.timeS + sampleTimeTolerance) ||
+        (checkpoint.nextSampleIndex < sampleTimes.length &&
+         sampleTimes[checkpoint.nextSampleIndex] <= checkpoint.timeS + sampleTimeTolerance)) {
+      throw new Error('Transient tetrahedral checkpoint sample index does not match its saved simulation time.');
     }
     states = checkpoint.cellStates.map(cloneState);
     time = checkpoint.timeS;
