@@ -8,6 +8,16 @@ const server = await createServer({
 
 try {
   const { validateTransientTetraEuler } = await server.ssrLoadModule('/src/physics/transientTetraEuler.ts');
+  const { diagnoseRectangularDuctGradientStencil3D } = await server.ssrLoadModule('/src/physics/rectangularDuctSolverBenchmark3D.ts');
+  for (const cellsPerAxis of [2, 4, 6]) {
+    const diagnostic = diagnoseRectangularDuctGradientStencil3D(cellsPerAxis);
+    const finite = Number.isFinite(diagnostic.relativeL2Error) &&
+      Number.isFinite(diagnostic.maximumAbsoluteErrorPerS);
+    process.stdout.write(
+      `[STENCIL ${finite ? 'MEASURED' : 'INVALID'}] ${diagnostic.cellsPerAxis}×${diagnostic.cellsPerAxis} cross-section · ${diagnostic.tetrahedra} tets · relative gradient L2 error=${diagnostic.relativeL2Error} · max absolute error=${diagnostic.maximumAbsoluteErrorPerS} 1/s\\n`,
+    );
+    if (!finite) process.exitCode = 1;
+  }
   const result = validateTransientTetraEuler();
   const failed = result.checks.filter(check => !check.passed);
   for (const check of result.checks) {
