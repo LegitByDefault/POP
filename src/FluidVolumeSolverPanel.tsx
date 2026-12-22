@@ -191,7 +191,7 @@ function readDuctSolverCheckpoint(startedAt: string, buildId: string): Promise<S
             const matches = (getRequest.result as StoredDuctSolverCheckpoint[])
               .filter(record => record && record.startedAt === startedAt && record.buildId === buildId &&
                 typeof record.stageId === 'string' &&
-                /^(mesh-(2|4|6)|timestep-(0\\.18|0\\.09|0\\.045|0\\.0225))$/.test(record.stageId) &&
+                ['mesh-2', 'mesh-4', 'mesh-6', 'timestep-0.18', 'timestep-0.09', 'timestep-0.045', 'timestep-0.0225'].includes(record.stageId) &&
                 typeof record.savedAt === 'string' &&
                 record.checkpoint && typeof record.checkpoint.runSignature === 'string' &&
                 Number.isFinite(record.checkpoint.timeS) &&
