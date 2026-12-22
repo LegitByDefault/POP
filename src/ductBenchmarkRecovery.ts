@@ -101,11 +101,12 @@ export function saveDuctSolverCheckpoint(
           existingRequest.onsuccess = () => {
             const existingValue = existingRequest.result as unknown;
             const existing = isValidStoredCheckpointRecord(existingValue) ? existingValue : undefined;
-            const sameRun = existing?.startedAt === record.startedAt && existing?.buildId === record.buildId;
-            const existingSteps = existing?.checkpoint.steps;
-            const incomingSteps = record.checkpoint.steps;
             const existingStartedAtMs = existing ? Date.parse(existing.startedAt) : Number.NaN;
             const incomingStartedAtMs = Date.parse(record.startedAt);
+            const sameRun = existing?.buildId === record.buildId &&
+              existingStartedAtMs === incomingStartedAtMs;
+            const existingSteps = existing?.checkpoint.steps;
+            const incomingSteps = record.checkpoint.steps;
             const existingSavedAtMs = existing ? Date.parse(existing.savedAt) : Number.NaN;
             const incomingSavedAtMs = Date.parse(record.savedAt);
             // Compare parsed instants, not ISO strings: valid timestamps may
