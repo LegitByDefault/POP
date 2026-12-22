@@ -17,11 +17,13 @@ try {
       diagnostic.threeRingRelativeL2Error,
       diagnostic.maximumAbsoluteErrorPerS,
       diagnostic.wallNormalGradientRelativeL2Error,
+      diagnostic.reconstructedWallNormalGradientRelativeL2Error,
       diagnostic.maximumWallNormalGradientErrorPerS,
+      diagnostic.maximumReconstructedWallNormalGradientErrorPerS,
       ...diagnostic.weightingRelativeL2Errors.flatMap(item => [item.oneRing, item.twoRing, item.threeRing]),
     ].every(Number.isFinite);
     process.stdout.write(
-      `[STENCIL ${finite ? 'MEASURED' : 'INVALID'}] ${diagnostic.cellsPerAxis}×${diagnostic.cellsPerAxis} cross-section · ${diagnostic.tetrahedra} tets · 1-ring L2=${diagnostic.relativeL2Error} · 2-ring L2=${diagnostic.twoRingRelativeL2Error} · 3-ring L2=${diagnostic.threeRingRelativeL2Error} · max abs error=${diagnostic.maximumAbsoluteErrorPerS} 1/s · wall-normal L2=${diagnostic.wallNormalGradientRelativeL2Error} · wall-normal max=${diagnostic.maximumWallNormalGradientErrorPerS} 1/s · weighting=${diagnostic.weightingRelativeL2Errors.map(item => `p${item.distanceWeightPower}:${item.oneRing.toFixed(4)}/${item.twoRing.toFixed(4)}/${item.threeRing.toFixed(4)}`).join(',')}\n`,
+      `[STENCIL ${finite ? 'MEASURED' : 'INVALID'}] ${diagnostic.cellsPerAxis}×${diagnostic.cellsPerAxis} cross-section · ${diagnostic.tetrahedra} tets · 1-ring L2=${diagnostic.relativeL2Error} · 2-ring L2=${diagnostic.twoRingRelativeL2Error} · 3-ring L2=${diagnostic.threeRingRelativeL2Error} · max abs error=${diagnostic.maximumAbsoluteErrorPerS} 1/s · enforced wall-normal L2=${diagnostic.wallNormalGradientRelativeL2Error} · raw reconstructed wall-normal L2=${diagnostic.reconstructedWallNormalGradientRelativeL2Error} · enforced max=${diagnostic.maximumWallNormalGradientErrorPerS} 1/s · reconstructed max=${diagnostic.maximumReconstructedWallNormalGradientErrorPerS} 1/s · weighting=${diagnostic.weightingRelativeL2Errors.map(item => `p${item.distanceWeightPower}:${item.oneRing.toFixed(4)}/${item.twoRing.toFixed(4)}/${item.threeRing.toFixed(4)}`).join(',')}\n`,
     );
     if (!finite) process.exitCode = 1;
   }
