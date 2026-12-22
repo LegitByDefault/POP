@@ -9,7 +9,7 @@ import {
   type GmshFiniteVolumeTopology,
 } from './physics/gmshFluidMesh';
 import { initializeTetraAir, validateTetraAirInitialization } from './physics/initialAir';
-import { solveTransientTetraEuler, validateTransientTetraEuler, type TransientTetraEulerResult } from './physics/transientTetraEuler';
+import { solveTransientTetraEuler, validateTransientTetraEuler, type TransientTetraEulerCheckpoint, type TransientTetraEulerResult } from './physics/transientTetraEuler';
 import { isValidDuctSolverCheckpoint, readDuctSolverCheckpoint, saveDuctSolverCheckpoint, type StoredDuctSolverCheckpoint } from './ductBenchmarkRecovery';
 import { validateNewtonianViscousFlux3D, validateTetraGradientReconstruction3D, validateTetraCellGradientStencils3D, validateTetraWallGradientStencils3D, validateTetraGradientLimiter3D, validateViscousGradientSmoothExtrema3D, validateTetraViscousFaceAssembly3D, validateViscousTimeStepLimit3D } from './physics/tetraNavierStokes';
 import { validatePlanarCouetteBenchmark, validatePlanarPoiseuilleBenchmark, type CouetteBenchmarkResult, type PoiseuilleBenchmarkResult } from './physics/laminarBenchmarks';
