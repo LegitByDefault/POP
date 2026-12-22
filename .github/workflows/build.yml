@@ -22,6 +22,8 @@ jobs:
         run: npm run validate:transient-solver
       - name: Validate duct worker and recovery stage contract
         run: npm run validate:duct-recovery-contract
+      - name: Test duct checkpoint IndexedDB storage and recovery selection
+        run: npm run validate:duct-checkpoint-storage
 
   windows-installer:
     runs-on: windows-latest
