@@ -43,6 +43,8 @@ export type TransientTetraEulerOptions = {
   resumeFrom?: TransientTetraEulerCheckpoint;
   /** Emits a complete solver checkpoint after each progress interval and at completion. */
   onCheckpoint?: (checkpoint: TransientTetraEulerCheckpoint) => void;
+  /** Step interval for checkpoint snapshots; defaults to 1000 to limit clone/storage overhead. */
+  checkpointEverySteps?: number;
 };
 export type TransientTetraEulerCheckpoint = {
   /** Fingerprint of mesh topology, initial state, and physical/numerical run settings. */
@@ -543,11 +545,13 @@ export function solveTransientTetraEuler(
   const gamma = input.gamma ?? DEFAULT_GAMMA;
   const cfl = input.cfl ?? 0.2;
   const maximumSteps = input.maximumSteps ?? 200000;
+  const checkpointEverySteps = input.checkpointEverySteps ?? 1000;
   const runSignature = transientRunSignature(mesh, topology, initialStates, input, gamma, cfl, maximumSteps);
   if (!Number.isFinite(input.finalTimeS) || input.finalTimeS <= 0 ||
       !Number.isFinite(gamma) || gamma <= 1 || gamma > 2 ||
       !Number.isFinite(cfl) || cfl <= 0 || cfl > 0.25 ||
       !Number.isInteger(maximumSteps) || maximumSteps < 1 || maximumSteps > 200000 ||
+      !Number.isInteger(checkpointEverySteps) || checkpointEverySteps < 1 || checkpointEverySteps > maximumSteps ||
       (input.viscousCfl !== undefined && (!Number.isFinite(input.viscousCfl) || input.viscousCfl <= 0 || input.viscousCfl > 0.5))) {
     throw new RangeError('Use positive final time, 1 < gamma <= 2, 0 < CFL <= 0.25, and a step limit from 1 to 200000.');
   }
@@ -872,7 +876,7 @@ export function solveTransientTetraEuler(
       });
     }
     if (steps > maximumSteps) throw new Error('Transient 3D Euler solver exceeded its configured step limit.');
-    if (steps % 100 === 0 || time >= input.finalTimeS) {
+    if (steps % checkpointEverySteps === 0 || time >= input.finalTimeS) {
       input.onProgress?.({ timeS: time, finalTimeS: input.finalTimeS, steps, maximumSteps });
       input.onCheckpoint?.({
         runSignature, timeS: time, steps, cellStates: states.map(cloneState), nextSampleIndex,
