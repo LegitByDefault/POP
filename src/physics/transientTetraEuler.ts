@@ -370,10 +370,9 @@ function residuals(
         const normalVelocity = left.velocityMps.reduce((sum, value, axis) => sum + value * face.outwardNormal[axis], 0);
         const speedSquared = left.velocityMps.reduce((sum, value) => sum + value * value, 0);
         if (pressureBoundaryPa !== undefined && pressureBoundaryState) {
-          // The characteristic boundary's numerical mass flux need not equal
-          // rho*u_n extrapolated from the cell centre. Use the actual SLAU2
-          // face mass flux and its upwind state for consistent flow/energy
-          // diagnostics and prescribed-pressure work.
+          // The characteristic boundary flux is evaluated from its
+          // reconstructed face state. Keep mass, volume, advected-energy and
+          // pressure-work diagnostics tied to that same face state.
           const massFlow = integrated[0];
           // The pressure-boundary flux is evaluated from the reconstructed
           // characteristic face state, so all advected diagnostics must use
