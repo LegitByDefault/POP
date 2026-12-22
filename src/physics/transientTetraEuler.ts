@@ -1023,9 +1023,6 @@ export function validateTransientTetraEuler(): { passed: boolean; checks: { name
   );
   const drivenInletFlux = physicalNormalFlux3D(drivenInletState, [-1, 0, 0], DEFAULT_GAMMA)[0];
   const drivenOutletFlux = physicalNormalFlux3D(drivenOutletState, [1, 0, 0], DEFAULT_GAMMA)[0];
-  const drivenInletSlau2Flux = slau2EulerFlux3D(
-    pressureBoundaryInterior, drivenInletState, [-1, 0, 0], DEFAULT_GAMMA,
-  ).flux[0];
   const characteristicBoundaryFluxError = Math.max(
     Math.abs(drivenInletFlux - drivenInletState.densityKgM3 * drivenInletState.velocityMps[0] * -1),
     Math.abs(drivenOutletFlux - drivenOutletState.densityKgM3 * drivenOutletState.velocityMps[0]),
