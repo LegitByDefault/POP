@@ -757,9 +757,10 @@ export function solveTransientTetraEuler(
         !finiteRecord(checkpoint.integratedBoundaryAdvectedKineticEnergyJ) ||
         !finiteRecord(checkpoint.integratedBoundaryVolumeFluxM3) ||
         !finiteRecord(checkpoint.integratedBoundaryMassOutflowKg) ||
-        !Number.isFinite(checkpoint.maximumWaveSpeedMps) ||
-        !Number.isFinite(checkpoint.maximumViscousMomentumFluxMagnitude) ||
-        !(Number.isFinite(checkpoint.minimumViscousTimeStepS) || checkpoint.minimumViscousTimeStepS === Number.POSITIVE_INFINITY) ||
+        !Number.isFinite(checkpoint.maximumWaveSpeedMps) || checkpoint.maximumWaveSpeedMps < 0 ||
+        !Number.isFinite(checkpoint.maximumViscousMomentumFluxMagnitude) || checkpoint.maximumViscousMomentumFluxMagnitude < 0 ||
+        !(Number.isFinite(checkpoint.minimumViscousTimeStepS) && checkpoint.minimumViscousTimeStepS > 0 ||
+          checkpoint.minimumViscousTimeStepS === Number.POSITIVE_INFINITY) ||
         checkpoint.cellStates.some(state => {
           try { primitiveToConserved3D(state, gamma); return false; } catch { return true; }
         })) {
@@ -1181,6 +1182,37 @@ export function validateTransientTetraEuler(): { passed: boolean; checks: { name
       return true;
     }
   })();
+  const checkpointNegativeWaveSpeedRejected = (() => {
+    if (!checkpointCapture.value) return false;
+    try {
+      solveTransientTetraEuler(mesh, topology, [{
+        densityKgM3: 1.2, velocityMps: [3, -2, 1], pressurePa: 101325,
+      }], {
+        ...checkpointOptions,
+        resumeFrom: { ...checkpointCapture.value, maximumWaveSpeedMps: -1 },
+      });
+      return false;
+    } catch {
+      return true;
+    }
+  })();
+  const checkpointInvalidCellStateRejected = (() => {
+    if (!checkpointCapture.value) return false;
+    const cellStates = checkpointCapture.value.cellStates.map((state, index) =>
+      index === 0 ? { ...state, densityKgM3: -1 } : state
+    );
+    try {
+      solveTransientTetraEuler(mesh, topology, [{
+        densityKgM3: 1.2, velocityMps: [3, -2, 1], pressurePa: 101325,
+      }], {
+        ...checkpointOptions,
+        resumeFrom: { ...checkpointCapture.value, cellStates },
+      });
+      return false;
+    } catch {
+      return true;
+    }
+  })();
   const viscousEquilibrium = solveTransientTetraEuler(mesh, topology, [initial], {
     finalTimeS: 1e-5,
     // Explicit zero-gradient samples on the open faces complete this
@@ -1301,6 +1333,8 @@ export function validateTransientTetraEuler(): { passed: boolean; checks: { name
     { name: 'Transient solver restores every integrated boundary budget after checkpoint resume', passed: checkpointBoundaryBudgetError < 1e-12, value: checkpointBoundaryBudgetError, limit: 1e-12 },
     { name: 'Transient solver rejects checkpoints from a different mesh or run configuration', passed: checkpointSignatureMismatchRejected, value: checkpointSignatureMismatchRejected ? 1 : 0, limit: 1 },
     { name: 'Transient solver rejects inconsistent checkpoint sample progress', passed: checkpointSampleCorruptionRejected, value: checkpointSampleCorruptionRejected ? 1 : 0, limit: 1 },
+    { name: 'Transient solver rejects negative checkpoint wave-speed diagnostics', passed: checkpointNegativeWaveSpeedRejected, value: checkpointNegativeWaveSpeedRejected ? 1 : 0, limit: 1 },
+    { name: 'Transient solver rejects nonphysical checkpoint cell states', passed: checkpointInvalidCellStateRejected, value: checkpointInvalidCellStateRejected ? 1 : 0, limit: 1 },
     { name: 'Closed-wall mass is conserved', passed: Math.abs(closed.massChangeKg) < 1e-12, value: Math.abs(closed.massChangeKg), limit: 1e-12 },
     { name: 'Closed-wall total energy is conserved', passed: Math.abs(closed.energyBalanceErrorJ) < 1e-10 && Math.abs(closed.finalTotalEnergyJ - closed.initialTotalEnergyJ) < 1e-10, value: Math.abs(closed.energyBalanceErrorJ), limit: 1e-10 },
     { name: 'Integrated boundary mass balance closes', passed: Math.abs(closed.massBalanceErrorKg) < 1e-12, value: Math.abs(closed.massBalanceErrorKg), limit: 1e-12 },
