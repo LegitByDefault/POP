@@ -10,7 +10,7 @@ try {
   const { validateTransientTetraEuler } = await server.ssrLoadModule('/src/physics/transientTetraEuler.ts');
   const {
     validateTetraViscousFaceAssembly3D,
-    validateTetraWallGradientGhostStates3D,
+    validateTetraWallGradientStencils3D,
   } = await server.ssrLoadModule('/src/physics/tetraNavierStokes.ts');
   const { diagnoseRectangularDuctGradientStencil3D } = await server.ssrLoadModule('/src/physics/rectangularDuctSolverBenchmark3D.ts');
   for (const cellsPerAxis of [2, 4, 6]) {
@@ -54,7 +54,7 @@ try {
   }
   for (const [label, result] of [
     ['Tetrahedral viscous face assembly', validateTetraViscousFaceAssembly3D()],
-    ['Tetrahedral wall-gradient ghost states', validateTetraWallGradientGhostStates3D()],
+    ['Tetrahedral wall-gradient ghost states', validateTetraWallGradientStencils3D()],
   ]) {
     for (const check of result.checks) {
       process.stdout.write(`[${check.passed ? 'PASS' : 'FAIL'}] ${label}: ${check.name} — value=${check.value}, limit=${check.limit}\\n`);
