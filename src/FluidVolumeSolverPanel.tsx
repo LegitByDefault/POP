@@ -9,7 +9,7 @@ import {
   type GmshFiniteVolumeTopology,
 } from './physics/gmshFluidMesh';
 import { initializeTetraAir, validateTetraAirInitialization } from './physics/initialAir';
-import { solveTransientTetraEuler, validateTransientTetraEuler, type TransientTetraEulerResult } from './physics/transientTetraEuler';
+import { solveTransientTetraEuler, validateTransientTetraEuler, type TransientTetraEulerResult, type TransientTetraEulerCheckpoint } from './physics/transientTetraEuler';
 import { validateNewtonianViscousFlux3D, validateTetraGradientReconstruction3D, validateTetraCellGradientStencils3D, validateTetraWallGradientStencils3D, validateTetraGradientLimiter3D, validateViscousGradientSmoothExtrema3D, validateTetraViscousFaceAssembly3D, validateViscousTimeStepLimit3D } from './physics/tetraNavierStokes';
 import { validatePlanarCouetteBenchmark, validatePlanarPoiseuilleBenchmark, type CouetteBenchmarkResult, type PoiseuilleBenchmarkResult } from './physics/laminarBenchmarks';
 import { validateRectangularDuctPressureDropReference } from './physics/threeDimensionalBenchmarks';
@@ -27,7 +27,7 @@ type LengthUnit = 'm' | 'cm' | 'mm';
 const scaleForUnit: Record<LengthUnit, number> = { m: 1, cm: 0.01, mm: 0.001 };
 const format = (value: number, digits = 5) => value.toLocaleString(undefined, { maximumFractionDigits: digits });
 const DUCT_BENCHMARK_STORAGE_KEY = 'pop.duct-benchmark.last-run.v1';
-const DUCT_WORKER_BUILD_ID = '1896d12b-characteristic-pressure-face-flux-v5';
+const DUCT_WORKER_BUILD_ID = '5d97aa0a-stage-checkpoint-stream-v1';
 type StoredDuctBenchmarkRun = {
   status: 'running' | 'completed' | 'failed' | 'cancelled' | 'interrupted';
   buildId: string;
@@ -118,6 +118,46 @@ function saveStoredDuctBenchmarkRun(run: StoredDuctBenchmarkRun): boolean {
     // reload recovery visible instead of silently implying it was saved.
     return false;
   }
+}
+
+const DUCT_SOLVER_CHECKPOINT_DB = 'pop-duct-solver-checkpoints';
+const DUCT_SOLVER_CHECKPOINT_STORE = 'latest';
+type StoredDuctSolverCheckpoint = {
+  buildId: string;
+  startedAt: string;
+  stageId: string;
+  savedAt: string;
+  checkpoint: TransientTetraEulerCheckpoint;
+};
+function saveDuctSolverCheckpoint(record: StoredDuctSolverCheckpoint): Promise<boolean> {
+  return new Promise(resolve => {
+    try {
+      if (!('indexedDB' in window)) { resolve(false); return; }
+      const request = window.indexedDB.open(DUCT_SOLVER_CHECKPOINT_DB, 1);
+      request.onupgradeneeded = () => {
+        const db = request.result;
+        if (!db.objectStoreNames.contains(DUCT_SOLVER_CHECKPOINT_STORE)) {
+          db.createObjectStore(DUCT_SOLVER_CHECKPOINT_STORE, { keyPath: 'stageId' });
+        }
+      };
+      request.onerror = () => resolve(false);
+      request.onsuccess = () => {
+        const db = request.result;
+        try {
+          const transaction = db.transaction(DUCT_SOLVER_CHECKPOINT_STORE, 'readwrite');
+          transaction.objectStore(DUCT_SOLVER_CHECKPOINT_STORE).put(record);
+          transaction.oncomplete = () => { db.close(); resolve(true); };
+          transaction.onerror = () => { db.close(); resolve(false); };
+          transaction.onabort = () => { db.close(); resolve(false); };
+        } catch {
+          db.close();
+          resolve(false);
+        }
+      };
+    } catch {
+      resolve(false);
+    }
+  });
 }
 
 
@@ -306,7 +346,7 @@ export default function FluidVolumeSolverPanel({ ambientPressureKPa }: { ambient
     const expectedWorkerBuildId = DUCT_WORKER_BUILD_ID;
     let verifiedWorkerHandshake = false;
     worker.onmessage = (event: MessageEvent) => {
-      const message = event.data as { type: string; buildId?: string; finalTimeS?: number; progress?: DuctBenchmarkProgress; result?: ReturnType<typeof validateTetraRectangularDuctPressureDrop3D>; message?: string };
+      const message = event.data as { type: string; buildId?: string; finalTimeS?: number; progress?: DuctBenchmarkProgress; stageId?: string; checkpoint?: TransientTetraEulerCheckpoint; result?: ReturnType<typeof validateTetraRectangularDuctPressureDrop3D>; message?: string };
       if (message.type === 'ready') {
         if (message.buildId !== expectedWorkerBuildId || Math.abs((message.finalTimeS ?? 0) - 0.002) > 1e-12) {
           const failure = 'Rectangular-duct worker version mismatch. Expected ' + expectedWorkerBuildId + ' at 2 ms, received ' + (message.buildId ?? 'no build ID') + ' at ' + ((message.finalTimeS ?? 0) * 1000).toFixed(5) + ' ms. No benchmark was run.';
@@ -342,6 +382,24 @@ export default function FluidVolumeSolverPanel({ ambientPressureKPa }: { ambient
           lastPersistedAt = Date.now();
           lastPersistedSteps = message.progress.steps;
         }
+      } else if (message.type === 'checkpoint' && message.stageId && message.checkpoint) {
+        if (!verifiedWorkerHandshake || message.buildId !== expectedWorkerBuildId) {
+          const failure = 'Rejected solver checkpoint from an unverified rectangular-duct worker.';
+          persistFailure(failure);
+          setError(failure);
+          setDuctBenchmarkProgress(null);
+          finish();
+          return;
+        }
+        void saveDuctSolverCheckpoint({
+          buildId: expectedWorkerBuildId,
+          startedAt,
+          stageId: message.stageId,
+          savedAt: new Date().toISOString(),
+          checkpoint: message.checkpoint,
+        }).then(saved => {
+          if (!saved) setRecoveryStorageWarning(true);
+        });
       } else if (message.type === 'result' && message.result) {
         if (!verifiedWorkerHandshake || message.buildId !== expectedWorkerBuildId) {
           const failure = 'Rejected rectangular-duct result from an unverified worker. Expected ' + expectedWorkerBuildId + ', received ' + (message.buildId ?? 'no build ID') + '.';
