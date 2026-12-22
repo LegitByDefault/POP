@@ -827,7 +827,7 @@ export function validateTetraViscousFaceAssembly3D(): {
   };
   const correctedWall = assembleTetraViscousFaceFluxes3D(
     wallTopology, [wallState], [zeroGradient], transport,
-    { wallBoundaryNames: ['wall'], cellCentersM: [[0, 1, 0]] },
+    { wallBoundaryNames: ['wall'], cellCentersM: [[0, -1, 0]] },
   );
   const wallNormalShearError = Math.abs(correctedWall.integratedFaceFluxes[0][1] + transport.dynamicViscosityPaS);
   // Repeat the no-slip check on a rotated face with a moving wall and a
