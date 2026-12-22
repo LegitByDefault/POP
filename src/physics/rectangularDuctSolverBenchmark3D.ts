@@ -208,7 +208,11 @@ export function diagnoseRectangularDuctGradientStencil3D(cellsPerAxis: number): 
   wallZFaceTractionRelativeL2Error: number;
   interiorYFaceTractionRelativeL2Error: number;
   interiorZFaceTractionRelativeL2Error: number;
-  weightingRelativeL2Errors: { distanceWeightPower: number; oneRing: number; twoRing: number; threeRing: number }[];\n  interiorStencilSampleCountMin: number;\n  interiorStencilSampleCountMean: number;\n  interiorStencilSampleCountMax: number;\n  interiorStencilConditionNumberMax: number;
+  weightingRelativeL2Errors: { distanceWeightPower: number; oneRing: number; twoRing: number; threeRing: number }[];
+  interiorStencilSampleCountMin: number;
+  interiorStencilSampleCountMean: number;
+  interiorStencilSampleCountMax: number;
+  interiorStencilConditionNumberMax: number;
 } {
   if (!Number.isInteger(cellsPerAxis) || cellsPerAxis < 2 || cellsPerAxis > 12) {
     throw new RangeError('Stencil diagnostic requires an integer cross-section resolution from 2 to 12.');
