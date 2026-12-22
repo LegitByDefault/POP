@@ -153,8 +153,11 @@ function saveDuctSolverCheckpoint(record: StoredDuctSolverCheckpoint): Promise<b
             const existingSteps = existing?.checkpoint?.steps;
             const incomingSteps = record.checkpoint.steps;
             // Multiple IndexedDB opens can complete out of order. Never let a
-            // delayed older message replace a newer durable step boundary.
+            // delayed write from an older run or older step replace newer data.
+            if (existing && typeof existing.startedAt === 'string' && existing.startedAt > record.startedAt) return;
             if (sameRun && Number.isFinite(existingSteps) && existingSteps! >= incomingSteps) return;
+            if (existing && existing.startedAt === record.startedAt && !sameRun &&
+                typeof existing.savedAt === 'string' && existing.savedAt > record.savedAt) return;
             store.put(record);
           };
           existingRequest.onerror = () => { try { transaction.abort(); } catch { /* transaction already inactive */ } };
@@ -210,6 +213,7 @@ export default function FluidVolumeSolverPanel({ ambientPressureKPa }: { ambient
   const fileRef = useRef<HTMLInputElement>(null);
   const ductWorkerRef = useRef<Worker | null>(null);
   const activeDuctRunRef = useRef<StoredDuctBenchmarkRun | null>(null);
+  const ductRunStartingRef = useRef(false);
   const expansionWorkerRef = useRef<Worker | null>(null);
   useEffect(() => () => {
     // If this panel is conditionally removed while its worker is running,
@@ -226,6 +230,7 @@ export default function FluidVolumeSolverPanel({ ambientPressureKPa }: { ambient
       });
     }
     activeDuctRunRef.current = null;
+    ductRunStartingRef.current = false;
   }, []);
   const [fileName, setFileName] = useState('');
   const [nativeMesh, setNativeMesh] = useState<GmshFluidMesh | null>(null);
@@ -346,7 +351,8 @@ export default function FluidVolumeSolverPanel({ ambientPressureKPa }: { ambient
     }
   };
   const runDuctSolver3DValidation = async () => {
-    if (ductWorkerRef.current) return;
+    if (ductWorkerRef.current || ductRunStartingRef.current) return;
+    ductRunStartingRef.current = true;
     setRecoveryStorageWarning(false);
     const persistRun = (run: StoredDuctBenchmarkRun) => {
       const saved = saveStoredDuctBenchmarkRun(run);
@@ -383,8 +389,10 @@ export default function FluidVolumeSolverPanel({ ambientPressureKPa }: { ambient
       setDuctBenchmarkProgress(null);
       setDuctBenchmarkRunning(false);
       activeDuctRunRef.current = null;
+      ductRunStartingRef.current = false;
       return;
     }
+    ductRunStartingRef.current = false;
     ductWorkerRef.current = worker;
     const finish = () => {
       worker.terminate();
