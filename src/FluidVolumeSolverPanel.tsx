@@ -134,6 +134,7 @@ function saveDuctSolverCheckpoint(record: StoredDuctSolverCheckpoint): Promise<b
     try {
       if (!('indexedDB' in window)) { resolve(false); return; }
       const request = window.indexedDB.open(DUCT_SOLVER_CHECKPOINT_DB, 1);
+      let openWasBlocked = false;
       request.onupgradeneeded = () => {
         const db = request.result;
         if (!db.objectStoreNames.contains(DUCT_SOLVER_CHECKPOINT_STORE)) {
@@ -141,9 +142,13 @@ function saveDuctSolverCheckpoint(record: StoredDuctSolverCheckpoint): Promise<b
         }
       };
       request.onerror = () => resolve(false);
-      request.onblocked = () => resolve(false);
+      request.onblocked = () => { openWasBlocked = true; resolve(false); };
       request.onsuccess = () => {
         const db = request.result;
+        // An open request can still succeed after its blocked event. Do not
+        // start a write after the caller has already been told persistence
+        // failed; close the late connection instead.
+        if (openWasBlocked) { db.close(); return; }
         try {
           const transaction = db.transaction(DUCT_SOLVER_CHECKPOINT_STORE, 'readwrite');
           const store = transaction.objectStore(DUCT_SOLVER_CHECKPOINT_STORE);
@@ -217,10 +222,13 @@ function readDuctSolverCheckpoint(startedAt: string, buildId: string): Promise<{
     try {
       if (!('indexedDB' in window)) { resolve({ checkpoint: null, accessible: false }); return; }
       const request = window.indexedDB.open(DUCT_SOLVER_CHECKPOINT_DB, 1);
+      let openWasBlocked = false;
       request.onerror = () => resolve({ checkpoint: null, accessible: false });
-      request.onblocked = () => resolve({ checkpoint: null, accessible: false });
+      request.onblocked = () => { openWasBlocked = true; resolve({ checkpoint: null, accessible: false }); };
       request.onsuccess = () => {
         const db = request.result;
+        // Do not leave a connection open if a blocked open later completes.
+        if (openWasBlocked) { db.close(); return; }
         try {
           if (!db.objectStoreNames.contains(DUCT_SOLVER_CHECKPOINT_STORE)) { db.close(); resolve({ checkpoint: null, accessible: true }); return; }
           const transaction = db.transaction(DUCT_SOLVER_CHECKPOINT_STORE, 'readonly');
