@@ -45,6 +45,8 @@ export type TransientTetraEulerOptions = {
   onCheckpoint?: (checkpoint: TransientTetraEulerCheckpoint) => void;
 };
 export type TransientTetraEulerCheckpoint = {
+  /** Fingerprint of mesh topology, initial state, and physical/numerical run settings. */
+  runSignature: string;
   /** Current physical state at a completed SSP-RK2 step boundary. */
   timeS: number;
   steps: number;
@@ -126,6 +128,45 @@ const cloneState = (state: EulerPrimitive3D): EulerPrimitive3D => ({
   velocityMps: [...state.velocityMps] as [number, number, number],
   pressurePa: state.pressurePa,
 });
+
+function transientRunSignature(
+  mesh: MetricGmshFluidMesh,
+  topology: GmshFiniteVolumeTopology,
+  initialStates: EulerPrimitive3D[],
+  input: TransientTetraEulerOptions,
+  gamma: number,
+  cfl: number,
+  maximumSteps: number,
+): string {
+  const stableRecord = (value: Record<string, unknown> | undefined) =>
+    Object.fromEntries(Object.entries(value ?? {}).sort(([a], [b]) => a.localeCompare(b)));
+  const payload = JSON.stringify({
+    nodes: mesh.nodes,
+    tetrahedra: mesh.tetrahedra,
+    faces: topology.faces,
+    cellFaceIndices: topology.cellFaceIndices,
+    cellFaceOrientations: topology.cellFaceOrientations,
+    initialStates,
+    finalTimeS: input.finalTimeS,
+    gamma,
+    cfl,
+    maximumSteps,
+    boundaryModes: stableRecord(input.boundaryModes),
+    boundaryStates: stableRecord(input.boundaryStates),
+    boundaryPressuresPa: stableRecord(input.boundaryPressuresPa),
+    boundaryReservoirs: stableRecord(input.boundaryReservoirs),
+    viscousTransport: input.viscousTransport ?? null,
+    viscousWallOptions: input.viscousWallOptions ?? null,
+    viscousCfl: input.viscousCfl ?? null,
+    sampleTimesS: input.sampleTimesS ?? [],
+  });
+  let hash = 2166136261;
+  for (let index = 0; index < payload.length; index++) {
+    hash ^= payload.charCodeAt(index);
+    hash = Math.imul(hash, 16777619);
+  }
+  return (hash >>> 0).toString(16).padStart(8, '0') + ':' + payload.length.toString(16);
+}
 
 function conservedToPrimitive(u: EulerConserved3D, gamma: number): EulerPrimitive3D {
   const [rho, mx, my, mz, energy] = u;
@@ -502,6 +543,7 @@ export function solveTransientTetraEuler(
   const gamma = input.gamma ?? DEFAULT_GAMMA;
   const cfl = input.cfl ?? 0.2;
   const maximumSteps = input.maximumSteps ?? 200000;
+  const runSignature = transientRunSignature(mesh, topology, initialStates, input, gamma, cfl, maximumSteps);
   if (!Number.isFinite(input.finalTimeS) || input.finalTimeS <= 0 ||
       !Number.isFinite(gamma) || gamma <= 1 || gamma > 2 ||
       !Number.isFinite(cfl) || cfl <= 0 || cfl > 0.25 ||
@@ -682,7 +724,8 @@ export function solveTransientTetraEuler(
     const finiteRecord = (record: Record<string, number>) =>
       record !== null && typeof record === 'object' &&
       Object.values(record).every(Number.isFinite);
-    if (!Number.isFinite(checkpoint.timeS) || checkpoint.timeS < 0 ||
+    if (checkpoint.runSignature !== runSignature ||
+        !Number.isFinite(checkpoint.timeS) || checkpoint.timeS < 0 ||
         checkpoint.timeS >= input.finalTimeS ||
         !Number.isInteger(checkpoint.steps) || checkpoint.steps < 0 ||
         checkpoint.steps >= maximumSteps ||
@@ -832,7 +875,7 @@ export function solveTransientTetraEuler(
     if (steps % 100 === 0 || time >= input.finalTimeS) {
       input.onProgress?.({ timeS: time, finalTimeS: input.finalTimeS, steps, maximumSteps });
       input.onCheckpoint?.({
-        timeS: time, steps, cellStates: states.map(cloneState), nextSampleIndex,
+        runSignature, timeS: time, steps, cellStates: states.map(cloneState), nextSampleIndex,
         netBoundaryMassOutflowKg: netBoundaryMassOutflow,
         netBoundaryEnergyOutflowJ: netBoundaryEnergyOutflow,
         integratedBoundaryEnergyOutflowJ: Object.fromEntries(integratedBoundaryEnergyOutflow),
