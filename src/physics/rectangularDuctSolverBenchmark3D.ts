@@ -133,6 +133,49 @@ function fitPressureDropPa(mesh: MetricGmshFluidMesh, states: EulerPrimitive3D[]
  * This separates mesh/stencil reconstruction error from errors in the
  * transiently evolved velocity field without running the multi-hour benchmark.
  */
+function gradientStencilConditionNumber3D(
+  origin: [number, number, number],
+  samples: { positionM: [number, number, number] }[],
+): number {
+  const matrix = [[0, 0, 0], [0, 0, 0], [0, 0, 0]];
+  for (const sample of samples) {
+    const delta = sample.positionM.map((value, axis) => value - origin[axis]);
+    const distanceSquared = delta.reduce((sum, value) => sum + value * value, 0);
+    if (!(distanceSquared > 0)) continue;
+    const weight = 1 / distanceSquared;
+    for (let row = 0; row < 3; row++) {
+      for (let column = 0; column < 3; column++) {
+        matrix[row][column] += weight * delta[row] * delta[column];
+      }
+    }
+  }
+  // Jacobi diagonalization of the symmetric 3x3 weighted geometry matrix.
+  for (let sweep = 0; sweep < 16; sweep++) {
+    let p = 0, q = 1;
+    if (Math.abs(matrix[0][2]) > Math.abs(matrix[p][q])) { p = 0; q = 2; }
+    if (Math.abs(matrix[1][2]) > Math.abs(matrix[p][q])) { p = 1; q = 2; }
+    if (Math.abs(matrix[p][q]) < 1e-14 * Math.max(1, ...matrix.map((row, i) => Math.abs(row[i])))) break;
+    const angle = 0.5 * Math.atan2(2 * matrix[p][q], matrix[q][q] - matrix[p][p]);
+    const cosine = Math.cos(angle), sine = Math.sin(angle);
+    const app = cosine * cosine * matrix[p][p] - 2 * sine * cosine * matrix[p][q] + sine * sine * matrix[q][q];
+    const aqq = sine * sine * matrix[p][p] + 2 * sine * cosine * matrix[p][q] + cosine * cosine * matrix[q][q];
+    for (let k = 0; k < 3; k++) {
+      if (k === p || k === q) continue;
+      const akp = cosine * matrix[k][p] - sine * matrix[k][q];
+      const akq = sine * matrix[k][p] + cosine * matrix[k][q];
+      matrix[k][p] = matrix[p][k] = akp;
+      matrix[k][q] = matrix[q][k] = akq;
+    }
+    matrix[p][p] = app;
+    matrix[q][q] = aqq;
+    matrix[p][q] = matrix[q][p] = 0;
+  }
+  const eigenvalues = [matrix[0][0], matrix[1][1], matrix[2][2]];
+  const minimum = Math.min(...eigenvalues);
+  const maximum = Math.max(...eigenvalues);
+  return minimum > 0 ? maximum / minimum : Number.POSITIVE_INFINITY;
+}
+
 export function diagnoseRectangularDuctGradientStencil3D(cellsPerAxis: number): {
   cellsPerAxis: number;
   tetrahedra: number;
@@ -165,7 +208,7 @@ export function diagnoseRectangularDuctGradientStencil3D(cellsPerAxis: number): 
   wallZFaceTractionRelativeL2Error: number;
   interiorYFaceTractionRelativeL2Error: number;
   interiorZFaceTractionRelativeL2Error: number;
-  weightingRelativeL2Errors: { distanceWeightPower: number; oneRing: number; twoRing: number; threeRing: number }[];
+  weightingRelativeL2Errors: { distanceWeightPower: number; oneRing: number; twoRing: number; threeRing: number }[];\n  interiorStencilSampleCountMin: number;\n  interiorStencilSampleCountMean: number;\n  interiorStencilSampleCountMax: number;\n  interiorStencilConditionNumberMax: number;
 } {
   if (!Number.isInteger(cellsPerAxis) || cellsPerAxis < 2 || cellsPerAxis > 12) {
     throw new RangeError('Stencil diagnostic requires an integer cross-section resolution from 2 to 12.');
@@ -236,6 +279,13 @@ export function diagnoseRectangularDuctGradientStencil3D(cellsPerAxis: number): 
       ],
     }));
   });
+  const interiorStencils = stencils.filter(stencil =>
+    stencil.centerM[0] >= 0.1 * lengthM && stencil.centerM[0] <= 0.9 * lengthM
+  );
+  const interiorSampleCounts = interiorStencils.map(stencil => stencil.samples.length);
+  const interiorStencilConditionNumberMax = Math.max(...interiorStencils.map(stencil =>
+    gradientStencilConditionNumber3D(stencil.centerM, stencil.samples)
+  ));
   const h = Math.min(heightM, widthM) * 1e-4;
   const powers = [0, 1, 2, 4];
   const errorSquared = powers.map(() => [0, 0, 0]);
@@ -613,6 +663,10 @@ export function diagnoseRectangularDuctGradientStencil3D(cellsPerAxis: number): 
     wallZFaceTractionRelativeL2Error: directionalTractionError(directionalTraction.wallZ),
     interiorYFaceTractionRelativeL2Error: directionalTractionError(directionalTraction.interiorY),
     interiorZFaceTractionRelativeL2Error: directionalTractionError(directionalTraction.interiorZ),
+    interiorStencilSampleCountMin: Math.min(...interiorSampleCounts),
+    interiorStencilSampleCountMean: interiorSampleCounts.reduce((sum, value) => sum + value, 0) / interiorSampleCounts.length,
+    interiorStencilSampleCountMax: Math.max(...interiorSampleCounts),
+    interiorStencilConditionNumberMax,
     weightingRelativeL2Errors: powers.map((distanceWeightPower, index) => ({
       distanceWeightPower,
       oneRing: relativeErrors[index][0],
