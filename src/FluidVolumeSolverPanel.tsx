@@ -27,7 +27,7 @@ type LengthUnit = 'm' | 'cm' | 'mm';
 const scaleForUnit: Record<LengthUnit, number> = { m: 1, cm: 0.01, mm: 0.001 };
 const format = (value: number, digits = 5) => value.toLocaleString(undefined, { maximumFractionDigits: digits });
 const DUCT_BENCHMARK_STORAGE_KEY = 'pop.duct-benchmark.last-run.v1';
-const DUCT_WORKER_BUILD_ID = '5d97aa0a-stage-checkpoint-stream-v1';
+const DUCT_WORKER_BUILD_ID = '26fbf5f1-duct-stage-resume-v1';
 type StoredDuctBenchmarkRun = {
   status: 'running' | 'completed' | 'failed' | 'cancelled' | 'interrupted';
   buildId: string;
@@ -156,6 +156,39 @@ function saveDuctSolverCheckpoint(record: StoredDuctSolverCheckpoint): Promise<b
       };
     } catch {
       resolve(false);
+    }
+  });
+}
+
+function readDuctSolverCheckpoint(startedAt: string, buildId: string): Promise<StoredDuctSolverCheckpoint | null> {
+  return new Promise(resolve => {
+    try {
+      if (!('indexedDB' in window)) { resolve(null); return; }
+      const request = window.indexedDB.open(DUCT_SOLVER_CHECKPOINT_DB, 1);
+      request.onerror = () => resolve(null);
+      request.onsuccess = () => {
+        const db = request.result;
+        try {
+          if (!db.objectStoreNames.contains(DUCT_SOLVER_CHECKPOINT_STORE)) { db.close(); resolve(null); return; }
+          const transaction = db.transaction(DUCT_SOLVER_CHECKPOINT_STORE, 'readonly');
+          const getRequest = transaction.objectStore(DUCT_SOLVER_CHECKPOINT_STORE).getAll();
+          getRequest.onsuccess = () => {
+            const matches = (getRequest.result as StoredDuctSolverCheckpoint[])
+              .filter(record => record && record.startedAt === startedAt && record.buildId === buildId &&
+                typeof record.stageId === 'string' && record.checkpoint &&
+                typeof record.checkpoint.runSignature === 'string')
+              .sort((a, b) => b.savedAt.localeCompare(a.savedAt));
+            db.close();
+            resolve(matches[0] ?? null);
+          };
+          getRequest.onerror = () => { db.close(); resolve(null); };
+        } catch {
+          db.close();
+          resolve(null);
+        }
+      };
+    } catch {
+      resolve(null);
     }
   });
 }
@@ -300,7 +333,7 @@ export default function FluidVolumeSolverPanel({ ambientPressureKPa }: { ambient
       setError('Analytical 3D rectangular-duct reference checks could not complete.');
     }
   };
-  const runDuctSolver3DValidation = () => {
+  const runDuctSolver3DValidation = async () => {
     if (ductWorkerRef.current) return;
     setRecoveryStorageWarning(false);
     const persistRun = (run: StoredDuctBenchmarkRun) => {
@@ -311,8 +344,16 @@ export default function FluidVolumeSolverPanel({ ambientPressureKPa }: { ambient
     setError('');
     setDuctSolver3DValidation(null);
     setRecoveredDuctRun(null);
-    const startedAt = new Date().toISOString();
-    let lastProgress: DuctBenchmarkProgress = { phase: 'Starting benchmark', timeS: 0, finalTimeS: 0.002, steps: 0, maximumSteps: 200000 };
+    const previousRun = readStoredDuctBenchmarkRun();
+    const canResumePreviousRun = previousRun?.status === 'interrupted' && previousRun.buildId === DUCT_WORKER_BUILD_ID;
+    const startedAt = canResumePreviousRun ? previousRun.startedAt : new Date().toISOString();
+    let resumeCheckpoint: StoredDuctSolverCheckpoint | null = null;
+    if (canResumePreviousRun) {
+      resumeCheckpoint = await readDuctSolverCheckpoint(startedAt, DUCT_WORKER_BUILD_ID);
+    }
+    let lastProgress: DuctBenchmarkProgress = canResumePreviousRun && previousRun.progress
+      ? previousRun.progress
+      : { phase: 'Starting benchmark', timeS: 0, finalTimeS: 0.002, steps: 0, maximumSteps: 200000 };
     let lastPersistedAt = Date.now();
     let lastPersistedSteps = 0;
     const activeRun: StoredDuctBenchmarkRun = { status: 'running', buildId: DUCT_WORKER_BUILD_ID, startedAt, updatedAt: startedAt, progress: lastProgress };
@@ -438,7 +479,7 @@ export default function FluidVolumeSolverPanel({ ambientPressureKPa }: { ambient
       finish();
     };
     try {
-      worker.postMessage({ type: 'run' });
+      worker.postMessage({ type: 'run', resume: resumeCheckpoint ? { stageId: resumeCheckpoint.stageId, checkpoint: resumeCheckpoint.checkpoint } : undefined });
     } catch (cause) {
       const failure = 'Could not start the pressure-driven 3D tetrahedral duct benchmark worker: ' + (cause instanceof Error ? cause.message : String(cause));
       persistFailure(failure);
