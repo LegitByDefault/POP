@@ -101,6 +101,8 @@ try {
   assert.equal(await saveDuctSolverCheckpoint(equivalentRunStale), true, 'equivalent-instant stale write should complete');
   const equivalentRunRead = await readDuctSolverCheckpoint(equivalentRunStart, equivalentRunLatest.buildId);
   assert.equal(equivalentRunRead.checkpoint?.checkpoint.steps, 800, 'equivalent timestamp offsets must identify the same run and preserve its newer steps');
+  const equivalentRunReadUtc = await readDuctSolverCheckpoint('2026-12-21T15:00:00.000Z', equivalentRunLatest.buildId);
+  assert.equal(equivalentRunReadUtc.checkpoint?.checkpoint.steps, 800, 'recovery lookup must match equivalent run-start instants across UTC offsets');
 
   const sameInstant = '2026-12-21T15:00:00.000Z';
   const laterSavedAt = makeRecord(
