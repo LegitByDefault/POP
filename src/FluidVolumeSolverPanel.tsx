@@ -37,6 +37,46 @@ type StoredDuctBenchmarkRun = {
   result?: ReturnType<typeof validateTetraRectangularDuctPressureDrop3D>;
   error?: string;
 };
+function isFiniteNumber(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value);
+}
+function isStoredDuctBenchmarkResult(value: unknown): value is NonNullable<StoredDuctBenchmarkRun['result']> {
+  if (!value || typeof value !== 'object') return false;
+  const result = value as NonNullable<StoredDuctBenchmarkRun['result']>;
+  if (typeof result.passed !== 'boolean' || !Array.isArray(result.meshRuns) ||
+      result.meshRuns.length !== 3 || !Array.isArray(result.timeStepRuns) ||
+      result.timeStepRuns.length !== 4 || !Array.isArray(result.checks) ||
+      result.checks.length === 0) return false;
+  const meshNumbers = [
+    'cellsPerAxis', 'tetrahedra', 'timeS', 'steps', 'connectedComponents',
+    'minimumCellQuality', 'computedPressureDropPa', 'referencePressureDropPa',
+    'velocityProfileRelativeL2Error', 'viscousGradientRelativeL2Error',
+    'analyticalStencilGradientRelativeL2Error', 'volumetricFlowM3PerS',
+    'timeAveragedVolumetricFlowM3PerS', 'interiorBulkFlowM3PerS',
+    'interiorToFinalOutletFlowRatio', 'centroidSampledReferenceFlowM3PerS',
+    'interiorToSampledReferenceFlowRatio', 'expectedVolumetricFlowM3PerS',
+    'flowRateRelativeError', 'finalToMeanFlowRatio', 'wallShearPa',
+    'referenceMeanWallShearPa', 'pressureDropRelativeError',
+    'wallShearRelativeError', 'massBalanceRelativeError',
+  ] as const;
+  const timeStepNumbers = [
+    'cfl', 'steps', 'pressureDropPa', 'wallShearPa',
+    'volumetricFlowM3PerS', 'combinedRelativeDifference',
+    'stateRelativeDifference', 'transientStateChange',
+  ] as const;
+  if (!result.meshRuns.every(run => run && typeof run === 'object' &&
+      meshNumbers.every(key => isFiniteNumber(run[key])) &&
+      Array.isArray(run.sampledOutletFlowM3PerS) &&
+      run.sampledOutletFlowM3PerS.length === 4 &&
+      run.sampledOutletFlowM3PerS.every(sample =>
+        sample && isFiniteNumber(sample.timeMs) && isFiniteNumber(sample.flowM3PerS)))) return false;
+  if (!result.timeStepRuns.every(run => run && typeof run === 'object' &&
+      timeStepNumbers.every(key => isFiniteNumber(run[key])))) return false;
+  if (!result.checks.every(check => check && typeof check.name === 'string' &&
+      typeof check.passed === 'boolean' && isFiniteNumber(check.value) &&
+      isFiniteNumber(check.limit))) return false;
+  return result.passed === result.checks.every(check => check.passed);
+}
 function readStoredDuctBenchmarkRun(): StoredDuctBenchmarkRun | null {
   try {
     const raw = window.localStorage.getItem(DUCT_BENCHMARK_STORAGE_KEY);
@@ -55,12 +95,7 @@ function readStoredDuctBenchmarkRun(): StoredDuctBenchmarkRun | null {
     // Keep recovery records across app and worker upgrades. A build mismatch
     // is provenance for diagnosis, not a reason to discard the saved evidence.
     if (saved.status === 'completed') {
-      const result = saved.result as StoredDuctBenchmarkRun['result'] | undefined;
-      if (!result || typeof result.passed !== 'boolean' ||
-          !Array.isArray(result.meshRuns) || result.meshRuns.length !== 3 ||
-          !Array.isArray(result.timeStepRuns) || result.timeStepRuns.length !== 4 ||
-          !Array.isArray(result.checks) || result.checks.length === 0 ||
-          result.checks.some(check => !check || typeof check.name !== 'string' || typeof check.passed !== 'boolean')) {
+      if (!isStoredDuctBenchmarkResult(saved.result)) {
         return {
           ...saved,
           status: 'failed',
