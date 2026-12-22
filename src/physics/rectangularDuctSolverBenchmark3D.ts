@@ -649,7 +649,8 @@ export function diagnoseRectangularDuctGradientStencil3D(cellsPerAxis: number): 
   // Reassemble the same manufactured state with the existing two- and
   // three-ring diagnostic stencils. This tests whether wider LS support
   // improves the actual finite-volume viscous divergence, not just pointwise
-  // gradient error. Production remains on its established one-ring stencil.
+  // gradient error. The transient duct benchmark separately exercises the
+  // configurable two-ring production path against the fully evolved flow.
   const expandedDivergenceErrors = [0, 1].map(variantIndex => {
     const ringGradients = stencils.map((stencil, cellIndex) =>
       reconstructPrimitiveGradients3D(
