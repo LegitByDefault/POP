@@ -145,7 +145,19 @@ function saveDuctSolverCheckpoint(record: StoredDuctSolverCheckpoint): Promise<b
         const db = request.result;
         try {
           const transaction = db.transaction(DUCT_SOLVER_CHECKPOINT_STORE, 'readwrite');
-          transaction.objectStore(DUCT_SOLVER_CHECKPOINT_STORE).put(record);
+          const store = transaction.objectStore(DUCT_SOLVER_CHECKPOINT_STORE);
+          const existingRequest = store.get(record.stageId);
+          existingRequest.onsuccess = () => {
+            const existing = existingRequest.result as StoredDuctSolverCheckpoint | undefined;
+            const sameRun = existing?.startedAt === record.startedAt && existing?.buildId === record.buildId;
+            const existingSteps = existing?.checkpoint?.steps;
+            const incomingSteps = record.checkpoint.steps;
+            // Multiple IndexedDB opens can complete out of order. Never let a
+            // delayed older message replace a newer durable step boundary.
+            if (sameRun && Number.isFinite(existingSteps) && existingSteps! >= incomingSteps) return;
+            store.put(record);
+          };
+          existingRequest.onerror = () => { try { transaction.abort(); } catch { /* transaction already inactive */ } };
           transaction.oncomplete = () => { db.close(); resolve(true); };
           transaction.onerror = () => { db.close(); resolve(false); };
           transaction.onabort = () => { db.close(); resolve(false); };
