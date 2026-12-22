@@ -14,7 +14,7 @@ try {
     const finite = Number.isFinite(diagnostic.relativeL2Error) &&
       Number.isFinite(diagnostic.maximumAbsoluteErrorPerS);
     process.stdout.write(
-      `[STENCIL ${finite ? 'MEASURED' : 'INVALID'}] ${diagnostic.cellsPerAxis}×${diagnostic.cellsPerAxis} cross-section · ${diagnostic.tetrahedra} tets · relative gradient L2 error=${diagnostic.relativeL2Error} · max absolute error=${diagnostic.maximumAbsoluteErrorPerS} 1/s\n`,
+      `[STENCIL ${finite ? 'MEASURED' : 'INVALID'}] ${diagnostic.cellsPerAxis}×${diagnostic.cellsPerAxis} cross-section · ${diagnostic.tetrahedra} tets · relative gradient L2 error=${diagnostic.relativeL2Error} · max absolute error=${diagnostic.maximumAbsoluteErrorPerS} 1/s · 2-ring L2=${diagnostic.twoRingRelativeL2Error} · 3-ring L2=${diagnostic.threeRingRelativeL2Error}\n`,
     );
     if (!finite) process.exitCode = 1;
   }
