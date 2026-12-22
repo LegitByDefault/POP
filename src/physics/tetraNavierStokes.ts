@@ -371,6 +371,7 @@ export function validateTetraCellGradientStencils3D(): {
   ];
   const stencils = buildTetraCellGradientStencils3D(mesh, topology, states);
   const twoRingStencils = buildTetraCellGradientStencils3D(mesh, topology, states, 2);
+  const wallTwoRingStencils = buildTetraWallGradientStencils3D(mesh, topology, states, { neighborRings: 2 });
   const centerError = Math.hypot(...stencils[0].centerM.map((value, axis) => value - [0.25, 0.25, 0.25][axis]));
   const reciprocal = stencils[0].neighborCellIndices[0] === 1 &&
     stencils[1].neighborCellIndices.includes(0) &&
@@ -380,6 +381,9 @@ export function validateTetraCellGradientStencils3D(): {
     twoRingStencils[0].neighborCellIndices.length === 2 &&
     twoRingStencils[0].neighborCellIndices.includes(1) &&
     twoRingStencils[0].neighborCellIndices.includes(2);
+  const wallBuilderUsesRingOption = wallTwoRingStencils[0].neighborCellIndices.length === 2 &&
+    wallTwoRingStencils[0].neighborCellIndices.includes(1) &&
+    wallTwoRingStencils[0].neighborCellIndices.includes(2);
   const invalidRingCountRejected = (() => {
     try { buildTetraCellGradientStencils3D(mesh, topology, states, 4); return false; }
     catch { return true; }
@@ -388,6 +392,7 @@ export function validateTetraCellGradientStencils3D(): {
     { name: 'Cell centres are calculated from the four SI mesh vertices', passed: centerError < 1e-14, value: centerError, limit: 1e-14 },
     { name: 'Interior face adjacency creates reciprocal neighbor-state samples', passed: reciprocal, value: reciprocal ? 0 : 1, limit: 0 },
     { name: 'Two-ring stencils include second-hop cells without changing one-ring defaults', passed: ringSelection, value: ringSelection ? 0 : 1, limit: 0 },
+    { name: 'Wall-gradient builder forwards its configured neighbor-ring count', passed: wallBuilderUsesRingOption, value: wallBuilderUsesRingOption ? 0 : 1, limit: 0 },
     { name: 'Unsupported gradient-stencil ring counts are rejected', passed: invalidRingCountRejected, value: invalidRingCountRejected ? 0 : 1, limit: 0 },
   ];
   return { passed: checks.every(check => check.passed), checks };
