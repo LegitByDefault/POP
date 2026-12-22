@@ -1,7 +1,7 @@
 import { buildGmshFiniteVolumeTopology, type MetricGmshFluidMesh, type GmshBoundaryFace } from './gmshFluidMesh';
 import { solveTransientTetraEuler, subsonicPressureBoundaryState3D } from './transientTetraEuler';
 import { calculateRectangularDuctPressureDrop, evaluateRectangularDuctVelocityMps } from './threeDimensionalBenchmarks';
-import { slau2EulerFlux3D, type EulerPrimitive3D } from './tetraEuler';
+import { physicalNormalFlux3D, type EulerPrimitive3D } from './tetraEuler';
 import { buildTetraWallGradientStencils3D, reconstructPrimitiveGradients3D, validateViscousGradientSmoothExtrema3D } from './tetraNavierStokes';
 
 type Point = { id: number; x: number; y: number; z: number };
@@ -177,7 +177,7 @@ export function validateTetraRectangularDuctPressureDrop3D(
       if (face.neighborCell !== null || face.boundaryName !== 'outlet') return sum;
       const left = sampleStates[face.ownerCell];
       const right = subsonicPressureBoundaryState3D(left, face.outwardNormal, outletPressurePa, gamma);
-      const massFlow = slau2EulerFlux3D(left, right, face.outwardNormal, gamma).flux[0] * face.areaM2;
+      const massFlow = physicalNormalFlux3D(right, face.outwardNormal, gamma)[0] * face.areaM2;
       const upwindDensity = massFlow >= 0 ? left.densityKgM3 : right.densityKgM3;
       return sum + massFlow / upwindDensity;
     }, 0));
@@ -393,7 +393,7 @@ export function validateTetraRectangularDuctPressureDrop3D(
       if (face.neighborCell !== null || face.boundaryName !== 'outlet') return sum;
       const left = result.cellStates[face.ownerCell];
       const right = subsonicPressureBoundaryState3D(left, face.outwardNormal, outletPressurePa, gamma);
-      const massFlow = slau2EulerFlux3D(left, right, face.outwardNormal, gamma).flux[0] * face.areaM2;
+      const massFlow = physicalNormalFlux3D(right, face.outwardNormal, gamma)[0] * face.areaM2;
       return sum + massFlow / (massFlow >= 0 ? left.densityKgM3 : right.densityKgM3);
     }, 0);
     const initialDensity = timeStepInitial[0].densityKgM3;
