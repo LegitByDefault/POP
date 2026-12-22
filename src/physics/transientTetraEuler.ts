@@ -1022,24 +1022,24 @@ export function validateTransientTetraEuler(): { passed: boolean; checks: { name
   const uninterruptedCheckpointRun = solveTransientTetraEuler(mesh, topology, [{
     densityKgM3: 1.2, velocityMps: [3, -2, 1], pressurePa: 101325,
   }], checkpointOptions);
-  let capturedCheckpoint: TransientTetraEulerCheckpoint | null = null;
+  const checkpointCapture: { value: TransientTetraEulerCheckpoint | null } = { value: null };
   try {
     solveTransientTetraEuler(mesh, topology, [{
       densityKgM3: 1.2, velocityMps: [3, -2, 1], pressurePa: 101325,
     }], {
       ...checkpointOptions,
       onCheckpoint: checkpoint => {
-        capturedCheckpoint = checkpoint;
+        checkpointCapture.value = checkpoint;
         throw new Error('Intentional checkpoint regression interruption.');
       },
     });
   } catch (error) {
     if (!(error instanceof Error) || error.message !== 'Intentional checkpoint regression interruption.') throw error;
   }
-  const resumedCheckpointRun = capturedCheckpoint
+  const resumedCheckpointRun = checkpointCapture.value
     ? solveTransientTetraEuler(mesh, topology, [{
         densityKgM3: 1.2, velocityMps: [3, -2, 1], pressurePa: 101325,
-      }], { ...checkpointOptions, resumeFrom: capturedCheckpoint })
+      }], { ...checkpointOptions, resumeFrom: checkpointCapture.value })
     : null;
   const checkpointResumeError = resumedCheckpointRun
     ? Math.max(
@@ -1169,7 +1169,7 @@ export function validateTransientTetraEuler(): { passed: boolean; checks: { name
     { name: 'Time integration reaches the requested physical time', passed: Math.abs(closed.timeS - 1e-4) < 1e-15 && closed.steps > 0, value: closed.timeS, limit: 1e-4 },
     { name: 'Quiescent slip-wall gas remains in equilibrium', passed: equilibriumDrift < 1e-8, value: equilibriumDrift, limit: 1e-8 },
     { name: 'Uniform transmissive flow is preserved', passed: uniformDrift < 1e-8, value: uniformDrift, limit: 1e-8 },
-    { name: 'Transient solver resumes from a complete step-boundary checkpoint with uninterrupted-run equivalence', passed: capturedCheckpoint !== null && resumedCheckpointRun !== null && checkpointResumeError < 1e-12, value: checkpointResumeError, limit: 1e-12 },
+    { name: 'Transient solver resumes from a complete step-boundary checkpoint with uninterrupted-run equivalence', passed: checkpointCapture.value !== null && resumedCheckpointRun !== null && checkpointResumeError < 1e-12, value: checkpointResumeError, limit: 1e-12 },
     { name: 'Closed-wall mass is conserved', passed: Math.abs(closed.massChangeKg) < 1e-12, value: Math.abs(closed.massChangeKg), limit: 1e-12 },
     { name: 'Closed-wall total energy is conserved', passed: Math.abs(closed.energyBalanceErrorJ) < 1e-10 && Math.abs(closed.finalTotalEnergyJ - closed.initialTotalEnergyJ) < 1e-10, value: Math.abs(closed.energyBalanceErrorJ), limit: 1e-10 },
     { name: 'Integrated boundary mass balance closes', passed: Math.abs(closed.massBalanceErrorKg) < 1e-12, value: Math.abs(closed.massBalanceErrorKg), limit: 1e-12 },
