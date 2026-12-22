@@ -18,6 +18,8 @@ jobs:
           node-version: 24
       - run: npm install --no-audit --no-fund
       - run: npm run build
+      - name: Run transient solver and checkpoint regressions
+        run: npm run validate:transient-solver
 
   windows-installer:
     runs-on: windows-latest
