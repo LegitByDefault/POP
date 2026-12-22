@@ -2,7 +2,7 @@ import { buildGmshFiniteVolumeTopology, type MetricGmshFluidMesh, type GmshBound
 import { solveTransientTetraEuler, subsonicPressureBoundaryState3D, type TransientTetraEulerCheckpoint } from './transientTetraEuler';
 import { calculateRectangularDuctPressureDrop, evaluateRectangularDuctVelocityMps } from './threeDimensionalBenchmarks';
 import { physicalNormalFlux3D, type EulerPrimitive3D } from './tetraEuler';
-import { buildTetraWallGradientStencils3D, reconstructPrimitiveGradients3D, validateViscousGradientSmoothExtrema3D } from './tetraNavierStokes';
+import { assembleTetraViscousFaceFluxes3D, buildTetraWallGradientStencils3D, reconstructPrimitiveGradients3D, validateViscousGradientSmoothExtrema3D } from './tetraNavierStokes';
 
 type Point = { id: number; x: number; y: number; z: number };
 const faceKey = (ids: number[]) => [...ids].sort((a, b) => a - b).join(':');
@@ -147,6 +147,8 @@ export function diagnoseRectangularDuctGradientStencil3D(cellsPerAxis: number): 
   interiorFaceViscousFluxRelativeL2Error: number;
   correctedInteriorFaceViscousFluxRelativeL2Error: number;
   maximumInteriorFaceViscousFluxErrorPa: number;
+  productionCellViscousDivergenceRelativeL2Error: number;
+  exactFaceQuadratureDivergenceRelativeL2Error: number;
   weightingRelativeL2Errors: { distanceWeightPower: number; oneRing: number; twoRing: number; threeRing: number }[];
 } {
   if (!Number.isInteger(cellsPerAxis) || cellsPerAxis < 2 || cellsPerAxis > 12) {
@@ -371,6 +373,52 @@ export function diagnoseRectangularDuctGradientStencil3D(cellsPerAxis: number): 
   const correctedInteriorFaceViscousFluxRelativeL2Error = Math.sqrt(
     correctedInteriorFaceErrorSquared / interiorFaceReferenceSquared,
   );
+  // Compare the complete finite-volume viscous momentum divergence against
+  // the manufactured Poisson source for fully developed duct flow:
+  // mu * Laplacian(u_x) = dp/dx = -pressureDropPa / lengthM.
+  // This includes production wall correction and shared interior-face assembly.
+  const productionGradients = stencils.map((stencil, index) =>
+    reconstructPrimitiveGradients3D(stencil.centerM, states[index], stencil.samples)
+  );
+  const assembledViscous = assembleTetraViscousFaceFluxes3D(
+    topology, states, productionGradients,
+    { dynamicViscosityPaS: viscosityPaS, thermalConductivityWPerMK: 0 },
+    { wallBoundaryNames: ['wall'], cellCentersM: stencils.map(stencil => stencil.centerM),
+      zeroGradientBoundaryNames: ['inlet', 'outlet'], thermalBoundary: { mode: 'adiabatic' } },
+  );
+  const exactFaceDivergence = mesh.tetrahedra.map(() => 0);
+  for (const face of topology.faces) {
+    const exactY = derivativeAt(face.centerM[1], face.centerM[2], 'y');
+    const exactZ = derivativeAt(face.centerM[1], face.centerM[2], 'z');
+    const exactTraction = viscosityPaS * (
+      exactY * face.outwardNormal[1] + exactZ * face.outwardNormal[2]
+    );
+    const integrated = exactTraction * face.areaM2;
+    exactFaceDivergence[face.ownerCell] += integrated;
+    if (face.neighborCell !== null) exactFaceDivergence[face.neighborCell] -= integrated;
+  }
+  let productionDivergenceErrorSquared = 0;
+  let exactQuadratureErrorSquared = 0;
+  let divergenceReferenceSquared = 0;
+  for (let index = 0; index < mesh.tetrahedra.length; index++) {
+    const center = stencils[index].centerM;
+    if (center[0] < 0.1 * lengthM || center[0] > 0.9 * lengthM) continue;
+    const expectedIntegratedDivergence = -(pressureDropPa / lengthM) * mesh.tetrahedra[index].volumeM3;
+    const productionIntegratedDivergence = -assembledViscous.cellResiduals[index][1];
+    const exactQuadratureIntegratedDivergence = exactFaceDivergence[index];
+    productionDivergenceErrorSquared += (productionIntegratedDivergence - expectedIntegratedDivergence) ** 2;
+    exactQuadratureErrorSquared += (exactQuadratureIntegratedDivergence - expectedIntegratedDivergence) ** 2;
+    divergenceReferenceSquared += expectedIntegratedDivergence ** 2;
+  }
+  if (!(divergenceReferenceSquared > 0)) {
+    throw new Error('Cell viscous-divergence diagnostic produced no interior comparison cells.');
+  }
+  const productionCellViscousDivergenceRelativeL2Error = Math.sqrt(
+    productionDivergenceErrorSquared / divergenceReferenceSquared,
+  );
+  const exactFaceQuadratureDivergenceRelativeL2Error = Math.sqrt(
+    exactQuadratureErrorSquared / divergenceReferenceSquared,
+  );
   const productionPowerIndex = powers.indexOf(2);
   return {
     cellsPerAxis,
@@ -390,6 +438,8 @@ export function diagnoseRectangularDuctGradientStencil3D(cellsPerAxis: number): 
     interiorFaceViscousFluxRelativeL2Error,
     correctedInteriorFaceViscousFluxRelativeL2Error,
     maximumInteriorFaceViscousFluxErrorPa,
+    productionCellViscousDivergenceRelativeL2Error,
+    exactFaceQuadratureDivergenceRelativeL2Error,
     weightingRelativeL2Errors: powers.map((distanceWeightPower, index) => ({
       distanceWeightPower,
       oneRing: relativeErrors[index][0],
