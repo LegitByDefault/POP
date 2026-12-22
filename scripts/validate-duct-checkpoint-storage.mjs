@@ -107,6 +107,22 @@ try {
   const savedAtOrdered = await readDuctSolverCheckpoint(sameInstant, 'offset-build-later');
   assert.equal(savedAtOrdered.checkpoint?.checkpoint.steps, 100, 'saved-at ordering must compare timestamp instants rather than lexical strings');
 
+  const sampledCheckpoint = makeCheckpoint(50, 0.01);
+  sampledCheckpoint.nextSampleIndex = 2;
+  sampledCheckpoint.completedSamples = [
+    { timeS: 0.004, cellStates: [{ densityKgM3: 1.2, velocityMps: [0, 0, 0], pressurePa: 101325 }] },
+    { timeS: 0.008, cellStates: [{ densityKgM3: 1.2, velocityMps: [0.1, 0, 0], pressurePa: 101325 }] },
+  ];
+  assert.equal(isValidDuctSolverCheckpoint(sampledCheckpoint), true, 'ordered samples within checkpoint time should be valid');
+  const invalidSampleTimelines = [
+    { ...sampledCheckpoint, completedSamples: [{ ...sampledCheckpoint.completedSamples[0], timeS: -0.001 }, sampledCheckpoint.completedSamples[1]] },
+    { ...sampledCheckpoint, completedSamples: [sampledCheckpoint.completedSamples[0], { ...sampledCheckpoint.completedSamples[1], timeS: 0.011 }] },
+    { ...sampledCheckpoint, completedSamples: [sampledCheckpoint.completedSamples[1], sampledCheckpoint.completedSamples[0]] },
+  ];
+  for (const checkpoint of invalidSampleTimelines) {
+    assert.equal(isValidDuctSolverCheckpoint(checkpoint), false, 'negative, future, or out-of-order sample times must be rejected');
+  }
+
   const invalidMetadata = [
     { ...makeRecord('2026-12-21T13:00:00.000Z', 'mesh-2', 20), buildId: '   ' },
     { ...makeRecord('not-a-date', 'mesh-2', 20), savedAt: '2026-12-21T13:00:01.000Z' },
