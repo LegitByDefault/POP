@@ -21,8 +21,8 @@ try {
       ...diagnostic.weightingRelativeL2Errors.flatMap(item => [item.oneRing, item.twoRing, item.threeRing]),
     ].every(Number.isFinite);
     process.stdout.write(
-      `[STENCIL ${finite ? 'MEASURED' : 'INVALID'}] ${diagnostic.cellsPerAxis}×${diagnostic.cellsPerAxis} cross-section · ${diagnostic.tetrahedra} tets · relative gradient L2 error=${diagnostic.relativeL2Error} · max absolute error=${diagnostic.maximumAbsoluteErrorPerS} 1/s · 2-ring L2=${diagnostic.twoRingRelativeL2Error} · 3-ring L2=${diagnostic.threeRingRelativeL2Error}\n`,
-      `[STENCIL ${finite ? 'MEASURED' : 'INVALID'}] ${diagnostic.cellsPerAxis}×${diagnostic.cellsPerAxis} cross-section · ${diagnostic.tetrahedra} tets · 1-ring L2=${diagnostic.relativeL2Error} · 2-ring L2=${diagnostic.twoRingRelativeL2Error} · 3-ring L2=${diagnostic.threeRingRelativeL2Error} · max abs error=${diagnostic.maximumAbsoluteErrorPerS} 1/s · weighting=${diagnostic.weightingRelativeL2Errors.map(item => `p${item.distanceWeightPower}:${item.oneRing.toFixed(4)}/${item.twoRing.toFixed(4)}/${item.threeRing.toFixed(4)}`).join(',')}\n`,
+      `[STENCIL ${finite ? 'MEASURED' : 'INVALID'}] ${diagnostic.cellsPerAxis}×${diagnostic.cellsPerAxis} cross-section · ${diagnostic.tetrahedra} tets · 1-ring L2=${diagnostic.relativeL2Error} · 2-ring L2=${diagnostic.twoRingRelativeL2Error} · 3-ring L2=${diagnostic.threeRingRelativeL2Error} · max abs error=${diagnostic.maximumAbsoluteErrorPerS} 1/s · wall-normal L2=${diagnostic.wallNormalGradientRelativeL2Error} · wall-normal max=${diagnostic.maximumWallNormalGradientErrorPerS} 1/s · weighting=${diagnostic.weightingRelativeL2Errors.map(item => `p${item.distanceWeightPower}:${item.oneRing.toFixed(4)}/${item.twoRing.toFixed(4)}/${item.threeRing.toFixed(4)}`).join(',')}\n`,
+    );
     if (!finite) process.exitCode = 1;
   }
   const result = validateTransientTetraEuler();
