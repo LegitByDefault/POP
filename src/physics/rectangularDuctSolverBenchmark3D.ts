@@ -2,7 +2,7 @@ import { buildGmshFiniteVolumeTopology, type MetricGmshFluidMesh, type GmshBound
 import { solveTransientTetraEuler, subsonicPressureBoundaryState3D, type TransientTetraEulerCheckpoint } from './transientTetraEuler';
 import { calculateRectangularDuctPressureDrop, evaluateRectangularDuctVelocityMps } from './threeDimensionalBenchmarks';
 import { physicalNormalFlux3D, type EulerPrimitive3D } from './tetraEuler';
-import { buildTetraWallGradientStencils3D, reconstructPrimitiveGradients3D, validateViscousGradientSmoothExtrema3D } from './tetraNavierStokes';
+import { buildTetraWallGradientStencils3D, evaluateNewtonianViscousFlux3D, reconstructPrimitiveGradients3D, validateViscousGradientSmoothExtrema3D } from './tetraNavierStokes';
 
 type Point = { id: number; x: number; y: number; z: number };
 const faceKey = (ids: number[]) => [...ids].sort((a, b) => a - b).join(':');
@@ -144,6 +144,9 @@ export function diagnoseRectangularDuctGradientStencil3D(cellsPerAxis: number): 
   reconstructedWallNormalGradientRelativeL2Error: number;
   maximumWallNormalGradientErrorPerS: number;
   maximumReconstructedWallNormalGradientErrorPerS: number;
+  interiorFaceViscousFluxRelativeL2Error: number;
+  correctedInteriorFaceViscousFluxRelativeL2Error: number;
+  maximumInteriorFaceViscousFluxErrorPa: number;
   weightingRelativeL2Errors: { distanceWeightPower: number; oneRing: number; twoRing: number; threeRing: number }[];
 } {
   if (!Number.isInteger(cellsPerAxis) || cellsPerAxis < 2 || cellsPerAxis > 12) {
@@ -309,6 +312,66 @@ export function diagnoseRectangularDuctGradientStencil3D(cellsPerAxis: number): 
   if (!(wallNormalErrorSquared.reference > 0)) {
     throw new Error('Wall-normal diagnostic did not produce a non-empty wall comparison.');
   }
+  // Compare the actual interior-face viscous traction produced by the
+  // arithmetic average of cell gradients with the analytical traction at
+  // each face centre. Also measure a standard non-orthogonal correction based
+  // on the cell-to-cell velocity jump; neither variant changes production.
+  let interiorFaceErrorSquared = 0;
+  let correctedInteriorFaceErrorSquared = 0;
+  let interiorFaceReferenceSquared = 0;
+  let maximumInteriorFaceViscousFluxErrorPa = 0;
+  const interiorFaceTransport = { dynamicViscosityPaS: viscosityPaS, thermalConductivityWPerMK: 0 };
+  for (const face of topology.faces) {
+    if (face.neighborCell === null || face.centerM[0] < 0.1 * lengthM || face.centerM[0] > 0.9 * lengthM) continue;
+    const owner = face.ownerCell, neighbor = face.neighborCell;
+    const ownerGradient = reconstructPrimitiveGradients3D(
+      stencils[owner].centerM, states[owner], stencils[owner].samples,
+    ).velocityGradientPerS[0];
+    const neighborGradient = reconstructPrimitiveGradients3D(
+      stencils[neighbor].centerM, states[neighbor], stencils[neighbor].samples,
+    ).velocityGradientPerS[0];
+    const averageGradient = ownerGradient.map((value, axis) =>
+      0.5 * (value + neighborGradient[axis])
+    ) as [number, number, number];
+    const centerDelta = stencils[neighbor].centerM.map((value, axis) =>
+      value - stencils[owner].centerM[axis]
+    ) as [number, number, number];
+    const deltaSquared = centerDelta.reduce((sum, value) => sum + value * value, 0);
+    if (!(deltaSquared > 0)) throw new Error('Interior-face diagnostic found coincident cell centres.');
+    const velocityJump = states[neighbor].velocityMps[0] - states[owner].velocityMps[0];
+    const predictedJump = averageGradient.reduce((sum, value, axis) => sum + value * centerDelta[axis], 0);
+    const correctedGradient = averageGradient.map((value, axis) =>
+      value + (velocityJump - predictedJump) * centerDelta[axis] / deltaSquared
+    ) as [number, number, number];
+    const exactY = derivativeAt(face.centerM[1], face.centerM[2], 'y');
+    const exactZ = derivativeAt(face.centerM[1], face.centerM[2], 'z');
+    const exactTraction = viscosityPaS * (
+      exactY * face.outwardNormal[1] + exactZ * face.outwardNormal[2]
+    );
+    const averageTraction = viscosityPaS * (
+      averageGradient[1] * face.outwardNormal[1] + averageGradient[2] * face.outwardNormal[2]
+    );
+    const correctedTraction = viscosityPaS * (
+      correctedGradient[1] * face.outwardNormal[1] + correctedGradient[2] * face.outwardNormal[2]
+    );
+    const weight = face.areaM2;
+    interiorFaceErrorSquared += weight * (averageTraction - exactTraction) ** 2;
+    correctedInteriorFaceErrorSquared += weight * (correctedTraction - exactTraction) ** 2;
+    interiorFaceReferenceSquared += weight * exactTraction ** 2;
+    maximumInteriorFaceViscousFluxErrorPa = Math.max(
+      maximumInteriorFaceViscousFluxErrorPa,
+      Math.abs(averageTraction - exactTraction),
+    );
+  }
+  if (!(interiorFaceReferenceSquared > 0)) {
+    throw new Error('Interior-face viscous-flux diagnostic produced no physical comparison area.');
+  }
+  const interiorFaceViscousFluxRelativeL2Error = Math.sqrt(
+    interiorFaceErrorSquared / interiorFaceReferenceSquared,
+  );
+  const correctedInteriorFaceViscousFluxRelativeL2Error = Math.sqrt(
+    correctedInteriorFaceErrorSquared / interiorFaceReferenceSquared,
+  );
   const productionPowerIndex = powers.indexOf(2);
   return {
     cellsPerAxis,
@@ -325,6 +388,9 @@ export function diagnoseRectangularDuctGradientStencil3D(cellsPerAxis: number): 
     ),
     maximumWallNormalGradientErrorPerS,
     maximumReconstructedWallNormalGradientErrorPerS,
+    interiorFaceViscousFluxRelativeL2Error,
+    correctedInteriorFaceViscousFluxRelativeL2Error,
+    maximumInteriorFaceViscousFluxErrorPa,
     weightingRelativeL2Errors: powers.map((distanceWeightPower, index) => ({
       distanceWeightPower,
       oneRing: relativeErrors[index][0],
