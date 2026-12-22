@@ -20,6 +20,8 @@ jobs:
       - run: npm run build
       - name: Run transient solver and checkpoint regressions
         run: npm run validate:transient-solver
+      - name: Validate duct worker and recovery stage contract
+        run: npm run validate:duct-recovery-contract
 
   windows-installer:
     runs-on: windows-latest
