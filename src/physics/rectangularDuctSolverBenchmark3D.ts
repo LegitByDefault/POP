@@ -827,6 +827,7 @@ export function validateTetraRectangularDuctPressureDrop3D(
       boundaryPressuresPa: { inlet: inletPressurePa, outlet: outletPressurePa },
       viscousTransport: { dynamicViscosityPaS: viscosityPaS, thermalConductivityWPerMK: 0 },
       viscousWallOptions: {
+        neighborRings: 2,
         wallBoundaryNames: ['wall'],
         zeroGradientBoundaryNames: ['inlet','outlet'],
         thermalBoundary: { mode: 'adiabatic' },
@@ -1019,6 +1020,7 @@ export function validateTetraRectangularDuctPressureDrop3D(
       boundaryPressuresPa: { inlet: inletPressurePa, outlet: outletPressurePa },
       viscousTransport: { dynamicViscosityPaS: viscosityPaS, thermalConductivityWPerMK: 0 },
       viscousWallOptions: {
+        neighborRings: 2,
         wallBoundaryNames: ['wall'], zeroGradientBoundaryNames: ['inlet','outlet'],
         thermalBoundary: { mode: 'adiabatic' },
       },
