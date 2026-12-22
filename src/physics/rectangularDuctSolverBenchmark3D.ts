@@ -259,6 +259,18 @@ export function diagnoseRectangularDuctGradientStencil3D(cellsPerAxis: number): 
   const relativeErrors = errorSquared.map(row =>
     row.map((value, variant) => Math.sqrt(value / referenceSquared[variant])),
   );
+  const derivativeAt = (y: number, z: number, axis: 'y' | 'z'): number => {
+    const coordinate = axis === 'y' ? y : z;
+    const maximum = axis === 'y' ? heightM : widthM;
+    const evaluate = (offset: number) => evaluateRectangularDuctVelocityMps(
+      axis === 'y' ? y + offset : y,
+      axis === 'z' ? z + offset : z,
+      input, pressureDropPa,
+    );
+    if (coordinate <= h) return (-3 * evaluate(0) + 4 * evaluate(h) - evaluate(2 * h)) / (2 * h);
+    if (coordinate >= maximum - h) return (3 * evaluate(0) - 4 * evaluate(-h) + evaluate(-2 * h)) / (2 * h);
+    return (evaluate(h) - evaluate(-h)) / (2 * h);
+  };
   const wallNormalErrorSquared = { error: 0, reference: 0 };
   let maximumWallNormalGradientErrorPerS = 0;
   for (const face of topology.faces) {
@@ -269,14 +281,8 @@ export function diagnoseRectangularDuctGradientStencil3D(cellsPerAxis: number): 
     );
     const distance = -signedDistance;
     if (!(distance > 0)) throw new Error('Wall-normal diagnostic found an invalid owner-to-face distance.');
-    const exactY = (
-      evaluateRectangularDuctVelocityMps(face.centerM[1] + h, face.centerM[2], input, pressureDropPa) -
-      evaluateRectangularDuctVelocityMps(face.centerM[1] - h, face.centerM[2], input, pressureDropPa)
-    ) / (2 * h);
-    const exactZ = (
-      evaluateRectangularDuctVelocityMps(face.centerM[1], face.centerM[2] + h, input, pressureDropPa) -
-      evaluateRectangularDuctVelocityMps(face.centerM[1], face.centerM[2] - h, input, pressureDropPa)
-    ) / (2 * h);
+    const exactY = derivativeAt(face.centerM[1], face.centerM[2], 'y');
+    const exactZ = derivativeAt(face.centerM[1], face.centerM[2], 'z');
     const exactNormal = exactY * face.outwardNormal[1] + exactZ * face.outwardNormal[2];
     // This is the exact production wall correction: no-slip face value
     // minus owner-cell value divided by the normal centroid-to-face distance.
