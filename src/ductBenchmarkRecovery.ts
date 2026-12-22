@@ -52,7 +52,9 @@ export function isValidDuctSolverCheckpoint(checkpoint: unknown): checkpoint is 
     value.cellStates.every(validState) &&
     Number.isInteger(value.nextSampleIndex) && value.nextSampleIndex >= 0 &&
     Array.isArray(value.completedSamples) && value.completedSamples.length === value.nextSampleIndex &&
-    value.completedSamples.every(sample => !!sample && isFiniteNumber(sample.timeS) &&
+    value.completedSamples.every((sample, index, samples) => !!sample &&
+      isFiniteNumber(sample.timeS) && sample.timeS >= 0 && sample.timeS <= value.timeS &&
+      (index === 0 || sample.timeS >= samples[index - 1].timeS) &&
       Array.isArray(sample.cellStates) && sample.cellStates.length === value.cellStates.length &&
       sample.cellStates.every(validState)) &&
     isFiniteNumber(value.netBoundaryMassOutflowKg) &&
