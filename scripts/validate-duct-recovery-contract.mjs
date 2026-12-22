@@ -79,6 +79,8 @@ requireSource(panel, 'transaction.oncomplete = () => { db.close(); resolve(true)
   'Checkpoint persistence does not wait for the IndexedDB transaction to commit.');
 requireSource(panel, 'if (sameRun && Number.isFinite(existingSteps) && existingSteps! >= incomingSteps) return;',
   'Checkpoint persistence does not prevent older same-run steps replacing newer data.');
+requireSource(panel, 'if (openWasBlocked) { db.close(); return; }',
+  'A late IndexedDB open after an onblocked event can leak a connection or perform an unreported write.');
 requireSource(panel, "message.type === 'ready'",
   'The app does not verify the worker ready handshake before accepting checkpoint traffic.');
 requireSource(panel, 'verifiedWorkerHandshake = true;',
