@@ -150,6 +150,8 @@ export function diagnoseRectangularDuctGradientStencil3D(cellsPerAxis: number): 
   productionCellViscousDivergenceRelativeL2Error: number;
   exactFaceQuadratureDivergenceRelativeL2Error: number;
   productionWallViscousTractionRelativeL2Error: number;
+  productionAxialFaceViscousTractionRmsPa: number;
+  maximumProductionAxialFaceViscousTractionPa: number;
   weightingRelativeL2Errors: { distanceWeightPower: number; oneRing: number; twoRing: number; threeRing: number }[];
 } {
   if (!Number.isInteger(cellsPerAxis) || cellsPerAxis < 2 || cellsPerAxis > 12) {
@@ -407,6 +409,30 @@ export function diagnoseRectangularDuctGradientStencil3D(cellsPerAxis: number): 
   const productionWallViscousTractionRelativeL2Error = Math.sqrt(
     productionWallTractionErrorSquared / productionWallTractionReferenceSquared,
   );
+  // Fully developed manufactured flow has no axial velocity gradient, so
+  // the x-momentum traction on an x-normal interior face is exactly zero.
+  // Measure the production assembler's axial-face traction separately: this
+  // term is omitted by the cross-sectional face-gradient diagnostic above.
+  let axialFaceTractionSquaredArea = 0;
+  let axialFaceArea = 0;
+  let maximumProductionAxialFaceViscousTractionPa = 0;
+  for (let faceIndex = 0; faceIndex < topology.faces.length; faceIndex++) {
+    const face = topology.faces[faceIndex];
+    if (face.neighborCell === null || Math.abs(face.outwardNormal[0]) < 0.9 ||
+        face.centerM[0] < 0.1 * lengthM || face.centerM[0] > 0.9 * lengthM) continue;
+    const traction = assembledViscous.integratedFaceFluxes[faceIndex][1] / face.areaM2;
+    axialFaceTractionSquaredArea += face.areaM2 * traction ** 2;
+    axialFaceArea += face.areaM2;
+    maximumProductionAxialFaceViscousTractionPa = Math.max(
+      maximumProductionAxialFaceViscousTractionPa, Math.abs(traction),
+    );
+  }
+  if (!(axialFaceArea > 0)) {
+    throw new Error('Axial-face viscous-traction diagnostic produced no interior axial faces.');
+  }
+  const productionAxialFaceViscousTractionRmsPa = Math.sqrt(
+    axialFaceTractionSquaredArea / axialFaceArea,
+  );
   const exactFaceDivergence = mesh.tetrahedra.map(() => 0);
   for (const face of topology.faces) {
     const exactY = derivativeAt(face.centerM[1], face.centerM[2], 'y');
@@ -462,6 +488,8 @@ export function diagnoseRectangularDuctGradientStencil3D(cellsPerAxis: number): 
     productionCellViscousDivergenceRelativeL2Error,
     exactFaceQuadratureDivergenceRelativeL2Error,
     productionWallViscousTractionRelativeL2Error,
+    productionAxialFaceViscousTractionRmsPa,
+    maximumProductionAxialFaceViscousTractionPa,
     weightingRelativeL2Errors: powers.map((distanceWeightPower, index) => ({
       distanceWeightPower,
       oneRing: relativeErrors[index][0],
