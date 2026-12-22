@@ -1,6 +1,6 @@
 import { validateTetraRectangularDuctPressureDrop3D } from '../physics/rectangularDuctSolverBenchmark3D';
 
-const WORKER_BUILD_ID = '292df0d7-worker-startup-recovery-v4';
+const WORKER_BUILD_ID = '1896d12b-characteristic-pressure-face-flux-v5';
 const FINAL_TIME_S = 0.002;
 
 const workerScope = self as unknown as {
