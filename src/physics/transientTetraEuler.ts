@@ -545,13 +545,14 @@ export function solveTransientTetraEuler(
   const gamma = input.gamma ?? DEFAULT_GAMMA;
   const cfl = input.cfl ?? 0.2;
   const maximumSteps = input.maximumSteps ?? 200000;
-  const checkpointEverySteps = input.checkpointEverySteps ?? 1000;
+  const checkpointEverySteps = input.checkpointEverySteps ?? Math.min(1000, maximumSteps);
   const runSignature = transientRunSignature(mesh, topology, initialStates, input, gamma, cfl, maximumSteps);
   if (!Number.isFinite(input.finalTimeS) || input.finalTimeS <= 0 ||
       !Number.isFinite(gamma) || gamma <= 1 || gamma > 2 ||
       !Number.isFinite(cfl) || cfl <= 0 || cfl > 0.25 ||
       !Number.isInteger(maximumSteps) || maximumSteps < 1 || maximumSteps > 200000 ||
-      !Number.isInteger(checkpointEverySteps) || checkpointEverySteps < 1 || checkpointEverySteps > maximumSteps ||
+      !Number.isInteger(checkpointEverySteps) || checkpointEverySteps < 1 ||
+      (input.checkpointEverySteps !== undefined && checkpointEverySteps > maximumSteps) ||
       (input.viscousCfl !== undefined && (!Number.isFinite(input.viscousCfl) || input.viscousCfl <= 0 || input.viscousCfl > 0.5))) {
     throw new RangeError('Use positive final time, 1 < gamma <= 2, 0 < CFL <= 0.25, and a step limit from 1 to 200000.');
   }
