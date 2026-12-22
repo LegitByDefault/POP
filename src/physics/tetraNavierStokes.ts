@@ -730,11 +730,22 @@ export function assembleTetraViscousFaceFluxes3D(
         throw new Error('Wall viscous flux requires the owner-cell centre to lie strictly inside the wall face.');
       }
       const distance = -signedDistance;
-      // Enforce the exact normal derivative implied by the no-slip face value.
-      // The tangential part remains the reconstructed least-squares gradient.
+      // Enforce the no-slip face value at the actual face centroid. On a
+      // tetrahedron the owner centroid-to-face-centroid vector is generally
+      // not parallel to the face normal. Ignoring its tangential component
+      // incorrectly attributes the tangential extrapolation to the normal
+      // derivative and biases wall shear on skewed faces.
+      const faceOffset = face.centerM.map((value, axis) => value - center[axis]) as [number, number, number];
+      const tangentialOffset = faceOffset.map((value, axis) =>
+        value - distance * face.outwardNormal[axis]
+      ) as [number, number, number];
       const velocityGradientPerS = gradients.velocityGradientPerS.map((row, component) => {
         const reconstructedNormal = row.reduce((sum, value, axis) => sum + value * face.outwardNormal[axis], 0);
-        const targetNormal = (faceWallVelocity[component] - cellStates[owner].velocityMps[component]) / distance;
+        const tangentialExtrapolation = row.reduce((sum, value, axis) =>
+          sum + value * tangentialOffset[axis], 0);
+        const targetNormal = (
+          faceWallVelocity[component] - cellStates[owner].velocityMps[component] - tangentialExtrapolation
+        ) / distance;
         return row.map((value, axis) =>
           value + (targetNormal - reconstructedNormal) * face.outwardNormal[axis]
         ) as [number, number, number];
@@ -849,12 +860,43 @@ export function validateTetraViscousFaceAssembly3D(): {
   const rotatedWallStressError = Math.hypot(...expectedRotatedTraction.map((value, axis) =>
     rotatedWall.integratedFaceFluxes[0][axis + 1] - value
   ));
+  // A skewed tetrahedral cell has a tangential centroid-to-face-centroid
+  // offset. A linear field with its exact face value must retain its exact
+  // gradient after the no-slip correction; a normal-only secant does not.
+  const skewedNormal: [number, number, number] = [0, -1, 0];
+  const skewedCenter: [number, number, number] = [0.3, 0.5, 0.4];
+  const skewedGradient: [number, number, number] = [2, 3, 4];
+  const skewedOwnerVelocity = skewedGradient.reduce((sum, value, axis) =>
+    sum + value * skewedCenter[axis], 0);
+  const skewedWall = assembleTetraViscousFaceFluxes3D({
+    faces: [{
+      ownerCell: 0, neighborCell: null, boundaryName: 'skewed-wall',
+      centerM: [0, 0, 0], outwardNormal: skewedNormal, areaM2: 1,
+    }],
+  } as unknown as import('./gmshFluidMesh').GmshFiniteVolumeTopology,
+  [{ densityKgM3: 1, velocityMps: [skewedOwnerVelocity, 0, 0], pressurePa: 101325 }],
+  [{
+    velocityGradientPerS: [skewedGradient, [0, 0, 0], [0, 0, 0]],
+    temperatureGradientKPerM: [0, 0, 0],
+  }], transport, {
+    wallBoundaryNames: ['skewed-wall'],
+    cellCentersM: [skewedCenter],
+  });
+  const skewedExpectedTraction = transport.dynamicViscosityPaS * (
+    skewedGradient[0] * skewedNormal[0] +
+    skewedGradient[1] * skewedNormal[1] +
+    skewedGradient[2] * skewedNormal[2]
+  );
+  const skewedWallTractionError = Math.abs(
+    skewedWall.integratedFaceFluxes[0][1] - skewedExpectedTraction
+  );
   const checks = [
     { name: 'Interior viscous face contributes equal and opposite cell residuals', passed: equalOppositeError < 1e-12, value: equalOppositeError, limit: 1e-12 },
     { name: 'Unspecified outlet viscous boundary flux is not fabricated', passed: openBoundaryFluxMagnitude === 0, value: openBoundaryFluxMagnitude, limit: 0 },
     { name: 'Integrated viscous face flux is finite and nonzero for the shear fixture', passed: assembled.integratedFaceFluxes[0].every(Number.isFinite) && Math.abs(assembled.integratedFaceFluxes[0][1]) > 0, value: Math.abs(assembled.integratedFaceFluxes[0][1]), limit: 0 },
     { name: 'Wall face applies exact owner-to-wall no-slip normal velocity gradient', passed: wallNormalShearError < 1e-12, value: wallNormalShearError, limit: 1e-12 },
     { name: 'Rotated moving wall applies the full no-slip viscous stress tensor', passed: rotatedWallStressError < 1e-12, value: rotatedWallStressError, limit: 1e-12 },
+    { name: 'Skewed wall correction accounts for tangential centroid-to-face offset', passed: skewedWallTractionError < 1e-12, value: skewedWallTractionError, limit: 1e-12 },
   ];
   return { passed: checks.every(check => check.passed), checks };
 }
