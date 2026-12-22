@@ -405,7 +405,7 @@ export default function FluidVolumeSolverPanel({ ambientPressureKPa }: { ambient
     setRecoveredDuctRun(null);
     const previousRun = readStoredDuctBenchmarkRun();
     const canResumePreviousRun = previousRun?.status === 'interrupted' && previousRun.buildId === DUCT_WORKER_BUILD_ID;
-    const startedAt = canResumePreviousRun ? previousRun.startedAt : new Date().toISOString();
+    let startedAt = canResumePreviousRun ? previousRun.startedAt : new Date().toISOString();
     let resumeCheckpoint: StoredDuctSolverCheckpoint | null = null;
     if (canResumePreviousRun) {
       resumeCheckpoint = await readDuctSolverCheckpoint(startedAt, DUCT_WORKER_BUILD_ID);
@@ -413,9 +413,18 @@ export default function FluidVolumeSolverPanel({ ambientPressureKPa }: { ambient
     // The panel may have unmounted while IndexedDB was being read. Do not
     // create a worker or update component state for an obsolete launch.
     if (runGeneration !== ductRunGenerationRef.current) return;
-    let lastProgress: DuctBenchmarkProgress = canResumePreviousRun && previousRun.progress
-      ? previousRun.progress
-      : { phase: 'Starting benchmark', timeS: 0, finalTimeS: 0.002, steps: 0, maximumSteps: 200000 };
+    // Never present old progress as if it were being resumed when no compatible
+    // solver-state checkpoint survived. Give the fresh attempt a new run ID too,
+    // so stale records from the interrupted attempt cannot be selected later.
+    if (canResumePreviousRun && !resumeCheckpoint) startedAt = new Date().toISOString();
+    const lastProgress: DuctBenchmarkProgress = resumeCheckpoint && previousRun.progress
+      ? { ...previousRun.progress, phase: 'Restoring saved solver stage · ' + resumeCheckpoint.stageId }
+      : {
+          phase: canResumePreviousRun
+            ? 'No compatible solver checkpoint found · restarting from the beginning'
+            : 'Starting benchmark',
+          timeS: 0, finalTimeS: 0.002, steps: 0, maximumSteps: 200000,
+        };
     let lastPersistedAt = Date.now();
     let lastPersistedSteps = 0;
     const activeRun: StoredDuctBenchmarkRun = { status: 'running', buildId: DUCT_WORKER_BUILD_ID, startedAt, updatedAt: startedAt, progress: lastProgress };
