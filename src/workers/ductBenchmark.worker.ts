@@ -1,7 +1,7 @@
 import { validateTetraRectangularDuctPressureDrop3D } from '../physics/rectangularDuctSolverBenchmark3D';
 import type { TransientTetraEulerCheckpoint } from '../physics/transientTetraEuler';
 
-const WORKER_BUILD_ID = '26fbf5f1-duct-stage-resume-v1';
+const WORKER_BUILD_ID = 'f35d66a0-sample-preserving-resume-v2';
 const FINAL_TIME_S = 0.002;
 
 const workerScope = self as unknown as {
