@@ -320,7 +320,6 @@ export function diagnoseRectangularDuctGradientStencil3D(cellsPerAxis: number): 
   let correctedInteriorFaceErrorSquared = 0;
   let interiorFaceReferenceSquared = 0;
   let maximumInteriorFaceViscousFluxErrorPa = 0;
-  const interiorFaceTransport = { dynamicViscosityPaS: viscosityPaS, thermalConductivityWPerMK: 0 };
   for (const face of topology.faces) {
     if (face.neighborCell === null || face.centerM[0] < 0.1 * lengthM || face.centerM[0] > 0.9 * lengthM) continue;
     const owner = face.ownerCell, neighbor = face.neighborCell;
