@@ -161,6 +161,10 @@ export function diagnoseRectangularDuctGradientStencil3D(cellsPerAxis: number): 
   wallZFaceViscousDivergenceErrorRelativeL2: number;
   crossSectionYFaceViscousDivergenceErrorRelativeL2: number;
   crossSectionZFaceViscousDivergenceErrorRelativeL2: number;
+  wallYFaceTractionRelativeL2Error: number;
+  wallZFaceTractionRelativeL2Error: number;
+  interiorYFaceTractionRelativeL2Error: number;
+  interiorZFaceTractionRelativeL2Error: number;
   weightingRelativeL2Errors: { distanceWeightPower: number; oneRing: number; twoRing: number; threeRing: number }[];
 } {
   if (!Number.isInteger(cellsPerAxis) || cellsPerAxis < 2 || cellsPerAxis > 12) {
@@ -418,6 +422,35 @@ export function diagnoseRectangularDuctGradientStencil3D(cellsPerAxis: number): 
   const productionWallViscousTractionRelativeL2Error = Math.sqrt(
     productionWallTractionErrorSquared / productionWallTractionReferenceSquared,
   );
+  const directionalTraction = {
+    wallY: { error: 0, reference: 0 },
+    wallZ: { error: 0, reference: 0 },
+    interiorY: { error: 0, reference: 0 },
+    interiorZ: { error: 0, reference: 0 },
+  };
+  for (let faceIndex = 0; faceIndex < topology.faces.length; faceIndex++) {
+    const face = topology.faces[faceIndex];
+    const isWall = face.neighborCell === null && face.boundaryName === 'wall';
+    const isInteriorCrossSection = face.neighborCell !== null &&
+      Math.abs(face.outwardNormal[0]) < 0.9 &&
+      face.centerM[0] >= 0.1 * lengthM && face.centerM[0] <= 0.9 * lengthM;
+    if (!isWall && !isInteriorCrossSection) continue;
+    const axis = Math.abs(face.outwardNormal[1]) >= Math.abs(face.outwardNormal[2]) ? 'Y' : 'Z';
+    const group = isWall ? (axis === 'Y' ? directionalTraction.wallY : directionalTraction.wallZ)
+      : (axis === 'Y' ? directionalTraction.interiorY : directionalTraction.interiorZ);
+    const exactY = derivativeAt(face.centerM[1], face.centerM[2], 'y');
+    const exactZ = derivativeAt(face.centerM[1], face.centerM[2], 'z');
+    const exactTraction = viscosityPaS * (
+      exactY * face.outwardNormal[1] + exactZ * face.outwardNormal[2]
+    );
+    const productionTraction = assembledViscous.integratedFaceFluxes[faceIndex][1] / face.areaM2;
+    group.error += face.areaM2 * (productionTraction - exactTraction) ** 2;
+    group.reference += face.areaM2 * exactTraction ** 2;
+  }
+  const directionalTractionError = (group: { error: number; reference: number }) => {
+    if (!(group.reference > 0)) throw new Error('Directional face-traction diagnostic has no physical reference area.');
+    return Math.sqrt(group.error / group.reference);
+  };
   // Fully developed manufactured flow has no axial velocity gradient, so
   // the x-momentum traction on an x-normal interior face is exactly zero.
   // Measure the production assembler's axial-face traction separately: this
@@ -566,6 +599,10 @@ export function diagnoseRectangularDuctGradientStencil3D(cellsPerAxis: number): 
     wallZFaceViscousDivergenceErrorRelativeL2,
     crossSectionYFaceViscousDivergenceErrorRelativeL2,
     crossSectionZFaceViscousDivergenceErrorRelativeL2,
+    wallYFaceTractionRelativeL2Error: directionalTractionError(directionalTraction.wallY),
+    wallZFaceTractionRelativeL2Error: directionalTractionError(directionalTraction.wallZ),
+    interiorYFaceTractionRelativeL2Error: directionalTractionError(directionalTraction.interiorY),
+    interiorZFaceTractionRelativeL2Error: directionalTractionError(directionalTraction.interiorZ),
     weightingRelativeL2Errors: powers.map((distanceWeightPower, index) => ({
       distanceWeightPower,
       oneRing: relativeErrors[index][0],
