@@ -128,23 +128,44 @@ export default function FluidVolumeSolverPanel({ ambientPressureKPa }: { ambient
   const ductRunStartingRef = useRef(false);
   const ductRunGenerationRef = useRef(0);
   const expansionWorkerRef = useRef<Worker | null>(null);
-  useEffect(() => () => {
-    // If this panel is conditionally removed while its worker is running,
-    // preserve the last checkpoint and stop the orphaned worker explicitly.
-    const activeRun = activeDuctRunRef.current;
-    if (ductWorkerRef.current && activeRun) {
+  useEffect(() => {
+    // pagehide is the last reliable lifecycle signal for a normal reload or
+    // navigation. Persist the interrupted state before the document is torn
+    // down; the next mount can then select the matching IndexedDB checkpoint.
+    const interruptBeforePageHide = (event: PageTransitionEvent) => {
+      if (event.persisted) return; // Keep a bfcache-preserved page and worker intact.
+      const activeRun = activeDuctRunRef.current;
+      if (!ductWorkerRef.current || !activeRun) return;
       ductWorkerRef.current.terminate();
       ductWorkerRef.current = null;
+      activeDuctRunRef.current = null;
       saveStoredDuctBenchmarkRun({
         ...activeRun,
         status: 'interrupted',
         updatedAt: new Date().toISOString(),
-        error: 'Benchmark panel unmounted while the worker was running.',
+        error: 'Page unloaded while the benchmark worker was running.',
       });
-    }
-    activeDuctRunRef.current = null;
-    ductRunStartingRef.current = false;
-    ductRunGenerationRef.current += 1;
+    };
+    window.addEventListener('pagehide', interruptBeforePageHide);
+    return () => {
+      window.removeEventListener('pagehide', interruptBeforePageHide);
+      // If this panel is conditionally removed while its worker is running,
+      // preserve the last checkpoint and stop the orphaned worker explicitly.
+      const activeRun = activeDuctRunRef.current;
+      if (ductWorkerRef.current && activeRun) {
+        ductWorkerRef.current.terminate();
+        ductWorkerRef.current = null;
+        saveStoredDuctBenchmarkRun({
+          ...activeRun,
+          status: 'interrupted',
+          updatedAt: new Date().toISOString(),
+          error: 'Benchmark panel unmounted while the worker was running.',
+        });
+      }
+      activeDuctRunRef.current = null;
+      ductRunStartingRef.current = false;
+      ductRunGenerationRef.current += 1;
+    };
   }, []);
   const [fileName, setFileName] = useState('');
   const [nativeMesh, setNativeMesh] = useState<GmshFluidMesh | null>(null);
