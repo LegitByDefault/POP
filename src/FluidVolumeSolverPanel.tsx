@@ -27,7 +27,7 @@ type LengthUnit = 'm' | 'cm' | 'mm';
 const scaleForUnit: Record<LengthUnit, number> = { m: 1, cm: 0.01, mm: 0.001 };
 const format = (value: number, digits = 5) => value.toLocaleString(undefined, { maximumFractionDigits: digits });
 const DUCT_BENCHMARK_STORAGE_KEY = 'pop.duct-benchmark.last-run.v1';
-const DUCT_WORKER_BUILD_ID = '26fbf5f1-duct-stage-resume-v1';
+const DUCT_WORKER_BUILD_ID = 'f35d66a0-sample-preserving-resume-v2';
 type StoredDuctBenchmarkRun = {
   status: 'running' | 'completed' | 'failed' | 'cancelled' | 'interrupted';
   buildId: string;
