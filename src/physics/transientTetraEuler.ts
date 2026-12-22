@@ -39,6 +39,28 @@ export type TransientTetraEulerOptions = {
   sampleTimesS?: number[];
   /** Receives cell-centred states at each requested sample time. */
   onStateSample?: (sample: { timeS: number; cellStates: EulerPrimitive3D[] }) => void;
+  /** Resume from a validated step-boundary checkpoint. Initial states still define the run's original mass/energy reference. */
+  resumeFrom?: TransientTetraEulerCheckpoint;
+  /** Emits a complete solver checkpoint after each progress interval and at completion. */
+  onCheckpoint?: (checkpoint: TransientTetraEulerCheckpoint) => void;
+};
+export type TransientTetraEulerCheckpoint = {
+  /** Current physical state at a completed SSP-RK2 step boundary. */
+  timeS: number;
+  steps: number;
+  cellStates: EulerPrimitive3D[];
+  nextSampleIndex: number;
+  netBoundaryMassOutflowKg: number;
+  netBoundaryEnergyOutflowJ: number;
+  integratedBoundaryEnergyOutflowJ: Record<string, number>;
+  integratedBoundaryPressureWorkJ: Record<string, number>;
+  integratedBoundaryAdvectedInternalEnergyJ: Record<string, number>;
+  integratedBoundaryAdvectedKineticEnergyJ: Record<string, number>;
+  integratedBoundaryVolumeFluxM3: Record<string, number>;
+  integratedBoundaryMassOutflowKg: Record<string, number>;
+  maximumWaveSpeedMps: number;
+  maximumViscousMomentumFluxMagnitude: number;
+  minimumViscousTimeStepS: number;
 };
 export type TransientTetraEulerResult = {
   cellStates: EulerPrimitive3D[];
@@ -655,6 +677,53 @@ export function solveTransientTetraEuler(
   const integratedBoundaryAdvectedKineticEnergy = new Map<string, number>();
   const integratedBoundaryVolumeFlux = new Map<string, number>();
   const integratedBoundaryMassOutflow = new Map<string, number>();
+  if (input.resumeFrom) {
+    const checkpoint = input.resumeFrom;
+    const finiteRecord = (record: Record<string, number>) =>
+      record !== null && typeof record === 'object' &&
+      Object.values(record).every(Number.isFinite);
+    if (!Number.isFinite(checkpoint.timeS) || checkpoint.timeS < 0 ||
+        checkpoint.timeS >= input.finalTimeS ||
+        !Number.isInteger(checkpoint.steps) || checkpoint.steps < 0 ||
+        checkpoint.steps >= maximumSteps ||
+        !Number.isInteger(checkpoint.nextSampleIndex) || checkpoint.nextSampleIndex < 0 ||
+        checkpoint.nextSampleIndex > sampleTimes.length ||
+        !Array.isArray(checkpoint.cellStates) || checkpoint.cellStates.length !== states.length ||
+        !Number.isFinite(checkpoint.netBoundaryMassOutflowKg) ||
+        !Number.isFinite(checkpoint.netBoundaryEnergyOutflowJ) ||
+        !finiteRecord(checkpoint.integratedBoundaryEnergyOutflowJ) ||
+        !finiteRecord(checkpoint.integratedBoundaryPressureWorkJ) ||
+        !finiteRecord(checkpoint.integratedBoundaryAdvectedInternalEnergyJ) ||
+        !finiteRecord(checkpoint.integratedBoundaryAdvectedKineticEnergyJ) ||
+        !finiteRecord(checkpoint.integratedBoundaryVolumeFluxM3) ||
+        !finiteRecord(checkpoint.integratedBoundaryMassOutflowKg) ||
+        !Number.isFinite(checkpoint.maximumWaveSpeedMps) ||
+        !Number.isFinite(checkpoint.maximumViscousMomentumFluxMagnitude) ||
+        !Number.isFinite(checkpoint.minimumViscousTimeStepS) ||
+        checkpoint.cellStates.some(state => {
+          try { primitiveToConserved3D(state, gamma); return false; } catch { return true; }
+        })) {
+      throw new Error('Transient tetrahedral checkpoint is malformed or incompatible with this run.');
+    }
+    if (checkpoint.nextSampleIndex > 0 &&
+        sampleTimes[checkpoint.nextSampleIndex - 1] > checkpoint.timeS + 1e-12 * Math.max(1, input.finalTimeS)) {
+      throw new Error('Transient tetrahedral checkpoint sample index is ahead of its saved simulation time.');
+    }
+    states = checkpoint.cellStates.map(cloneState);
+    time = checkpoint.timeS;
+    steps = checkpoint.steps;
+    nextSampleIndex = checkpoint.nextSampleIndex;
+    netBoundaryMassOutflow = checkpoint.netBoundaryMassOutflowKg;
+    netBoundaryEnergyOutflow = checkpoint.netBoundaryEnergyOutflowJ;
+    const restoreMap = (target: Map<string, number>, source: Record<string, number>) =>
+      Object.entries(source).forEach(([name, value]) => target.set(name, value));
+    restoreMap(integratedBoundaryEnergyOutflow, checkpoint.integratedBoundaryEnergyOutflowJ);
+    restoreMap(integratedBoundaryPressureWork, checkpoint.integratedBoundaryPressureWorkJ);
+    restoreMap(integratedBoundaryAdvectedInternalEnergy, checkpoint.integratedBoundaryAdvectedInternalEnergyJ);
+    restoreMap(integratedBoundaryAdvectedKineticEnergy, checkpoint.integratedBoundaryAdvectedKineticEnergyJ);
+    restoreMap(integratedBoundaryVolumeFlux, checkpoint.integratedBoundaryVolumeFluxM3);
+    restoreMap(integratedBoundaryMassOutflow, checkpoint.integratedBoundaryMassOutflowKg);
+  }
   const boundaryGeometry = new Map<string, { areaM2: number; faceCount: number }>();
   for (const face of topology.faces) {
     if (face.neighborCell !== null) continue;
@@ -664,9 +733,9 @@ export function solveTransientTetraEuler(
     geometry.faceCount++;
     boundaryGeometry.set(name, geometry);
   }
-  let maximumWaveSpeedMps = 0;
-  let maximumViscousMomentumFluxMagnitude = 0;
-  let minimumViscousTimeStepS = Number.POSITIVE_INFINITY;
+  let maximumWaveSpeedMps = input.resumeFrom?.maximumWaveSpeedMps ?? 0;
+  let maximumViscousMomentumFluxMagnitude = input.resumeFrom?.maximumViscousMomentumFluxMagnitude ?? 0;
+  let minimumViscousTimeStepS = input.resumeFrom?.minimumViscousTimeStepS ?? Number.POSITIVE_INFINITY;
   const residualOptions = {
     gamma, boundaryModes: input.boundaryModes, boundaryStates: input.boundaryStates,
     boundaryPressuresPa: input.boundaryPressuresPa, boundaryReservoirs: input.boundaryReservoirs,
@@ -760,8 +829,20 @@ export function solveTransientTetraEuler(
       });
     }
     if (steps > maximumSteps) throw new Error('Transient 3D Euler solver exceeded its configured step limit.');
-    if (input.onProgress && (steps % 100 === 0 || time >= input.finalTimeS)) {
-      input.onProgress({ timeS: time, finalTimeS: input.finalTimeS, steps, maximumSteps });
+    if (steps % 100 === 0 || time >= input.finalTimeS) {
+      input.onProgress?.({ timeS: time, finalTimeS: input.finalTimeS, steps, maximumSteps });
+      input.onCheckpoint?.({
+        timeS: time, steps, cellStates: states.map(cloneState), nextSampleIndex,
+        netBoundaryMassOutflowKg: netBoundaryMassOutflow,
+        netBoundaryEnergyOutflowJ: netBoundaryEnergyOutflow,
+        integratedBoundaryEnergyOutflowJ: Object.fromEntries(integratedBoundaryEnergyOutflow),
+        integratedBoundaryPressureWorkJ: Object.fromEntries(integratedBoundaryPressureWork),
+        integratedBoundaryAdvectedInternalEnergyJ: Object.fromEntries(integratedBoundaryAdvectedInternalEnergy),
+        integratedBoundaryAdvectedKineticEnergyJ: Object.fromEntries(integratedBoundaryAdvectedKineticEnergy),
+        integratedBoundaryVolumeFluxM3: Object.fromEntries(integratedBoundaryVolumeFlux),
+        integratedBoundaryMassOutflowKg: Object.fromEntries(integratedBoundaryMassOutflow),
+        maximumWaveSpeedMps, maximumViscousMomentumFluxMagnitude, minimumViscousTimeStepS,
+      });
     }
   }
 
