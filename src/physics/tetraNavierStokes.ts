@@ -349,30 +349,46 @@ export function validateTetraCellGradientStencils3D(): {
     tetrahedra: [
       { nodeIds: [1, 2, 3, 4] as [number, number, number, number], volumeM3: 1 / 6 },
       { nodeIds: [2, 3, 4, 5] as [number, number, number, number], volumeM3: 1 / 6 },
+      { nodeIds: [2, 4, 5, 6] as [number, number, number, number], volumeM3: 1 / 6 },
     ],
     nodes: [
       { id: 1, x: 0, y: 0, z: 0 }, { id: 2, x: 1, y: 0, z: 0 },
       { id: 3, x: 0, y: 1, z: 0 }, { id: 4, x: 0, y: 0, z: 1 },
-      { id: 5, x: 1, y: 1, z: 1 },
+      { id: 5, x: 1, y: 1, z: 1 }, { id: 6, x: 2, y: 2, z: 2 },
     ],
   } as import('./gmshFluidMesh').MetricGmshFluidMesh;
   const topology = {
-    faces: [{ ownerCell: 0, neighborCell: 1 }],
-    cellFaceIndices: [[0], [0]],
+    faces: [
+      { ownerCell: 0, neighborCell: 1 },
+      { ownerCell: 1, neighborCell: 2 },
+    ],
+    cellFaceIndices: [[0], [0, 1], [1]],
   } as unknown as import('./gmshFluidMesh').GmshFiniteVolumeTopology;
   const states: EulerPrimitive3D[] = [
     { densityKgM3: 1, velocityMps: [1, 0, 0], pressurePa: 100000 },
     { densityKgM3: 1, velocityMps: [2, 0, 0], pressurePa: 100000 },
+    { densityKgM3: 1, velocityMps: [3, 0, 0], pressurePa: 100000 },
   ];
   const stencils = buildTetraCellGradientStencils3D(mesh, topology, states);
+  const twoRingStencils = buildTetraCellGradientStencils3D(mesh, topology, states, 2);
   const centerError = Math.hypot(...stencils[0].centerM.map((value, axis) => value - [0.25, 0.25, 0.25][axis]));
   const reciprocal = stencils[0].neighborCellIndices[0] === 1 &&
-    stencils[1].neighborCellIndices[0] === 0 &&
+    stencils[1].neighborCellIndices.includes(0) &&
     stencils[0].samples[0].state === states[1] &&
-    stencils[1].samples[0].state === states[0];
+    stencils[1].samples.some(sample => sample.state === states[0]);
+  const ringSelection = stencils[0].neighborCellIndices.length === 1 &&
+    twoRingStencils[0].neighborCellIndices.length === 2 &&
+    twoRingStencils[0].neighborCellIndices.includes(1) &&
+    twoRingStencils[0].neighborCellIndices.includes(2);
+  const invalidRingCountRejected = (() => {
+    try { buildTetraCellGradientStencils3D(mesh, topology, states, 4); return false; }
+    catch { return true; }
+  })();
   const checks = [
     { name: 'Cell centres are calculated from the four SI mesh vertices', passed: centerError < 1e-14, value: centerError, limit: 1e-14 },
     { name: 'Interior face adjacency creates reciprocal neighbor-state samples', passed: reciprocal, value: reciprocal ? 0 : 1, limit: 0 },
+    { name: 'Two-ring stencils include second-hop cells without changing one-ring defaults', passed: ringSelection, value: ringSelection ? 0 : 1, limit: 0 },
+    { name: 'Unsupported gradient-stencil ring counts are rejected', passed: invalidRingCountRejected, value: invalidRingCountRejected ? 0 : 1, limit: 0 },
   ];
   return { passed: checks.every(check => check.passed), checks };
 }
