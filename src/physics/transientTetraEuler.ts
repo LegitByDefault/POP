@@ -1136,6 +1136,23 @@ export function validateTransientTetraEuler(): { passed: boolean; checks: { name
         Math.abs(resumedCheckpointRun.energyBalanceErrorJ - uninterruptedCheckpointRun.energyBalanceErrorJ),
       )
     : Number.POSITIVE_INFINITY;
+  const boundaryRecordDifference = (left: Record<string, number>, right: Record<string, number>) => {
+    const keys = new Set([...Object.keys(left), ...Object.keys(right)]);
+    return Math.max(0, ...[...keys].map(key => Math.abs((left[key] ?? 0) - (right[key] ?? 0))));
+  };
+  const checkpointBoundaryBudgetError = resumedCheckpointRun
+    ? Math.max(
+        boundaryRecordDifference(resumedCheckpointRun.boundaryEnergyOutflowJ, uninterruptedCheckpointRun.boundaryEnergyOutflowJ),
+        boundaryRecordDifference(resumedCheckpointRun.boundaryPressureWorkJ, uninterruptedCheckpointRun.boundaryPressureWorkJ),
+        boundaryRecordDifference(resumedCheckpointRun.boundaryAdvectedInternalEnergyJ, uninterruptedCheckpointRun.boundaryAdvectedInternalEnergyJ),
+        boundaryRecordDifference(resumedCheckpointRun.boundaryAdvectedKineticEnergyJ, uninterruptedCheckpointRun.boundaryAdvectedKineticEnergyJ),
+        boundaryRecordDifference(resumedCheckpointRun.boundaryVolumeFluxM3, uninterruptedCheckpointRun.boundaryVolumeFluxM3),
+        boundaryRecordDifference(
+          Object.fromEntries(Object.entries(resumedCheckpointRun.boundaryMassFlow).map(([name, flow]) => [name, flow.netMassOutflowKg])),
+          Object.fromEntries(Object.entries(uninterruptedCheckpointRun.boundaryMassFlow).map(([name, flow]) => [name, flow.netMassOutflowKg])),
+        ),
+      )
+    : Number.POSITIVE_INFINITY;
   const viscousEquilibrium = solveTransientTetraEuler(mesh, topology, [initial], {
     finalTimeS: 1e-5,
     // Explicit zero-gradient samples on the open faces complete this
@@ -1253,6 +1270,7 @@ export function validateTransientTetraEuler(): { passed: boolean; checks: { name
     { name: 'Uniform transmissive flow is preserved', passed: uniformDrift < 1e-8, value: uniformDrift, limit: 1e-8 },
     { name: 'Transient solver resumes from a complete step-boundary checkpoint with uninterrupted-run equivalence', passed: checkpointCapture.value !== null && resumedCheckpointRun !== null && checkpointResumeError < 1e-12, value: checkpointResumeError, limit: 1e-12 },
     { name: 'Transient solver restores all previously emitted sample states after checkpoint resume', passed: checkpointSampleResumeError < 1e-12, value: checkpointSampleResumeError, limit: 1e-12 },
+    { name: 'Transient solver restores every integrated boundary budget after checkpoint resume', passed: checkpointBoundaryBudgetError < 1e-12, value: checkpointBoundaryBudgetError, limit: 1e-12 },
     { name: 'Closed-wall mass is conserved', passed: Math.abs(closed.massChangeKg) < 1e-12, value: Math.abs(closed.massChangeKg), limit: 1e-12 },
     { name: 'Closed-wall total energy is conserved', passed: Math.abs(closed.energyBalanceErrorJ) < 1e-10 && Math.abs(closed.finalTotalEnergyJ - closed.initialTotalEnergyJ) < 1e-10, value: Math.abs(closed.energyBalanceErrorJ), limit: 1e-10 },
     { name: 'Integrated boundary mass balance closes', passed: Math.abs(closed.massBalanceErrorKg) < 1e-12, value: Math.abs(closed.massBalanceErrorKg), limit: 1e-12 },
