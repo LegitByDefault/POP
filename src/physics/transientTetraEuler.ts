@@ -11,6 +11,7 @@ import {
   primitiveToConserved3D,
   rusanovEulerFlux3D,
   slau2EulerFlux3D,
+  physicalNormalFlux3D,
   validateSlau2EulerFlux3D,
   type EulerConserved3D,
   type EulerPrimitive3D,
@@ -330,12 +331,16 @@ function residuals(
           )) + Math.sqrt(options.gamma * left.pressurePa / left.densityKgM3),
         }
       : pressureBoundaryPa !== undefined
-        ? slau2EulerFlux3D(
-            left,
-            pressureBoundaryState!,
-            face.outwardNormal,
-            options.gamma,
-          )
+        ? {
+            // The characteristic reconstruction already supplies the boundary
+            // face state. Applying SLAU2 here adds a second low-Mach pressure-
+            // diffusion mass term on top of that characteristic velocity.
+            // Evaluate the physical Euler flux of the reconstructed face state.
+            flux: physicalNormalFlux3D(pressureBoundaryState!, face.outwardNormal, options.gamma),
+            maximumWaveSpeedMps: Math.abs(pressureBoundaryState!.velocityMps.reduce(
+              (sum, value, axis) => sum + value * face.outwardNormal[axis], 0,
+            )) + Math.sqrt(options.gamma * pressureBoundaryState!.pressurePa / pressureBoundaryState!.densityKgM3),
+          }
         : rusanovEulerFlux3D(left, right!, face.outwardNormal, options.gamma);
     maxWave = Math.max(maxWave, evaluated.maximumWaveSpeedMps);
     const integrated = evaluated.flux.map(value => value * face.areaM2) as EulerConserved3D;
@@ -1016,12 +1021,15 @@ export function validateTransientTetraEuler(): { passed: boolean; checks: { name
   const drivenOutletState = subsonicPressureBoundaryState3D(
     pressureBoundaryInterior, [1, 0, 0], 99900,
   );
-  const drivenInletFlux = slau2EulerFlux3D(
+  const drivenInletFlux = physicalNormalFlux3D(drivenInletState, [-1, 0, 0], DEFAULT_GAMMA)[0];
+  const drivenOutletFlux = physicalNormalFlux3D(drivenOutletState, [1, 0, 0], DEFAULT_GAMMA)[0];
+  const drivenInletSlau2Flux = slau2EulerFlux3D(
     pressureBoundaryInterior, drivenInletState, [-1, 0, 0], DEFAULT_GAMMA,
   ).flux[0];
-  const drivenOutletFlux = slau2EulerFlux3D(
-    pressureBoundaryInterior, drivenOutletState, [1, 0, 0], DEFAULT_GAMMA,
-  ).flux[0];
+  const characteristicBoundaryFluxError = Math.max(
+    Math.abs(drivenInletFlux - drivenInletState.densityKgM3 * drivenInletState.velocityMps[0] * -1),
+    Math.abs(drivenOutletFlux - drivenOutletState.densityKgM3 * drivenOutletState.velocityMps[0]),
+  );
   const drivenBoundaryMach = Math.max(
     Math.hypot(...drivenInletState.velocityMps) /
       Math.sqrt(DEFAULT_GAMMA * drivenInletState.pressurePa / drivenInletState.densityKgM3),
@@ -1037,6 +1045,7 @@ export function validateTransientTetraEuler(): { passed: boolean; checks: { name
     { name: 'Equal interior and boundary pressure preserve the exact stationary state', passed: equalPressureBoundaryError < 1e-10, value: equalPressureBoundaryError, limit: 1e-10 },
     { name: 'Higher inlet pressure drives subsonic inward mass flux', passed: drivenInletFlux < 0 && drivenBoundaryMach < 1, value: drivenInletFlux, limit: 0 },
     { name: 'Lower outlet pressure drives subsonic outward mass flux', passed: drivenOutletFlux > 0 && drivenBoundaryMach < 1, value: drivenOutletFlux, limit: 0 },
+    { name: 'Characteristic pressure boundaries use physical face-state mass flux without a second SLAU2 pressure-diffusion term', passed: characteristicBoundaryFluxError < 1e-12 && Math.abs(drivenInletSlau2Flux - drivenInletFlux) > Math.abs(drivenInletFlux) * 0.1, value: characteristicBoundaryFluxError, limit: 1e-12 },
     { name: 'Pressure-boundary reconstruction preserves tangential velocity', passed: Math.hypot(drivenInletState.velocityMps[1], drivenInletState.velocityMps[2]) < 1e-12, value: Math.hypot(drivenInletState.velocityMps[1], drivenInletState.velocityMps[2]), limit: 1e-12 },
     { name: 'Slip-wall flux is impermeable and applies pressure-only traction without a velocity-dependent acoustic penalty', passed: exactSlipWallFluxError < 1e-10, value: exactSlipWallFluxError, limit: 1e-10 },
     { name: 'Time integration reaches the requested physical time', passed: Math.abs(closed.timeS - 1e-4) < 1e-15 && closed.steps > 0, value: closed.timeS, limit: 1e-4 },
