@@ -141,7 +141,9 @@ export function diagnoseRectangularDuctGradientStencil3D(cellsPerAxis: number): 
   threeRingRelativeL2Error: number;
   maximumAbsoluteErrorPerS: number;
   wallNormalGradientRelativeL2Error: number;
+  reconstructedWallNormalGradientRelativeL2Error: number;
   maximumWallNormalGradientErrorPerS: number;
+  maximumReconstructedWallNormalGradientErrorPerS: number;
   weightingRelativeL2Errors: { distanceWeightPower: number; oneRing: number; twoRing: number; threeRing: number }[];
 } {
   if (!Number.isInteger(cellsPerAxis) || cellsPerAxis < 2 || cellsPerAxis > 12) {
@@ -272,7 +274,9 @@ export function diagnoseRectangularDuctGradientStencil3D(cellsPerAxis: number): 
     return (evaluate(h) - evaluate(-h)) / (2 * h);
   };
   const wallNormalErrorSquared = { error: 0, reference: 0 };
+  const reconstructedWallNormalErrorSquared = { error: 0, reference: 0 };
   let maximumWallNormalGradientErrorPerS = 0;
+  let maximumReconstructedWallNormalGradientErrorPerS = 0;
   for (const face of topology.faces) {
     if (face.neighborCell !== null || face.boundaryName !== 'wall') continue;
     const center = stencils[face.ownerCell].centerM;
@@ -287,10 +291,20 @@ export function diagnoseRectangularDuctGradientStencil3D(cellsPerAxis: number): 
     // This is the exact production wall correction: no-slip face value
     // minus owner-cell value divided by the normal centroid-to-face distance.
     const productionNormal = -states[face.ownerCell].velocityMps[0] / distance;
+    const rawGradient = reconstructPrimitiveGradients3D(
+      center, states[face.ownerCell], stencils[face.ownerCell].samples,
+    ).velocityGradientPerS[0];
+    const reconstructedNormal = rawGradient[1] * face.outwardNormal[1] + rawGradient[2] * face.outwardNormal[2];
     const error = productionNormal - exactNormal;
+    const reconstructedError = reconstructedNormal - exactNormal;
     wallNormalErrorSquared.error += face.areaM2 * error ** 2;
+    reconstructedWallNormalErrorSquared.error += face.areaM2 * reconstructedError ** 2;
     wallNormalErrorSquared.reference += face.areaM2 * exactNormal ** 2;
+    reconstructedWallNormalErrorSquared.reference += face.areaM2 * exactNormal ** 2;
     maximumWallNormalGradientErrorPerS = Math.max(maximumWallNormalGradientErrorPerS, Math.abs(error));
+    maximumReconstructedWallNormalGradientErrorPerS = Math.max(
+      maximumReconstructedWallNormalGradientErrorPerS, Math.abs(reconstructedError),
+    );
   }
   if (!(wallNormalErrorSquared.reference > 0)) {
     throw new Error('Wall-normal diagnostic did not produce a non-empty wall comparison.');
@@ -306,7 +320,11 @@ export function diagnoseRectangularDuctGradientStencil3D(cellsPerAxis: number): 
     wallNormalGradientRelativeL2Error: Math.sqrt(
       wallNormalErrorSquared.error / wallNormalErrorSquared.reference,
     ),
+    reconstructedWallNormalGradientRelativeL2Error: Math.sqrt(
+      reconstructedWallNormalErrorSquared.error / reconstructedWallNormalErrorSquared.reference,
+    ),
     maximumWallNormalGradientErrorPerS,
+    maximumReconstructedWallNormalGradientErrorPerS,
     weightingRelativeL2Errors: powers.map((distanceWeightPower, index) => ({
       distanceWeightPower,
       oneRing: relativeErrors[index][0],
