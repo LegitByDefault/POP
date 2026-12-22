@@ -175,6 +175,42 @@ function saveDuctSolverCheckpoint(record: StoredDuctSolverCheckpoint): Promise<b
   });
 }
 
+function isValidDuctSolverCheckpoint(checkpoint: unknown): checkpoint is TransientTetraEulerCheckpoint {
+  if (!checkpoint || typeof checkpoint !== 'object') return false;
+  const value = checkpoint as TransientTetraEulerCheckpoint;
+  const validState = (state: unknown) => {
+    if (!state || typeof state !== 'object') return false;
+    const primitive = state as TransientTetraEulerCheckpoint['cellStates'][number];
+    return isFiniteNumber(primitive.densityKgM3) && primitive.densityKgM3 > 0 &&
+      isFiniteNumber(primitive.pressurePa) && primitive.pressurePa > 0 &&
+      Array.isArray(primitive.velocityMps) && primitive.velocityMps.length === 3 &&
+      primitive.velocityMps.every(isFiniteNumber);
+  };
+  const validRecord = (record: unknown) => !!record && typeof record === 'object' &&
+    Object.values(record).every(isFiniteNumber);
+  return typeof value.runSignature === 'string' && value.runSignature.length >= 3 &&
+    isFiniteNumber(value.timeS) && value.timeS >= 0 &&
+    Number.isInteger(value.steps) && value.steps >= 0 &&
+    Array.isArray(value.cellStates) && value.cellStates.length > 0 &&
+    value.cellStates.every(validState) &&
+    Number.isInteger(value.nextSampleIndex) && value.nextSampleIndex >= 0 &&
+    Array.isArray(value.completedSamples) && value.completedSamples.length === value.nextSampleIndex &&
+    value.completedSamples.every(sample => !!sample && isFiniteNumber(sample.timeS) &&
+      Array.isArray(sample.cellStates) && sample.cellStates.length === value.cellStates.length &&
+      sample.cellStates.every(validState)) &&
+    isFiniteNumber(value.netBoundaryMassOutflowKg) &&
+    isFiniteNumber(value.netBoundaryEnergyOutflowJ) &&
+    validRecord(value.integratedBoundaryEnergyOutflowJ) &&
+    validRecord(value.integratedBoundaryPressureWorkJ) &&
+    validRecord(value.integratedBoundaryAdvectedInternalEnergyJ) &&
+    validRecord(value.integratedBoundaryAdvectedKineticEnergyJ) &&
+    validRecord(value.integratedBoundaryVolumeFluxM3) &&
+    validRecord(value.integratedBoundaryMassOutflowKg) &&
+    isFiniteNumber(value.maximumWaveSpeedMps) && value.maximumWaveSpeedMps >= 0 &&
+    isFiniteNumber(value.maximumViscousMomentumFluxMagnitude) && value.maximumViscousMomentumFluxMagnitude >= 0 &&
+    (isFiniteNumber(value.minimumViscousTimeStepS) && value.minimumViscousTimeStepS > 0 ||
+      value.minimumViscousTimeStepS === Number.POSITIVE_INFINITY);
+}
 function readDuctSolverCheckpoint(startedAt: string, buildId: string): Promise<StoredDuctSolverCheckpoint | null> {
   return new Promise(resolve => {
     try {
@@ -193,13 +229,7 @@ function readDuctSolverCheckpoint(startedAt: string, buildId: string): Promise<S
                 typeof record.stageId === 'string' &&
                 ['mesh-2', 'mesh-4', 'mesh-6', 'timestep-0.18', 'timestep-0.09', 'timestep-0.045', 'timestep-0.0225'].includes(record.stageId) &&
                 typeof record.savedAt === 'string' &&
-                record.checkpoint && typeof record.checkpoint.runSignature === 'string' &&
-                Number.isFinite(record.checkpoint.timeS) &&
-                Number.isInteger(record.checkpoint.steps) && record.checkpoint.steps >= 0 &&
-                Array.isArray(record.checkpoint.cellStates) &&
-                Array.isArray(record.checkpoint.completedSamples) &&
-                Number.isInteger(record.checkpoint.nextSampleIndex) &&
-                record.checkpoint.completedSamples.length === record.checkpoint.nextSampleIndex)
+                isValidDuctSolverCheckpoint(record.checkpoint))
               .sort((a, b) => b.savedAt.localeCompare(a.savedAt));
             db.close();
             resolve(matches[0] ?? null);
@@ -464,6 +494,11 @@ export default function FluidVolumeSolverPanel({ ambientPressureKPa }: { ambient
           setError(failure);
           setDuctBenchmarkProgress(null);
           finish();
+          return;
+        }
+        const allowedStages = ['mesh-2', 'mesh-4', 'mesh-6', 'timestep-0.18', 'timestep-0.09', 'timestep-0.045', 'timestep-0.0225'];
+        if (!allowedStages.includes(message.stageId) || !isValidDuctSolverCheckpoint(message.checkpoint)) {
+          setRecoveryStorageWarning(true);
           return;
         }
         void saveDuctSolverCheckpoint({
@@ -809,7 +844,7 @@ export default function FluidVolumeSolverPanel({ ambientPressureKPa }: { ambient
     </>}
     <button onClick={runDuctReferenceValidation}>Run analytical 3D rectangular-duct reference checks</button>
     <button onClick={runDuctSolver3DValidation} disabled={ductBenchmarkRunning}>{recoveredDuctRun?.status === 'interrupted' && recoveredDuctRun.buildId === DUCT_WORKER_BUILD_ID ? 'Resume pressure-driven 3D tetrahedral duct benchmark' : 'Run pressure-driven 3D tetrahedral duct benchmark'}</button>
-    {recoveryStorageWarning && <p role="alert">Browser storage is unavailable or full. The benchmark will continue, but its progress and result cannot be guaranteed to survive a page reload. Keep this page open until it finishes.</p>}
+    {recoveryStorageWarning && <p role="alert">Browser storage is unavailable, full, or rejected a checkpoint. The benchmark will continue, but its latest solver state may not survive a page reload. Keep this page open until it finishes.</p>}
     {recoveredDuctRun && <>
       <div className="metric"><span>Previous 3D duct benchmark</span><b>{recoveredDuctRun.status === 'interrupted' ? 'INTERRUPTED · no completed result was saved' : recoveredDuctRun.status === 'cancelled' ? 'CANCELLED · no completed result was saved' : 'FAILED · no completed result was saved'}</b></div>
       <p className="subtle">{recoveredDuctRun.status === 'interrupted' ? 'The previous page session ended while this worker run was marked active.' : recoveredDuctRun.status === 'cancelled' ? 'The previous worker run was cancelled before producing a completed result.' : 'The previous worker run reported an error before producing a completed result.'} Last saved progress: {recoveredDuctRun.progress?.phase ?? 'before worker progress'} at {format(recoveredDuctRun.progress?.steps ?? 0, 0)} steps and {format((recoveredDuctRun.progress?.timeS ?? 0) * 1000, 5)} ms simulated time. {recoveredDuctRun.error ? 'Error: ' + recoveredDuctRun.error + ' ' : ''}When you start the benchmark again, the app will look for a compatible saved solver-stage checkpoint and continue from it if one is available; if not, it will start that benchmark from the beginning. Earlier stages may need to be recomputed. Worker build: {recoveredDuctRun.buildId}{recoveredDuctRun.buildId !== DUCT_WORKER_BUILD_ID ? ' (different from the currently loaded app; retained for diagnosis)' : ''}. Started: {new Date(recoveredDuctRun.startedAt).toLocaleString()}.</p>
