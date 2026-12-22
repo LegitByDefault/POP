@@ -16,6 +16,8 @@ try {
       diagnostic.twoRingRelativeL2Error,
       diagnostic.threeRingRelativeL2Error,
       diagnostic.maximumAbsoluteErrorPerS,
+      diagnostic.wallNormalGradientRelativeL2Error,
+      diagnostic.maximumWallNormalGradientErrorPerS,
       ...diagnostic.weightingRelativeL2Errors.flatMap(item => [item.oneRing, item.twoRing, item.threeRing]),
     ].every(Number.isFinite);
     process.stdout.write(
