@@ -15,6 +15,19 @@ export type StoredDuctSolverCheckpoint = {
   checkpoint: TransientTetraEulerCheckpoint;
 };
 
+function isValidStoredCheckpointRecord(value: unknown): value is StoredDuctSolverCheckpoint {
+  if (!value || typeof value !== 'object') return false;
+  const record = value as Partial<StoredDuctSolverCheckpoint>;
+  const startedAtMs = typeof record.startedAt === 'string' ? Date.parse(record.startedAt) : NaN;
+  const savedAtMs = typeof record.savedAt === 'string' ? Date.parse(record.savedAt) : NaN;
+  return typeof record.buildId === 'string' && record.buildId.trim().length > 0 &&
+    record.buildId.length <= 256 &&
+    typeof record.stageId === 'string' &&
+    DUCT_SOLVER_CHECKPOINT_STAGES.includes(record.stageId as typeof DUCT_SOLVER_CHECKPOINT_STAGES[number]) &&
+    Number.isFinite(startedAtMs) && Number.isFinite(savedAtMs) && savedAtMs >= startedAtMs &&
+    isValidDuctSolverCheckpoint(record.checkpoint);
+}
+
 function isFiniteNumber(value: unknown): value is number {
   return typeof value === 'number' && Number.isFinite(value);
 }
@@ -62,8 +75,7 @@ export function saveDuctSolverCheckpoint(
 ): Promise<boolean> {
   return new Promise(resolve => {
     try {
-      if (!factory || !isValidDuctSolverCheckpoint(record.checkpoint) ||
-          !DUCT_SOLVER_CHECKPOINT_STAGES.includes(record.stageId as typeof DUCT_SOLVER_CHECKPOINT_STAGES[number])) {
+      if (!factory || !isValidStoredCheckpointRecord(record)) {
         resolve(false);
         return;
       }
@@ -135,11 +147,8 @@ export function readDuctSolverCheckpoint(
           const getRequest = transaction.objectStore(DUCT_SOLVER_CHECKPOINT_STORE).getAll();
           getRequest.onsuccess = () => {
             const matches = (getRequest.result as StoredDuctSolverCheckpoint[])
-              .filter(record => record && record.startedAt === startedAt && record.buildId === buildId &&
-                typeof record.stageId === 'string' &&
-                DUCT_SOLVER_CHECKPOINT_STAGES.includes(record.stageId as typeof DUCT_SOLVER_CHECKPOINT_STAGES[number]) &&
-                typeof record.savedAt === 'string' &&
-                isValidDuctSolverCheckpoint(record.checkpoint))
+              .filter(record => isValidStoredCheckpointRecord(record) &&
+                record.startedAt === startedAt && record.buildId === buildId)
               .sort((a, b) => b.savedAt.localeCompare(a.savedAt));
             db.close();
             resolve({ checkpoint: matches[0] ?? null, accessible: true });
