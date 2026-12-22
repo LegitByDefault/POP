@@ -1087,17 +1087,20 @@ export function validateTransientTetraEuler(): { passed: boolean; checks: { name
   );
   const checkpointOptions = {
     finalTimeS: 1e-4, cfl: 1e-4, maximumSteps: 10000,
+    sampleTimesS: [1e-6, 2e-6, 3e-6, 1e-4],
     boundaryModes: { inlet: 'transmissive' as const, outlet: 'transmissive' as const, wall: 'transmissive' as const },
   };
+  const uninterruptedSamples: { timeS: number; cellStates: EulerPrimitive3D[] }[] = [];
   const uninterruptedCheckpointRun = solveTransientTetraEuler(mesh, topology, [{
     densityKgM3: 1.2, velocityMps: [3, -2, 1], pressurePa: 101325,
-  }], checkpointOptions);
+  }], { ...checkpointOptions, onStateSample: sample => uninterruptedSamples.push(sample) });
   const checkpointCapture: { value: TransientTetraEulerCheckpoint | null } = { value: null };
   try {
     solveTransientTetraEuler(mesh, topology, [{
       densityKgM3: 1.2, velocityMps: [3, -2, 1], pressurePa: 101325,
     }], {
       ...checkpointOptions,
+      onStateSample: () => {},
       onCheckpoint: checkpoint => {
         checkpointCapture.value = checkpoint;
         throw new Error('Intentional checkpoint regression interruption.');
@@ -1106,11 +1109,20 @@ export function validateTransientTetraEuler(): { passed: boolean; checks: { name
   } catch (error) {
     if (!(error instanceof Error) || error.message !== 'Intentional checkpoint regression interruption.') throw error;
   }
+  const resumedSamples: { timeS: number; cellStates: EulerPrimitive3D[] }[] = [];
   const resumedCheckpointRun = checkpointCapture.value
     ? solveTransientTetraEuler(mesh, topology, [{
         densityKgM3: 1.2, velocityMps: [3, -2, 1], pressurePa: 101325,
-      }], { ...checkpointOptions, resumeFrom: checkpointCapture.value })
+      }], { ...checkpointOptions, onStateSample: sample => resumedSamples.push(sample), resumeFrom: checkpointCapture.value })
     : null;
+  const checkpointSampleResumeError = resumedCheckpointRun && resumedSamples.length === uninterruptedSamples.length
+    ? Math.max(0, ...resumedSamples.flatMap((sample, index) => [
+        Math.abs(sample.timeS - uninterruptedSamples[index].timeS),
+        Math.abs(sample.cellStates[0].densityKgM3 - uninterruptedSamples[index].cellStates[0].densityKgM3),
+        Math.abs(sample.cellStates[0].pressurePa - uninterruptedSamples[index].cellStates[0].pressurePa),
+        ...sample.cellStates[0].velocityMps.map((value, axis) => Math.abs(value - uninterruptedSamples[index].cellStates[0].velocityMps[axis])),
+      ]))
+    : Number.POSITIVE_INFINITY;
   const checkpointResumeError = resumedCheckpointRun
     ? Math.max(
         Math.abs(resumedCheckpointRun.timeS - uninterruptedCheckpointRun.timeS),
@@ -1240,6 +1252,7 @@ export function validateTransientTetraEuler(): { passed: boolean; checks: { name
     { name: 'Quiescent slip-wall gas remains in equilibrium', passed: equilibriumDrift < 1e-8, value: equilibriumDrift, limit: 1e-8 },
     { name: 'Uniform transmissive flow is preserved', passed: uniformDrift < 1e-8, value: uniformDrift, limit: 1e-8 },
     { name: 'Transient solver resumes from a complete step-boundary checkpoint with uninterrupted-run equivalence', passed: checkpointCapture.value !== null && resumedCheckpointRun !== null && checkpointResumeError < 1e-12, value: checkpointResumeError, limit: 1e-12 },
+    { name: 'Transient solver restores all previously emitted sample states after checkpoint resume', passed: checkpointSampleResumeError < 1e-12, value: checkpointSampleResumeError, limit: 1e-12 },
     { name: 'Closed-wall mass is conserved', passed: Math.abs(closed.massChangeKg) < 1e-12, value: Math.abs(closed.massChangeKg), limit: 1e-12 },
     { name: 'Closed-wall total energy is conserved', passed: Math.abs(closed.energyBalanceErrorJ) < 1e-10 && Math.abs(closed.finalTotalEnergyJ - closed.initialTotalEnergyJ) < 1e-10, value: Math.abs(closed.energyBalanceErrorJ), limit: 1e-10 },
     { name: 'Integrated boundary mass balance closes', passed: Math.abs(closed.massBalanceErrorKg) < 1e-12, value: Math.abs(closed.massBalanceErrorKg), limit: 1e-12 },
