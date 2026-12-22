@@ -222,6 +222,7 @@ export default function FluidVolumeSolverPanel({ ambientPressureKPa }: { ambient
   const ductWorkerRef = useRef<Worker | null>(null);
   const activeDuctRunRef = useRef<StoredDuctBenchmarkRun | null>(null);
   const ductRunStartingRef = useRef(false);
+  const ductRunGenerationRef = useRef(0);
   const expansionWorkerRef = useRef<Worker | null>(null);
   useEffect(() => () => {
     // If this panel is conditionally removed while its worker is running,
@@ -239,6 +240,7 @@ export default function FluidVolumeSolverPanel({ ambientPressureKPa }: { ambient
     }
     activeDuctRunRef.current = null;
     ductRunStartingRef.current = false;
+    ductRunGenerationRef.current += 1;
   }, []);
   const [fileName, setFileName] = useState('');
   const [nativeMesh, setNativeMesh] = useState<GmshFluidMesh | null>(null);
@@ -361,6 +363,7 @@ export default function FluidVolumeSolverPanel({ ambientPressureKPa }: { ambient
   const runDuctSolver3DValidation = async () => {
     if (ductWorkerRef.current || ductRunStartingRef.current) return;
     ductRunStartingRef.current = true;
+    const runGeneration = ++ductRunGenerationRef.current;
     setRecoveryStorageWarning(false);
     const persistRun = (run: StoredDuctBenchmarkRun) => {
       const saved = saveStoredDuctBenchmarkRun(run);
@@ -377,6 +380,9 @@ export default function FluidVolumeSolverPanel({ ambientPressureKPa }: { ambient
     if (canResumePreviousRun) {
       resumeCheckpoint = await readDuctSolverCheckpoint(startedAt, DUCT_WORKER_BUILD_ID);
     }
+    // The panel may have unmounted while IndexedDB was being read. Do not
+    // create a worker or update component state for an obsolete launch.
+    if (runGeneration !== ductRunGenerationRef.current) return;
     let lastProgress: DuctBenchmarkProgress = canResumePreviousRun && previousRun.progress
       ? previousRun.progress
       : { phase: 'Starting benchmark', timeS: 0, finalTimeS: 0.002, steps: 0, maximumSteps: 200000 };
