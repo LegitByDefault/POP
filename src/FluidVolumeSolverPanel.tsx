@@ -264,7 +264,7 @@ export default function FluidVolumeSolverPanel({ ambientPressureKPa }: { ambient
     if (ductWorkerRef.current) return;
     setRecoveryStorageWarning(false);
     const persistRun = (run: StoredDuctBenchmarkRun) => {
-      const saved = persistRun(run);
+      const saved = saveStoredDuctBenchmarkRun(run);
       if (!saved) setRecoveryStorageWarning(true);
       return saved;
     };
