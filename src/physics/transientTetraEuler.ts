@@ -699,7 +699,7 @@ export function solveTransientTetraEuler(
         !finiteRecord(checkpoint.integratedBoundaryMassOutflowKg) ||
         !Number.isFinite(checkpoint.maximumWaveSpeedMps) ||
         !Number.isFinite(checkpoint.maximumViscousMomentumFluxMagnitude) ||
-        !Number.isFinite(checkpoint.minimumViscousTimeStepS) ||
+        !(Number.isFinite(checkpoint.minimumViscousTimeStepS) || checkpoint.minimumViscousTimeStepS === Number.POSITIVE_INFINITY) ||
         checkpoint.cellStates.some(state => {
           try { primitiveToConserved3D(state, gamma); return false; } catch { return true; }
         })) {
