@@ -25,7 +25,7 @@ const expectedStages = [
   'mesh-2', 'mesh-4', 'mesh-6',
   'timestep-0.18', 'timestep-0.09', 'timestep-0.045', 'timestep-0.0225',
 ];
-const appAllowlist = panel.match(/const allowedStages = \[([^\]]+)\]/);
+const appAllowlist = recovery.match(/export const DUCT_SOLVER_CHECKPOINT_STAGES = \[([\\s\\S]*?)\] as const/);
 if (!appAllowlist) {
   failures.push('App checkpoint-stage allowlist is missing.');
 } else {
