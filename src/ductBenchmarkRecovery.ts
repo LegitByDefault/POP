@@ -97,14 +97,21 @@ export function saveDuctSolverCheckpoint(
           const store = transaction.objectStore(DUCT_SOLVER_CHECKPOINT_STORE);
           const existingRequest = store.get(record.stageId);
           existingRequest.onsuccess = () => {
-            const existing = existingRequest.result as StoredDuctSolverCheckpoint | undefined;
+            const existingValue = existingRequest.result as unknown;
+            const existing = isValidStoredCheckpointRecord(existingValue) ? existingValue : undefined;
             const sameRun = existing?.startedAt === record.startedAt && existing?.buildId === record.buildId;
-            const existingSteps = existing?.checkpoint?.steps;
+            const existingSteps = existing?.checkpoint.steps;
             const incomingSteps = record.checkpoint.steps;
-            if (existing && typeof existing.startedAt === 'string' && existing.startedAt > record.startedAt) return;
+            const existingStartedAtMs = existing ? Date.parse(existing.startedAt) : Number.NaN;
+            const incomingStartedAtMs = Date.parse(record.startedAt);
+            const existingSavedAtMs = existing ? Date.parse(existing.savedAt) : Number.NaN;
+            const incomingSavedAtMs = Date.parse(record.savedAt);
+            // Compare parsed instants, not ISO strings: valid timestamps may
+            // carry different UTC offsets and lexical ordering is not temporal ordering.
+            if (existing && existingStartedAtMs > incomingStartedAtMs) return;
             if (sameRun && Number.isFinite(existingSteps) && existingSteps! >= incomingSteps) return;
-            if (existing && existing.startedAt === record.startedAt && !sameRun &&
-                typeof existing.savedAt === 'string' && existing.savedAt > record.savedAt) return;
+            if (existing && existingStartedAtMs === incomingStartedAtMs && !sameRun &&
+                existingSavedAtMs > incomingSavedAtMs) return;
             store.put(record);
           };
           existingRequest.onerror = () => { try { transaction.abort(); } catch { /* transaction already inactive */ } };
