@@ -140,6 +140,7 @@ export function diagnoseRectangularDuctGradientStencil3D(cellsPerAxis: number): 
   twoRingRelativeL2Error: number;
   threeRingRelativeL2Error: number;
   maximumAbsoluteErrorPerS: number;
+  weightingRelativeL2Errors: { distanceWeightPower: number; oneRing: number; twoRing: number; threeRing: number }[];
 } {
   if (!Number.isInteger(cellsPerAxis) || cellsPerAxis < 2 || cellsPerAxis > 12) {
     throw new RangeError('Stencil diagnostic requires an integer cross-section resolution from 2 to 12.');
@@ -168,10 +169,9 @@ export function diagnoseRectangularDuctGradientStencil3D(cellsPerAxis: number): 
     zeroGradientBoundaryNames: ['inlet', 'outlet'],
     thermalBoundary: { mode: 'adiabatic' },
   });
-  // Compare the production face-neighbor stencil with graph-expanded
-  // two- and three-ring alternatives. This is diagnostic only: no production
-  // solver behavior is changed until the wider stencil is shown to improve
-  // the manufactured field consistently and without boundary contamination.
+  // Compare face-neighbor, two-ring and three-ring graph stencils, and several
+  // distance-weight exponents. This is diagnostic only: production continues
+  // to use the established one-ring inverse-square weighting (power=2).
   const adjacency = mesh.tetrahedra.map(() => new Set<number>());
   for (const face of topology.faces) {
     if (face.neighborCell === null) continue;
@@ -212,9 +212,10 @@ export function diagnoseRectangularDuctGradientStencil3D(cellsPerAxis: number): 
     }));
   });
   const h = Math.min(heightM, widthM) * 1e-4;
-  const errorSquared = [0, 0, 0];
+  const powers = [0, 1, 2, 4];
+  const errorSquared = powers.map(() => [0, 0, 0]);
   const referenceSquared = [0, 0, 0];
-  const maximumAbsoluteErrorPerS = [0, 0, 0];
+  const maximumAbsoluteErrorPerS = powers.map(() => [0, 0, 0]);
   let totalVolume = 0;
   for (let index = 0; index < mesh.tetrahedra.length; index++) {
     const cell = mesh.tetrahedra[index];
@@ -235,29 +236,41 @@ export function diagnoseRectangularDuctGradientStencil3D(cellsPerAxis: number): 
       expandedSamples[index][1].samples,
     ];
     for (let variant = 0; variant < reconstructions.length; variant++) {
-      const reconstructed = reconstructPrimitiveGradients3D(
-        center, states[index], reconstructions[variant],
-      ).velocityGradientPerS[0];
-      const errorY = reconstructed[1] - exactY;
-      const errorZ = reconstructed[2] - exactZ;
-      errorSquared[variant] += cell.volumeM3 * (errorY ** 2 + errorZ ** 2);
+      for (let powerIndex = 0; powerIndex < powers.length; powerIndex++) {
+        const reconstructed = reconstructPrimitiveGradients3D(
+          center, states[index], reconstructions[variant], 287.05, powers[powerIndex],
+        ).velocityGradientPerS[0];
+        const errorY = reconstructed[1] - exactY;
+        const errorZ = reconstructed[2] - exactZ;
+        errorSquared[powerIndex][variant] += cell.volumeM3 * (errorY ** 2 + errorZ ** 2);
+        maximumAbsoluteErrorPerS[powerIndex][variant] = Math.max(
+          maximumAbsoluteErrorPerS[powerIndex][variant], Math.hypot(errorY, errorZ),
+        );
+      }
       referenceSquared[variant] += cell.volumeM3 * referenceMagnitudeSquared;
-      maximumAbsoluteErrorPerS[variant] = Math.max(
-        maximumAbsoluteErrorPerS[variant], Math.hypot(errorY, errorZ),
-      );
     }
     totalVolume += cell.volumeM3;
   }
   if (!(totalVolume > 0) || referenceSquared.some(value => !(value > 0))) {
     throw new Error('Stencil diagnostic did not produce a non-empty physical comparison region.');
   }
+  const relativeErrors = errorSquared.map(row =>
+    row.map((value, variant) => Math.sqrt(value / referenceSquared[variant])),
+  );
+  const productionPowerIndex = powers.indexOf(2);
   return {
     cellsPerAxis,
     tetrahedra: mesh.tetrahedra.length,
-    relativeL2Error: Math.sqrt(errorSquared[0] / referenceSquared[0]),
-    twoRingRelativeL2Error: Math.sqrt(errorSquared[1] / referenceSquared[1]),
-    threeRingRelativeL2Error: Math.sqrt(errorSquared[2] / referenceSquared[2]),
-    maximumAbsoluteErrorPerS: Math.max(...maximumAbsoluteErrorPerS),
+    relativeL2Error: relativeErrors[productionPowerIndex][0],
+    twoRingRelativeL2Error: relativeErrors[productionPowerIndex][1],
+    threeRingRelativeL2Error: relativeErrors[productionPowerIndex][2],
+    maximumAbsoluteErrorPerS: maximumAbsoluteErrorPerS[productionPowerIndex][0],
+    weightingRelativeL2Errors: powers.map((distanceWeightPower, index) => ({
+      distanceWeightPower,
+      oneRing: relativeErrors[index][0],
+      twoRing: relativeErrors[index][1],
+      threeRing: relativeErrors[index][2],
+    })),
   };
 }
 
