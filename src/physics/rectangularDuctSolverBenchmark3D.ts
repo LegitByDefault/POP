@@ -820,3 +820,4 @@ export function validateTetraRectangularDuctPressureDrop3D(
     { name: 'Outlet-flow history includes all four exact sample times and agrees with the final-state flux', passed: meshRuns.every(run => run.sampledOutletFlowM3PerS.length === 4 && run.sampleFlowConsistencyRelativeError <= 1e-8), value: Math.max(...meshRuns.map(run => run.sampleFlowConsistencyRelativeError)), limit: 1e-8 },
   ];
   return { passed: checks.every(check=>check.passed), meshRuns, timeStepRuns, checks };
+}
