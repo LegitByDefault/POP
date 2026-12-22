@@ -1,10 +1,11 @@
 import { readFile } from 'node:fs/promises';
 
-const [panel, worker, benchmark, solver] = await Promise.all([
+const [panel, worker, benchmark, solver, recovery] = await Promise.all([
   readFile('src/FluidVolumeSolverPanel.tsx', 'utf8'),
   readFile('src/workers/ductBenchmark.worker.ts', 'utf8'),
   readFile('src/physics/rectangularDuctSolverBenchmark3D.ts', 'utf8'),
   readFile('src/physics/transientTetraEuler.ts', 'utf8'),
+  readFile('src/ductBenchmarkRecovery.ts', 'utf8'),
 ]);
 
 const failures = [];
@@ -53,13 +54,13 @@ requireSource(worker, 'request.resume,',
   'Duct worker does not forward the requested checkpoint to the benchmark.');
 requireSource(worker, 'type: \'checkpoint\', buildId: WORKER_BUILD_ID, stageId, checkpoint',
   'Duct worker does not send stage-tagged checkpoints with worker provenance.');
-requireSource(panel, 'store.put(record)',
+requireSource(recovery, 'store.put(record)',
   'App does not persist solver checkpoints to IndexedDB.');
-requireSource(panel, '.objectStore(DUCT_SOLVER_CHECKPOINT_STORE).getAll()',
+requireSource(recovery, '.objectStore(DUCT_SOLVER_CHECKPOINT_STORE).getAll()',
   'App does not read saved solver checkpoints from IndexedDB.');
 requireSource(panel, 'resume: resumeCheckpoint ? { stageId: resumeCheckpoint.stageId, checkpoint: resumeCheckpoint.checkpoint } : undefined',
   'App does not pass the selected saved checkpoint back to the worker.');
-requireSource(panel, 'record.startedAt === startedAt && record.buildId === buildId',
+requireSource(recovery, 'record.startedAt === startedAt && record.buildId === buildId',
   'App does not bind a stored checkpoint to the interrupted run and worker build.');
 requireSource(solver, 'checkpoint.runSignature !== runSignature',
   'Solver does not reject checkpoints whose mesh/configuration signature differs.');
@@ -75,11 +76,11 @@ requireSource(panel, "error: 'Benchmark panel unmounted while the worker was run
   'Panel unmount does not persist an interrupted-run record.');
 requireSource(panel, "window.addEventListener('beforeunload', warnBeforeLeaving)",
   'The app does not warn before leaving while the long benchmark is running.');
-requireSource(panel, 'transaction.oncomplete = () => { db.close(); resolve(true); }',
+requireSource(recovery, 'transaction.oncomplete = () => { db.close(); resolve(true); }',
   'Checkpoint persistence does not wait for the IndexedDB transaction to commit.');
-requireSource(panel, 'if (sameRun && Number.isFinite(existingSteps) && existingSteps! >= incomingSteps) return;',
+requireSource(recovery, 'if (sameRun && Number.isFinite(existingSteps) && existingSteps! >= incomingSteps) return;',
   'Checkpoint persistence does not prevent older same-run steps replacing newer data.');
-requireSource(panel, 'if (openWasBlocked) { db.close(); return; }',
+requireSource(recovery, 'if (openWasBlocked) { db.close(); return; }',
   'A late IndexedDB open after an onblocked event can leak a connection or perform an unreported write.');
 requireSource(panel, "message.type === 'ready'",
   'The app does not verify the worker ready handshake before accepting checkpoint traffic.');
