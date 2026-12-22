@@ -201,7 +201,7 @@ export function diagnoseRectangularDuctGradientStencil3D(cellsPerAxis: number): 
         points.reduce((sum, point) => sum + (axis === 0 ? point.x : axis === 1 ? point.y : point.z), 0) / 4
       ) as [number, number, number];
     };
-    return [1, 2].map(ringCount => ({
+    return [2, 3].map(ringCount => ({
       samples: [
         ...stencil.samples,
         ...byRing.slice(0, ringCount - 1).flat().map(index => ({
