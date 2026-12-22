@@ -76,6 +76,10 @@ requireSource(panel, "error: 'Benchmark panel unmounted while the worker was run
   'Panel unmount does not persist an interrupted-run record.');
 requireSource(panel, "window.addEventListener('beforeunload', warnBeforeLeaving)",
   'The app does not warn before leaving while the long benchmark is running.');
+requireSource(panel, "window.addEventListener('pagehide', interruptBeforePageHide)",
+  'A normal page unload does not persist the benchmark as interrupted before teardown.');
+requireSource(panel, "error: 'Page unloaded while the benchmark worker was running.'",
+  'Page-hide recovery does not record why the active benchmark was interrupted.');
 requireSource(recovery, 'transaction.oncomplete = () => { db.close(); resolve(true); }',
   'Checkpoint persistence does not wait for the IndexedDB transaction to commit.');
 requireSource(recovery, 'if (sameRun && Number.isFinite(existingSteps) && existingSteps! >= incomingSteps) return;',
