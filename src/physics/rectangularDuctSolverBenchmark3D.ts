@@ -137,6 +137,8 @@ export function diagnoseRectangularDuctGradientStencil3D(cellsPerAxis: number): 
   cellsPerAxis: number;
   tetrahedra: number;
   relativeL2Error: number;
+  twoRingRelativeL2Error: number;
+  threeRingRelativeL2Error: number;
   maximumAbsoluteErrorPerS: number;
 } {
   if (!Number.isInteger(cellsPerAxis) || cellsPerAxis < 2 || cellsPerAxis > 12) {
@@ -166,10 +168,53 @@ export function diagnoseRectangularDuctGradientStencil3D(cellsPerAxis: number): 
     zeroGradientBoundaryNames: ['inlet', 'outlet'],
     thermalBoundary: { mode: 'adiabatic' },
   });
+  // Compare the production face-neighbor stencil with graph-expanded
+  // two- and three-ring alternatives. This is diagnostic only: no production
+  // solver behavior is changed until the wider stencil is shown to improve
+  // the manufactured field consistently and without boundary contamination.
+  const adjacency = mesh.tetrahedra.map(() => new Set<number>());
+  for (const face of topology.faces) {
+    if (face.neighborCell === null) continue;
+    adjacency[face.ownerCell].add(face.neighborCell);
+    adjacency[face.neighborCell].add(face.ownerCell);
+  }
+  const expandedSamples = stencils.map((stencil, cellIndex) => {
+    let frontier = new Set(stencil.neighborCellIndices);
+    const visited = new Set(frontier);
+    const byRing: number[][] = [[], []];
+    for (let ring = 0; ring < 2; ring++) {
+      const next = new Set<number>();
+      for (const neighbor of frontier) {
+        for (const candidate of adjacency[neighbor]) {
+          if (candidate !== cellIndex && !visited.has(candidate)) {
+            visited.add(candidate);
+            next.add(candidate);
+            byRing[ring].push(candidate);
+          }
+        }
+      }
+      frontier = next;
+    }
+    const position = (index: number): [number, number, number] => {
+      const points = mesh.tetrahedra[index].nodeIds.map(id => mesh.nodes[id - 1]);
+      return [0, 1, 2].map(axis =>
+        points.reduce((sum, point) => sum + (axis === 0 ? point.x : axis === 1 ? point.y : point.z), 0) / 4
+      ) as [number, number, number];
+    };
+    return [1, 2].map(ringCount => ({
+      samples: [
+        ...stencil.samples,
+        ...byRing.slice(0, ringCount - 1).flat().map(index => ({
+          positionM: position(index),
+          state: states[index],
+        })),
+      ],
+    }));
+  });
   const h = Math.min(heightM, widthM) * 1e-4;
-  let errorSquared = 0;
-  let referenceSquared = 0;
-  let maximumAbsoluteErrorPerS = 0;
+  const errorSquared = [0, 0, 0];
+  const referenceSquared = [0, 0, 0];
+  const maximumAbsoluteErrorPerS = [0, 0, 0];
   let totalVolume = 0;
   for (let index = 0; index < mesh.tetrahedra.length; index++) {
     const cell = mesh.tetrahedra[index];
@@ -183,24 +228,36 @@ export function diagnoseRectangularDuctGradientStencil3D(cellsPerAxis: number): 
       evaluateRectangularDuctVelocityMps(center[1], center[2] + h, input, pressureDropPa) -
       evaluateRectangularDuctVelocityMps(center[1], center[2] - h, input, pressureDropPa)
     ) / (2 * h);
-    const reconstructed = reconstructPrimitiveGradients3D(
-      center, states[index], stencils[index].samples,
-    ).velocityGradientPerS[0];
-    const errorY = reconstructed[1] - exactY;
-    const errorZ = reconstructed[2] - exactZ;
-    errorSquared += cell.volumeM3 * (errorY ** 2 + errorZ ** 2);
-    referenceSquared += cell.volumeM3 * (exactY ** 2 + exactZ ** 2);
+    const referenceMagnitudeSquared = exactY ** 2 + exactZ ** 2;
+    const reconstructions = [
+      stencils[index].samples,
+      expandedSamples[index][0].samples,
+      expandedSamples[index][1].samples,
+    ];
+    for (let variant = 0; variant < reconstructions.length; variant++) {
+      const reconstructed = reconstructPrimitiveGradients3D(
+        center, states[index], reconstructions[variant],
+      ).velocityGradientPerS[0];
+      const errorY = reconstructed[1] - exactY;
+      const errorZ = reconstructed[2] - exactZ;
+      errorSquared[variant] += cell.volumeM3 * (errorY ** 2 + errorZ ** 2);
+      referenceSquared[variant] += cell.volumeM3 * referenceMagnitudeSquared;
+      maximumAbsoluteErrorPerS[variant] = Math.max(
+        maximumAbsoluteErrorPerS[variant], Math.hypot(errorY, errorZ),
+      );
+    }
     totalVolume += cell.volumeM3;
-    maximumAbsoluteErrorPerS = Math.max(maximumAbsoluteErrorPerS, Math.hypot(errorY, errorZ));
   }
-  if (!(totalVolume > 0) || !(referenceSquared > 0)) {
+  if (!(totalVolume > 0) || referenceSquared.some(value => !(value > 0))) {
     throw new Error('Stencil diagnostic did not produce a non-empty physical comparison region.');
   }
   return {
     cellsPerAxis,
     tetrahedra: mesh.tetrahedra.length,
-    relativeL2Error: Math.sqrt(errorSquared / referenceSquared),
-    maximumAbsoluteErrorPerS,
+    relativeL2Error: Math.sqrt(errorSquared[0] / referenceSquared[0]),
+    twoRingRelativeL2Error: Math.sqrt(errorSquared[1] / referenceSquared[1]),
+    threeRingRelativeL2Error: Math.sqrt(errorSquared[2] / referenceSquared[2]),
+    maximumAbsoluteErrorPerS: Math.max(...maximumAbsoluteErrorPerS),
   };
 }
 
