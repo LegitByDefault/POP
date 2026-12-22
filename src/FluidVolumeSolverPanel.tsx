@@ -421,8 +421,14 @@ export default function FluidVolumeSolverPanel({ ambientPressureKPa }: { ambient
     // solver-state checkpoint survived. Give the fresh attempt a new run ID too,
     // so stale records from the interrupted attempt cannot be selected later.
     if (canResumePreviousRun && !resumeCheckpoint) startedAt = new Date().toISOString();
-    let lastProgress: DuctBenchmarkProgress = resumeCheckpoint && previousRun?.progress
-      ? { ...previousRun.progress, phase: 'Restoring saved solver stage · ' + resumeCheckpoint.stageId }
+    let lastProgress: DuctBenchmarkProgress = resumeCheckpoint
+      ? {
+          phase: 'Restoring saved solver stage · ' + resumeCheckpoint.stageId,
+          timeS: resumeCheckpoint.checkpoint.timeS,
+          finalTimeS: 0.002,
+          steps: resumeCheckpoint.checkpoint.steps,
+          maximumSteps: 200000,
+        }
       : {
           phase: canResumePreviousRun
             ? 'No compatible solver checkpoint found · restarting from the beginning'
