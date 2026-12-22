@@ -123,6 +123,87 @@ function fitPressureDropPa(mesh: MetricGmshFluidMesh, states: EulerPrimitive3D[]
   return -numerator / denominator * lengthM;
 }
 
+/**
+ * Fast manufactured-solution probe for the tetrahedral velocity-gradient
+ * reconstruction used by the viscous operator. It bypasses time integration:
+ * exact fully-developed duct velocities are sampled at cell centroids, wall
+ * ghost states are built by the production stencil builder, and the recovered
+ * cross-sectional gradients are compared with the analytical derivatives.
+ *
+ * This separates mesh/stencil reconstruction error from errors in the
+ * transiently evolved velocity field without running the multi-hour benchmark.
+ */
+export function diagnoseRectangularDuctGradientStencil3D(cellsPerAxis: number): {
+  cellsPerAxis: number;
+  tetrahedra: number;
+  relativeL2Error: number;
+  maximumAbsoluteErrorPerS: number;
+} {
+  if (!Number.isInteger(cellsPerAxis) || cellsPerAxis < 2 || cellsPerAxis > 12) {
+    throw new RangeError('Stencil diagnostic requires an integer cross-section resolution from 2 to 12.');
+  }
+  const lengthM = 0.05, widthM = 0.02, heightM = 0.01;
+  const pressureDropPa = 100, viscosityPaS = 1;
+  const mesh = makeDuctMesh(cellsPerAxis);
+  const topology = buildGmshFiniteVolumeTopology(mesh);
+  const input = {
+    lengthM, widthM, heightM, dynamicViscosityPaS: viscosityPaS,
+    volumetricFlowM3PerS: 1,
+  };
+  const states = mesh.tetrahedra.map(cell => {
+    const points = cell.nodeIds.map(id => mesh.nodes[id - 1]);
+    const y = points.reduce((sum, point) => sum + point.y, 0) / 4;
+    const z = points.reduce((sum, point) => sum + point.z, 0) / 4;
+    const velocity = evaluateRectangularDuctVelocityMps(y, z, input, pressureDropPa);
+    return {
+      densityKgM3: 1.2,
+      pressurePa: 101325,
+      velocityMps: [velocity, 0, 0] as [number, number, number],
+    };
+  });
+  const stencils = buildTetraWallGradientStencils3D(mesh, topology, states, {
+    wallBoundaryNames: ['wall'],
+    zeroGradientBoundaryNames: ['inlet', 'outlet'],
+    thermalBoundary: { mode: 'adiabatic' },
+  });
+  const h = Math.min(heightM, widthM) * 1e-4;
+  let errorSquared = 0;
+  let referenceSquared = 0;
+  let maximumAbsoluteErrorPerS = 0;
+  let totalVolume = 0;
+  for (let index = 0; index < mesh.tetrahedra.length; index++) {
+    const cell = mesh.tetrahedra[index];
+    const center = stencils[index].centerM;
+    if (center[0] < 0.1 * lengthM || center[0] > 0.9 * lengthM) continue;
+    const exactY = (
+      evaluateRectangularDuctVelocityMps(center[1] + h, center[2], input, pressureDropPa) -
+      evaluateRectangularDuctVelocityMps(center[1] - h, center[2], input, pressureDropPa)
+    ) / (2 * h);
+    const exactZ = (
+      evaluateRectangularDuctVelocityMps(center[1], center[2] + h, input, pressureDropPa) -
+      evaluateRectangularDuctVelocityMps(center[1], center[2] - h, input, pressureDropPa)
+    ) / (2 * h);
+    const reconstructed = reconstructPrimitiveGradients3D(
+      center, states[index], stencils[index].samples,
+    ).velocityGradientPerS[0];
+    const errorY = reconstructed[1] - exactY;
+    const errorZ = reconstructed[2] - exactZ;
+    errorSquared += cell.volumeM3 * (errorY ** 2 + errorZ ** 2);
+    referenceSquared += cell.volumeM3 * (exactY ** 2 + exactZ ** 2);
+    totalVolume += cell.volumeM3;
+    maximumAbsoluteErrorPerS = Math.max(maximumAbsoluteErrorPerS, Math.hypot(errorY, errorZ));
+  }
+  if (!(totalVolume > 0) || !(referenceSquared > 0)) {
+    throw new Error('Stencil diagnostic did not produce a non-empty physical comparison region.');
+  }
+  return {
+    cellsPerAxis,
+    tetrahedra: mesh.tetrahedra.length,
+    relativeL2Error: Math.sqrt(errorSquared / referenceSquared),
+    maximumAbsoluteErrorPerS,
+  };
+}
+
 export type DuctBenchmarkProgress = {
   phase: string;
   timeS: number;
