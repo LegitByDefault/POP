@@ -1,12 +1,17 @@
 import { readFile } from 'node:fs/promises';
 
-const [panel, worker, benchmark] = await Promise.all([
+const [panel, worker, benchmark, solver] = await Promise.all([
   readFile('src/FluidVolumeSolverPanel.tsx', 'utf8'),
   readFile('src/workers/ductBenchmark.worker.ts', 'utf8'),
   readFile('src/physics/rectangularDuctSolverBenchmark3D.ts', 'utf8'),
+  readFile('src/physics/transientTetraEuler.ts', 'utf8'),
 ]);
 
 const failures = [];
+const requireSource = (source, needle, message) => {
+  if (!source.includes(needle)) failures.push(message);
+};
+
 const appBuild = panel.match(/const DUCT_WORKER_BUILD_ID = '([^']+)'/);
 const workerBuild = worker.match(/const WORKER_BUILD_ID = '([^']+)'/);
 if (!appBuild || !workerBuild) {
@@ -32,22 +37,37 @@ if (!appAllowlist) {
   }
 }
 
-if (!benchmark.includes('onSolverCheckpoint?.(`mesh-${cellsPerAxis}`, checkpoint)')) {
-  failures.push('Mesh solver stages are not tagged using the expected mesh stage IDs.');
-}
-if (!benchmark.includes('const timeStepCfls = [0.18, 0.09, 0.045, 0.0225]')) {
-  failures.push('Time-step refinement CFL stages changed without updating the recovery contract.');
-}
-if (!benchmark.includes('onSolverCheckpoint?.(`timestep-${cfl}`, checkpoint)')) {
-  failures.push('Time-step solver stages are not tagged using the expected timestep stage IDs.');
-}
-if (!benchmark.includes('resumeFrom: resume?.stageId === `mesh-${cellsPerAxis}` ? resume.checkpoint : undefined')) {
-  failures.push('Mesh stage does not restore its matching checkpoint.');
-}
-if (!benchmark.includes('resumeFrom: resume?.stageId === `timestep-${cfl}` ? resume.checkpoint : undefined')) {
-  failures.push('Time-step stage does not restore its matching checkpoint.');
-}
+requireSource(benchmark, 'onSolverCheckpoint?.(`mesh-${cellsPerAxis}`, checkpoint)',
+  'Mesh solver stages are not tagged using the expected mesh stage IDs.');
+requireSource(benchmark, 'const timeStepCfls = [0.18, 0.09, 0.045, 0.0225]',
+  'Time-step refinement CFL stages changed without updating the recovery contract.');
+requireSource(benchmark, 'onSolverCheckpoint?.(`timestep-${cfl}`, checkpoint)',
+  'Time-step solver stages are not tagged using the expected timestep stage IDs.');
+requireSource(benchmark, 'resumeFrom: resume?.stageId === `mesh-${cellsPerAxis}` ? resume.checkpoint : undefined',
+  'Mesh stage does not restore its matching checkpoint.');
+requireSource(benchmark, 'resumeFrom: resume?.stageId === `timestep-${cfl}` ? resume.checkpoint : undefined',
+  'Time-step stage does not restore its matching checkpoint.');
+
+// Check the complete hand-off, not just agreement between stage-name strings.
+requireSource(worker, 'request.resume,',
+  'Duct worker does not forward the requested checkpoint to the benchmark.');
+requireSource(worker, 'type: \'checkpoint\', buildId: WORKER_BUILD_ID, stageId, checkpoint',
+  'Duct worker does not send stage-tagged checkpoints with worker provenance.');
+requireSource(panel, 'store.put(record)',
+  'App does not persist solver checkpoints to IndexedDB.');
+requireSource(panel, '.objectStore(DUCT_SOLVER_CHECKPOINT_STORE).getAll()',
+  'App does not read saved solver checkpoints from IndexedDB.');
+requireSource(panel, 'resume: resumeCheckpoint ? { stageId: resumeCheckpoint.stageId, checkpoint: resumeCheckpoint.checkpoint } : undefined',
+  'App does not pass the selected saved checkpoint back to the worker.');
+requireSource(panel, 'record.startedAt === startedAt && record.buildId === buildId',
+  'App does not bind a stored checkpoint to the interrupted run and worker build.');
+requireSource(solver, 'checkpoint.runSignature !== runSignature',
+  'Solver does not reject checkpoints whose mesh/configuration signature differs.');
+requireSource(solver, 'checkpoint.completedSamples.length !== checkpoint.nextSampleIndex',
+  'Solver does not validate restored sample progress.');
+requireSource(solver, 'integratedBoundaryMassOutflow, checkpoint.integratedBoundaryMassOutflowKg',
+  'Solver does not restore the integrated boundary mass budget.');
 
 for (const failure of failures) process.stderr.write(`[FAIL] ${failure}\n`);
 if (failures.length) process.exitCode = 1;
-else process.stdout.write(`Duct recovery contract: PASS · worker provenance and ${expectedStages.length} stage IDs agree.\n`);
+else process.stdout.write(`Duct recovery contract: PASS · worker provenance, ${expectedStages.length} stage IDs, IndexedDB hand-off, and solver restore guards agree.\n`);
