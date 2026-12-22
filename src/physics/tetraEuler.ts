@@ -28,7 +28,7 @@ export function primitiveToConserved3D(state: EulerPrimitive3D, gamma = GAS_GAMM
   return [state.densityKgM3, state.densityKgM3 * u, state.densityKgM3 * v, state.densityKgM3 * w, energy];
 }
 
-function physicalNormalFlux(state: EulerPrimitive3D, normal: [number, number, number], gamma: number): EulerConserved3D {
+export function physicalNormalFlux3D(state: EulerPrimitive3D, normal: [number, number, number], gamma: number): EulerConserved3D {
   const [rho, mx, my, mz, energy] = primitiveToConserved3D(state, gamma);
   const un = state.velocityMps[0] * normal[0] + state.velocityMps[1] * normal[1] + state.velocityMps[2] * normal[2];
   return [
@@ -55,8 +55,8 @@ export function rusanovEulerFlux3D(
   if (Math.abs(norm - 1) > 1e-8) throw new RangeError('Face normal must be a unit vector.');
   const leftU = primitiveToConserved3D(left, gamma);
   const rightU = primitiveToConserved3D(right, gamma);
-  const leftF = physicalNormalFlux(left, normal, gamma);
-  const rightF = physicalNormalFlux(right, normal, gamma);
+  const leftF = physicalNormalFlux3D(left, normal, gamma);
+  const rightF = physicalNormalFlux3D(right, normal, gamma);
   const normalVelocity = (s: EulerPrimitive3D) => s.velocityMps.reduce((sum, value, i) => sum + value * normal[i], 0);
   const leftA = Math.sqrt(gamma * left.pressurePa / left.densityKgM3);
   const rightA = Math.sqrt(gamma * right.pressurePa / right.densityKgM3);
@@ -158,7 +158,7 @@ export function validateSlau2EulerFlux3D(): {
   };
   const normal: [number, number, number] = [0.6, 0.8, 0];
   const equal = slau2EulerFlux3D(left, right, normal);
-  const expected = physicalNormalFlux(left, normal, GAS_GAMMA);
+  const expected = physicalNormalFlux3D(left, normal, GAS_GAMMA);
   const equalStateError = Math.max(...equal.flux.map((value, i) => Math.abs(value - expected[i])));
   const forward = slau2EulerFlux3D(left, {
     densityKgM3: 1.05, pressurePa: 100900, velocityMps: [0.7, 0.1, -0.2],
