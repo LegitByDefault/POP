@@ -400,7 +400,7 @@ export default function FluidVolumeSolverPanel({ ambientPressureKPa }: { ambient
     activeDuctRunRef.current = null;
     setDuctBenchmarkRunning(false);
     setDuctBenchmarkProgress(null);
-    saveStoredDuctBenchmarkRun({
+    const recoverySaved = saveStoredDuctBenchmarkRun({
       status: 'cancelled',
       buildId: activeRun?.buildId ?? saved?.buildId ?? DUCT_WORKER_BUILD_ID,
       startedAt: activeRun?.startedAt ?? saved?.startedAt ?? new Date().toISOString(),
@@ -408,6 +408,7 @@ export default function FluidVolumeSolverPanel({ ambientPressureKPa }: { ambient
       progress: activeRun?.progress ?? saved?.progress ?? null,
       error: '3D duct benchmark cancelled.',
     });
+    if (!recoverySaved) setRecoveryStorageWarning(true);
     setError('3D duct benchmark cancelled.');
   };
 
