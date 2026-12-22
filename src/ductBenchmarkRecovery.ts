@@ -156,7 +156,7 @@ export function readDuctSolverCheckpoint(
             const matches = (getRequest.result as StoredDuctSolverCheckpoint[])
               .filter(record => isValidStoredCheckpointRecord(record) &&
                 record.startedAt === startedAt && record.buildId === buildId)
-              .sort((a, b) => b.savedAt.localeCompare(a.savedAt));
+              .sort((a, b) => Date.parse(b.savedAt) - Date.parse(a.savedAt));
             db.close();
             resolve({ checkpoint: matches[0] ?? null, accessible: true });
           };
