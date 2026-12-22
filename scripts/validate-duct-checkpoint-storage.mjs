@@ -71,6 +71,35 @@ try {
   assert.equal(isValidDuctSolverCheckpoint(malformed.checkpoint), false, 'nonphysical checkpoint state should fail validation');
   assert.equal(await saveDuctSolverCheckpoint(malformed), false, 'malformed checkpoint must not be persisted');
 
+  // Timestamp strings can be lexically ordered differently from their
+  // represented instants when UTC offsets differ. The newest real run must win.
+  const laterInstant = makeRecord(
+    '2026-12-21T10:00:00.000-05:00', 'mesh-6', 900,
+    '2026-12-21T10:00:01.000-05:00',
+  );
+  const earlierInstant = makeRecord(
+    '2026-12-21T14:00:00.000Z', 'mesh-6', 700,
+    '2026-12-21T14:00:02.000Z',
+  );
+  assert.equal(await saveDuctSolverCheckpoint(laterInstant), true, 'later offset timestamp should persist');
+  assert.equal(await saveDuctSolverCheckpoint(earlierInstant), true, 'older offset timestamp write should complete without replacing newer data');
+  const offsetOrdered = await readDuctSolverCheckpoint(laterInstant.startedAt, laterInstant.buildId);
+  assert.equal(offsetOrdered.checkpoint?.checkpoint.steps, 900, 'run ordering must compare timestamp instants rather than lexical strings');
+
+  const sameInstant = '2026-12-21T15:00:00.000Z';
+  const laterSavedAt = makeRecord(
+    sameInstant, 'timestep-0.18', 100, '2026-12-21T10:30:00.000-05:00',
+  );
+  laterSavedAt.buildId = 'offset-build-later';
+  const earlierSavedAt = makeRecord(
+    sameInstant, 'timestep-0.18', 200, '2026-12-21T15:00:02.000Z',
+  );
+  earlierSavedAt.buildId = 'offset-build-earlier';
+  assert.equal(await saveDuctSolverCheckpoint(laterSavedAt), true, 'later saved-at instant should persist');
+  assert.equal(await saveDuctSolverCheckpoint(earlierSavedAt), true, 'earlier saved-at instant must not replace later record');
+  const savedAtOrdered = await readDuctSolverCheckpoint(sameInstant, 'offset-build-later');
+  assert.equal(savedAtOrdered.checkpoint?.checkpoint.steps, 100, 'saved-at ordering must compare timestamp instants rather than lexical strings');
+
   const invalidMetadata = [
     { ...makeRecord('2026-12-21T13:00:00.000Z', 'mesh-2', 20), buildId: '   ' },
     { ...makeRecord('not-a-date', 'mesh-2', 20), savedAt: '2026-12-21T13:00:01.000Z' },
