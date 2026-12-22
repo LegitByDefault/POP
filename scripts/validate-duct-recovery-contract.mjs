@@ -68,6 +68,22 @@ requireSource(solver, 'checkpoint.completedSamples.length !== checkpoint.nextSam
 requireSource(solver, 'integratedBoundaryMassOutflow, checkpoint.integratedBoundaryMassOutflowKg',
   'Solver does not restore the integrated boundary mass budget.');
 
+
+requireSource(panel, "return saved.status === 'running' ? { ...saved, status: 'interrupted' } : saved",
+  'A persisted running record is not reclassified as interrupted after a page reload.');
+requireSource(panel, "error: 'Benchmark panel unmounted while the worker was running.'",
+  'Panel unmount does not persist an interrupted-run record.');
+requireSource(panel, "window.addEventListener('beforeunload', warnBeforeLeaving)",
+  'The app does not warn before leaving while the long benchmark is running.');
+requireSource(panel, 'transaction.oncomplete = () => { db.close(); resolve(true); }',
+  'Checkpoint persistence does not wait for the IndexedDB transaction to commit.');
+requireSource(panel, 'if (sameRun && Number.isFinite(existingSteps) && existingSteps! >= incomingSteps) return;',
+  'Checkpoint persistence does not prevent older same-run steps replacing newer data.');
+requireSource(panel, "message.type === 'ready'",
+  'The app does not verify the worker ready handshake before accepting checkpoint traffic.');
+requireSource(panel, 'verifiedWorkerHandshake = true;',
+  'The worker handshake is not used to gate checkpoint acceptance.');
+
 for (const failure of failures) process.stderr.write(`[FAIL] ${failure}\n`);
 if (failures.length) process.exitCode = 1;
 else process.stdout.write(`Duct recovery contract: PASS · worker provenance, ${expectedStages.length} stage IDs, IndexedDB hand-off, and solver restore guards agree.\n`);
