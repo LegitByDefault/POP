@@ -41,7 +41,7 @@ export type TransientTetraEulerOptions = {
   onStateSample?: (sample: { timeS: number; cellStates: EulerPrimitive3D[] }) => void;
   /** Resume from a validated step-boundary checkpoint. Initial states still define the run's original mass/energy reference. */
   resumeFrom?: TransientTetraEulerCheckpoint;
-  /** Emits a complete solver checkpoint after each progress interval and at completion. */
+  /** Emits a complete solver checkpoint at the configured checkpoint interval before final time. */
   onCheckpoint?: (checkpoint: TransientTetraEulerCheckpoint) => void;
   /** Step interval for checkpoint snapshots; defaults to 1000 to limit clone/storage overhead. */
   checkpointEverySteps?: number;
@@ -54,6 +54,8 @@ export type TransientTetraEulerCheckpoint = {
   steps: number;
   cellStates: EulerPrimitive3D[];
   nextSampleIndex: number;
+  /** Previously emitted samples, retained so a resumed caller can rebuild its diagnostics. */
+  completedSamples: { timeS: number; cellStates: EulerPrimitive3D[] }[];
   netBoundaryMassOutflowKg: number;
   netBoundaryEnergyOutflowJ: number;
   integratedBoundaryEnergyOutflowJ: Record<string, number>;
@@ -714,6 +716,7 @@ export function solveTransientTetraEuler(
     throw new RangeError('State sample times must be strictly increasing, positive, within final time, and paired with an onStateSample callback.');
   }
   let nextSampleIndex = 0;
+  const completedSamples: { timeS: number; cellStates: EulerPrimitive3D[] }[] = [];
   let time = 0;
   let steps = 0;
   let netBoundaryMassOutflow = 0;
@@ -734,8 +737,17 @@ export function solveTransientTetraEuler(
         checkpoint.timeS >= input.finalTimeS ||
         !Number.isInteger(checkpoint.steps) || checkpoint.steps < 0 ||
         checkpoint.steps >= maximumSteps ||
+        typeof checkpoint.runSignature !== 'string' || checkpoint.runSignature.length < 3 ||
+        !Array.isArray(checkpoint.completedSamples) ||
         !Number.isInteger(checkpoint.nextSampleIndex) || checkpoint.nextSampleIndex < 0 ||
         checkpoint.nextSampleIndex > sampleTimes.length ||
+        checkpoint.completedSamples.length !== checkpoint.nextSampleIndex ||
+        checkpoint.completedSamples.some((sample, index) =>
+          !sample || !Number.isFinite(sample.timeS) ||
+          Math.abs(sample.timeS - sampleTimes[index]) > 1e-12 * Math.max(1, input.finalTimeS) ||
+          !Array.isArray(sample.cellStates) || sample.cellStates.length !== states.length ||
+          sample.cellStates.some(state => { try { primitiveToConserved3D(state, gamma); return false; } catch { return true; } })
+        ) ||
         !Array.isArray(checkpoint.cellStates) || checkpoint.cellStates.length !== states.length ||
         !Number.isFinite(checkpoint.netBoundaryMassOutflowKg) ||
         !Number.isFinite(checkpoint.netBoundaryEnergyOutflowJ) ||
@@ -764,6 +776,11 @@ export function solveTransientTetraEuler(
     time = checkpoint.timeS;
     steps = checkpoint.steps;
     nextSampleIndex = checkpoint.nextSampleIndex;
+    for (const sample of checkpoint.completedSamples) {
+      const restoredSample = { timeS: sample.timeS, cellStates: sample.cellStates.map(cloneState) };
+      completedSamples.push(restoredSample);
+      input.onStateSample?.({ timeS: restoredSample.timeS, cellStates: restoredSample.cellStates.map(cloneState) });
+    }
     netBoundaryMassOutflow = checkpoint.netBoundaryMassOutflowKg;
     netBoundaryEnergyOutflow = checkpoint.netBoundaryEnergyOutflowJ;
     const restoreMap = (target: Map<string, number>, source: Record<string, number>) =>
@@ -874,16 +891,18 @@ export function solveTransientTetraEuler(
     while (nextSampleIndex < sampleTimes.length &&
       time >= sampleTimes[nextSampleIndex] - 1e-14 * Math.max(1, input.finalTimeS)) {
       const sampleTimeS = sampleTimes[nextSampleIndex++];
-      input.onStateSample?.({
-        timeS: sampleTimeS,
-        cellStates: states.map(cloneState),
-      });
+      const sample = { timeS: sampleTimeS, cellStates: states.map(cloneState) };
+      completedSamples.push(sample);
+      input.onStateSample?.({ timeS: sample.timeS, cellStates: sample.cellStates.map(cloneState) });
     }
     if (steps > maximumSteps) throw new Error('Transient 3D Euler solver exceeded its configured step limit.');
-    if (steps % checkpointEverySteps === 0 || time >= input.finalTimeS) {
+    if (steps % 100 === 0 || time >= input.finalTimeS) {
       input.onProgress?.({ timeS: time, finalTimeS: input.finalTimeS, steps, maximumSteps });
-      if (time < input.finalTimeS) input.onCheckpoint?.({
+    }
+    if (steps % checkpointEverySteps === 0 && time < input.finalTimeS) {
+      input.onCheckpoint?.({
         runSignature, timeS: time, steps, cellStates: states.map(cloneState), nextSampleIndex,
+        completedSamples: completedSamples.map(sample => ({ timeS: sample.timeS, cellStates: sample.cellStates.map(cloneState) })),
         netBoundaryMassOutflowKg: netBoundaryMassOutflow,
         netBoundaryEnergyOutflowJ: netBoundaryEnergyOutflow,
         integratedBoundaryEnergyOutflowJ: Object.fromEntries(integratedBoundaryEnergyOutflow),
