@@ -337,9 +337,13 @@ function residuals(
             // diffusion mass term on top of that characteristic velocity.
             // Evaluate the physical Euler flux of the reconstructed face state.
             flux: physicalNormalFlux3D(pressureBoundaryState!, face.outwardNormal, options.gamma),
-            maximumWaveSpeedMps: Math.abs(pressureBoundaryState!.velocityMps.reduce(
-              (sum, value, axis) => sum + value * face.outwardNormal[axis], 0,
-            )) + Math.sqrt(options.gamma * pressureBoundaryState!.pressurePa / pressureBoundaryState!.densityKgM3),
+            maximumWaveSpeedMps: Math.max(
+              Math.abs(left.velocityMps.reduce((sum, value, axis) => sum + value * face.outwardNormal[axis], 0)) +
+                Math.sqrt(options.gamma * left.pressurePa / left.densityKgM3),
+              Math.abs(pressureBoundaryState!.velocityMps.reduce(
+                (sum, value, axis) => sum + value * face.outwardNormal[axis], 0,
+              )) + Math.sqrt(options.gamma * pressureBoundaryState!.pressurePa / pressureBoundaryState!.densityKgM3),
+            ),
           }
         : rusanovEulerFlux3D(left, right!, face.outwardNormal, options.gamma);
     maxWave = Math.max(maxWave, evaluated.maximumWaveSpeedMps);
@@ -371,15 +375,18 @@ function residuals(
           // face mass flux and its upwind state for consistent flow/energy
           // diagnostics and prescribed-pressure work.
           const massFlow = integrated[0];
-          const upwind = massFlow >= 0 ? left : pressureBoundaryState;
-          const volumeFlow = massFlow / upwind.densityKgM3;
-          const upwindSpeedSquared = upwind.velocityMps.reduce((sum, value) => sum + value * value, 0);
+          // The pressure-boundary flux is evaluated from the reconstructed
+          // characteristic face state, so all advected diagnostics must use
+          // that same state in either flow direction.
+          const faceState = pressureBoundaryState;
+          const volumeFlow = massFlow / faceState.densityKgM3;
+          const faceSpeedSquared = faceState.velocityMps.reduce((sum, value) => sum + value * value, 0);
           boundaryAdvectedInternalEnergyRateByName.set(name,
             (boundaryAdvectedInternalEnergyRateByName.get(name) ?? 0) +
-            upwind.pressurePa / ((options.gamma - 1) * upwind.densityKgM3) * massFlow);
+            faceState.pressurePa / ((options.gamma - 1) * faceState.densityKgM3) * massFlow);
           boundaryAdvectedKineticEnergyRateByName.set(name,
             (boundaryAdvectedKineticEnergyRateByName.get(name) ?? 0) +
-            0.5 * upwindSpeedSquared * massFlow);
+            0.5 * faceSpeedSquared * massFlow);
           boundaryVolumeFluxRateByName.set(name,
             (boundaryVolumeFluxRateByName.get(name) ?? 0) + volumeFlow);
           boundaryPressureWorkRateByName.set(name,
