@@ -213,6 +213,11 @@ export function diagnoseRectangularDuctGradientStencil3D(cellsPerAxis: number): 
   interiorStencilSampleCountMean: number;
   interiorStencilSampleCountMax: number;
   interiorStencilConditionNumberMax: number;
+  wallAdjacentStencilCount: number;
+  wallAdjacentStencilSampleCountMean: number;
+  wallAdjacentStencilConditionNumberMax: number;
+  nonWallInteriorStencilSampleCountMean: number;
+  nonWallInteriorStencilConditionNumberMax: number;
 } {
   if (!Number.isInteger(cellsPerAxis) || cellsPerAxis < 2 || cellsPerAxis > 12) {
     throw new RangeError('Stencil diagnostic requires an integer cross-section resolution from 2 to 12.');
@@ -283,13 +288,38 @@ export function diagnoseRectangularDuctGradientStencil3D(cellsPerAxis: number): 
       ],
     }));
   });
-  const interiorStencils = stencils.filter(stencil =>
+  const interiorStencilEntries = stencils.map((stencil, index) => ({ stencil, index })).filter(({ stencil }) =>
     stencil.centerM[0] >= 0.1 * lengthM && stencil.centerM[0] <= 0.9 * lengthM
   );
+  const wallAdjacentCellIndices = new Set(topology.faces
+    .filter(face => face.neighborCell === null && face.boundaryName === 'wall')
+    .map(face => face.ownerCell));
+  const wallAdjacentInteriorStencils = interiorStencilEntries.filter(({ index }) =>
+    wallAdjacentCellIndices.has(index)
+  );
+  const nonWallInteriorStencils = interiorStencilEntries.filter(({ index }) =>
+    !wallAdjacentCellIndices.has(index)
+  );
+  if (!wallAdjacentInteriorStencils.length || !nonWallInteriorStencils.length) {
+    throw new Error('Stencil conditioning diagnostic requires both wall-adjacent and non-wall interior cells.');
+  }
+  const interiorStencils = interiorStencilEntries.map(({ stencil }) => stencil);
   const interiorSampleCounts = interiorStencils.map(stencil => stencil.samples.length);
   const interiorStencilConditionNumberMax = Math.max(...interiorStencils.map(stencil =>
     gradientStencilConditionNumber3D(stencil.centerM, stencil.samples)
   ));
+  const wallAdjacentStencilConditionNumberMax = Math.max(...wallAdjacentInteriorStencils.map(({ stencil }) =>
+    gradientStencilConditionNumber3D(stencil.centerM, stencil.samples)
+  ));
+  const nonWallInteriorStencilConditionNumberMax = Math.max(...nonWallInteriorStencils.map(({ stencil }) =>
+    gradientStencilConditionNumber3D(stencil.centerM, stencil.samples)
+  ));
+  const wallAdjacentStencilSampleCountMean = wallAdjacentInteriorStencils.reduce(
+    (sum, { stencil }) => sum + stencil.samples.length, 0,
+  ) / wallAdjacentInteriorStencils.length;
+  const nonWallInteriorStencilSampleCountMean = nonWallInteriorStencils.reduce(
+    (sum, { stencil }) => sum + stencil.samples.length, 0,
+  ) / nonWallInteriorStencils.length;
   const h = Math.min(heightM, widthM) * 1e-4;
   const powers = [0, 1, 2, 4];
   const errorSquared = powers.map(() => [0, 0, 0]);
@@ -671,6 +701,11 @@ export function diagnoseRectangularDuctGradientStencil3D(cellsPerAxis: number): 
     interiorStencilSampleCountMean: interiorSampleCounts.reduce((sum, value) => sum + value, 0) / interiorSampleCounts.length,
     interiorStencilSampleCountMax: Math.max(...interiorSampleCounts),
     interiorStencilConditionNumberMax,
+    wallAdjacentStencilCount: wallAdjacentInteriorStencils.length,
+    wallAdjacentStencilSampleCountMean,
+    wallAdjacentStencilConditionNumberMax,
+    nonWallInteriorStencilSampleCountMean,
+    nonWallInteriorStencilConditionNumberMax,
     weightingRelativeL2Errors: powers.map((distanceWeightPower, index) => ({
       distanceWeightPower,
       oneRing: relativeErrors[index][0],
