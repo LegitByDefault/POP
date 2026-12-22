@@ -1015,6 +1015,45 @@ export function validateTransientTetraEuler(): { passed: boolean; checks: { name
     Math.abs(uniform.cellStates[0].pressurePa - 101325),
     ...uniform.cellStates[0].velocityMps.map((value, axis) => Math.abs(value - [3, -2, 1][axis])),
   );
+  const checkpointOptions = {
+    finalTimeS: 1e-4, cfl: 1e-4, maximumSteps: 10000,
+    boundaryModes: { inlet: 'transmissive' as const, outlet: 'transmissive' as const, wall: 'transmissive' as const },
+  };
+  const uninterruptedCheckpointRun = solveTransientTetraEuler(mesh, topology, [{
+    densityKgM3: 1.2, velocityMps: [3, -2, 1], pressurePa: 101325,
+  }], checkpointOptions);
+  let capturedCheckpoint: TransientTetraEulerCheckpoint | null = null;
+  try {
+    solveTransientTetraEuler(mesh, topology, [{
+      densityKgM3: 1.2, velocityMps: [3, -2, 1], pressurePa: 101325,
+    }], {
+      ...checkpointOptions,
+      onCheckpoint: checkpoint => {
+        capturedCheckpoint = checkpoint;
+        throw new Error('Intentional checkpoint regression interruption.');
+      },
+    });
+  } catch (error) {
+    if (!(error instanceof Error) || error.message !== 'Intentional checkpoint regression interruption.') throw error;
+  }
+  const resumedCheckpointRun = capturedCheckpoint
+    ? solveTransientTetraEuler(mesh, topology, [{
+        densityKgM3: 1.2, velocityMps: [3, -2, 1], pressurePa: 101325,
+      }], { ...checkpointOptions, resumeFrom: capturedCheckpoint })
+    : null;
+  const checkpointResumeError = resumedCheckpointRun
+    ? Math.max(
+        Math.abs(resumedCheckpointRun.timeS - uninterruptedCheckpointRun.timeS),
+        Math.abs(resumedCheckpointRun.steps - uninterruptedCheckpointRun.steps),
+        Math.abs(resumedCheckpointRun.cellStates[0].densityKgM3 - uninterruptedCheckpointRun.cellStates[0].densityKgM3),
+        Math.abs(resumedCheckpointRun.cellStates[0].pressurePa - uninterruptedCheckpointRun.cellStates[0].pressurePa),
+        ...resumedCheckpointRun.cellStates[0].velocityMps.map((value, axis) =>
+          Math.abs(value - uninterruptedCheckpointRun.cellStates[0].velocityMps[axis])),
+        Math.abs(resumedCheckpointRun.netBoundaryMassOutflowKg - uninterruptedCheckpointRun.netBoundaryMassOutflowKg),
+        Math.abs(resumedCheckpointRun.netBoundaryEnergyOutflowJ - uninterruptedCheckpointRun.netBoundaryEnergyOutflowJ),
+        Math.abs(resumedCheckpointRun.energyBalanceErrorJ - uninterruptedCheckpointRun.energyBalanceErrorJ),
+      )
+    : Number.POSITIVE_INFINITY;
   const viscousEquilibrium = solveTransientTetraEuler(mesh, topology, [initial], {
     finalTimeS: 1e-5,
     // Explicit zero-gradient samples on the open faces complete this
@@ -1130,6 +1169,7 @@ export function validateTransientTetraEuler(): { passed: boolean; checks: { name
     { name: 'Time integration reaches the requested physical time', passed: Math.abs(closed.timeS - 1e-4) < 1e-15 && closed.steps > 0, value: closed.timeS, limit: 1e-4 },
     { name: 'Quiescent slip-wall gas remains in equilibrium', passed: equilibriumDrift < 1e-8, value: equilibriumDrift, limit: 1e-8 },
     { name: 'Uniform transmissive flow is preserved', passed: uniformDrift < 1e-8, value: uniformDrift, limit: 1e-8 },
+    { name: 'Transient solver resumes from a complete step-boundary checkpoint with uninterrupted-run equivalence', passed: capturedCheckpoint !== null && resumedCheckpointRun !== null && checkpointResumeError < 1e-12, value: checkpointResumeError, limit: 1e-12 },
     { name: 'Closed-wall mass is conserved', passed: Math.abs(closed.massChangeKg) < 1e-12, value: Math.abs(closed.massChangeKg), limit: 1e-12 },
     { name: 'Closed-wall total energy is conserved', passed: Math.abs(closed.energyBalanceErrorJ) < 1e-10 && Math.abs(closed.finalTotalEnergyJ - closed.initialTotalEnergyJ) < 1e-10, value: Math.abs(closed.energyBalanceErrorJ), limit: 1e-10 },
     { name: 'Integrated boundary mass balance closes', passed: Math.abs(closed.massBalanceErrorKg) < 1e-12, value: Math.abs(closed.massBalanceErrorKg), limit: 1e-12 },
