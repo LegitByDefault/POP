@@ -66,6 +66,13 @@ try {
   const newestStage = await readDuctSolverCheckpoint(laterRun.startedAt, laterRun.buildId);
   assert.equal(newestStage.checkpoint?.stageId, 'mesh-4', 'latest saved stage should be selected for recovery');
 
+  const offsetNewestStage = makeRecord(
+    laterRun.startedAt, 'mesh-6', 1200, '2026-12-21T06:00:03.000-05:00',
+  );
+  assert.equal(await saveDuctSolverCheckpoint(offsetNewestStage), true, 'stage checkpoint with UTC offset should persist');
+  const offsetSelectedStage = await readDuctSolverCheckpoint(laterRun.startedAt, laterRun.buildId);
+  assert.equal(offsetSelectedStage.checkpoint?.stageId, 'mesh-6', 'recovery stage selection must compare saved timestamp instants, not lexical strings');
+
   const malformed = makeRecord('2026-12-21T12:00:00.000Z', 'mesh-2', 10);
   malformed.checkpoint.cellStates[0].densityKgM3 = -1;
   assert.equal(isValidDuctSolverCheckpoint(malformed.checkpoint), false, 'nonphysical checkpoint state should fail validation');
