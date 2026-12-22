@@ -271,8 +271,12 @@ export function buildTetraCellGradientStencils3D(
   mesh: import('./gmshFluidMesh').MetricGmshFluidMesh,
   topology: import('./gmshFluidMesh').GmshFiniteVolumeTopology,
   states: EulerPrimitive3D[],
+  neighborRings = 1,
 ): TetraCellGradientStencil3D[] {
   const count = mesh.tetrahedra.length;
+  if (!Number.isInteger(neighborRings) || neighborRings < 1 || neighborRings > 3) {
+    throw new RangeError('Gradient stencil neighbor rings must be an integer from one through three.');
+  }
   if (!count || states.length !== count || topology.cellFaceIndices.length !== count) {
     throw new Error('Gradient stencils require one state and one face-index list per tetrahedral cell.');
   }
@@ -297,11 +301,41 @@ export function buildTetraCellGradientStencils3D(
     }
   }
   return centers.map((centerM, cellIndex) => {
-    const neighborCellIndices = [...neighborSets[cellIndex]].sort((a, b) => a - b);
+    const visited = new Set<number>([cellIndex]);
+    let frontier = [cellIndex];
+    const neighborCellIndices: number[] = [];
+    for (let ring = 0; ring < neighborRings; ring++) {
+      const next: number[] = [];
+      for (const current of frontier) {
+        for (const neighbor of neighborSets[current]) {
+          if (visited.has(neighbor)) continue;
+          visited.add(neighbor);
+          neighborCellIndices.push(neighbor);
+          next.push(neighbor);
+        }
+      }
+      frontier = next;
+      if (!frontier.length) break;
+    }
+    neighborCellIndices.sort((a, b) => a - b);
+    // Distinct tetrahedra can share a centroid in degenerate or symmetric
+    // meshes. Such a sample carries no directional information and would
+    // make the least-squares system singular, so retain only unique positions.
+    const seenPositions = new Set<string>();
+    const usableNeighborIndices = neighborCellIndices.filter(index => {
+      const position = centers[index];
+      const distanceSquared = position.reduce(
+        (sum, value, axis) => sum + (value - centerM[axis]) ** 2, 0,
+      );
+      const key = position.join(',');
+      if (distanceSquared <= 1e-24 || seenPositions.has(key)) return false;
+      seenPositions.add(key);
+      return true;
+    });
     return {
       centerM,
-      neighborCellIndices,
-      samples: neighborCellIndices.map(index => ({ positionM: centers[index], state: states[index] })),
+      neighborCellIndices: usableNeighborIndices,
+      samples: usableNeighborIndices.map(index => ({ positionM: centers[index], state: states[index] })),
     };
   });
 }
@@ -349,6 +383,8 @@ export type WallThermalBoundary3D =
   | { mode: 'isothermal'; temperatureK: number };
 
 export type TetraWallGradientOptions3D = {
+  /** Number of cell-adjacency rings used for least-squares viscous gradients; defaults to the immediate one-ring stencil. */
+  neighborRings?: number;
   /** Optional SI cell centroids used to enforce the exact wall-normal no-slip gradient at each wall face. */
   cellCentersM?: [number, number, number][];
   wallBoundaryNames?: string[];
@@ -375,7 +411,7 @@ export function buildTetraWallGradientStencils3D(
   states: EulerPrimitive3D[],
   options: TetraWallGradientOptions3D = {},
 ): TetraCellGradientStencil3D[] {
-  const base = buildTetraCellGradientStencils3D(mesh, topology, states);
+  const base = buildTetraCellGradientStencils3D(mesh, topology, states, options.neighborRings ?? 1);
   const wallNames = new Set(options.wallBoundaryNames ?? ['wall', 'piston']);
   const zeroGradientNames = new Set(options.zeroGradientBoundaryNames ?? []);
   const wallVelocity = options.wallVelocityMps ?? [0, 0, 0];
