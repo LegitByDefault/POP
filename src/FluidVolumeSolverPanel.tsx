@@ -47,9 +47,28 @@ function readStoredDuctBenchmarkRun(): StoredDuctBenchmarkRun | null {
         typeof saved.buildId !== 'string' || saved.buildId.length === 0 ||
         typeof saved.startedAt !== 'string' || typeof saved.updatedAt !== 'string' ||
         (saved.progress !== null && saved.progress !== undefined &&
-          (!Number.isFinite(saved.progress.steps) || !Number.isFinite(saved.progress.timeS)))) return null;
+          (typeof saved.progress.phase !== 'string' ||
+            !Number.isFinite(saved.progress.steps) || saved.progress.steps < 0 ||
+            !Number.isFinite(saved.progress.timeS) || saved.progress.timeS < 0 ||
+            !Number.isFinite(saved.progress.finalTimeS) || saved.progress.finalTimeS <= 0 ||
+            !Number.isFinite(saved.progress.maximumSteps) || saved.progress.maximumSteps < 1))) return null;
     // Keep recovery records across app and worker upgrades. A build mismatch
     // is provenance for diagnosis, not a reason to discard the saved evidence.
+    if (saved.status === 'completed') {
+      const result = saved.result as StoredDuctBenchmarkRun['result'] | undefined;
+      if (!result || typeof result.passed !== 'boolean' ||
+          !Array.isArray(result.meshRuns) || result.meshRuns.length !== 3 ||
+          !Array.isArray(result.timeStepRuns) || result.timeStepRuns.length !== 4 ||
+          !Array.isArray(result.checks) || result.checks.length === 0 ||
+          result.checks.some(check => !check || typeof check.name !== 'string' || typeof check.passed !== 'boolean')) {
+        return {
+          ...saved,
+          status: 'failed',
+          result: undefined,
+          error: 'The saved completed benchmark record was incomplete or malformed and could not be safely restored.',
+        };
+      }
+    }
     return saved.status === 'running' ? { ...saved, status: 'interrupted' } : saved;
   } catch {
     return null;
