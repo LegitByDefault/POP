@@ -332,10 +332,9 @@ function residuals(
         }
       : pressureBoundaryPa !== undefined
         ? {
-            // The characteristic reconstruction already supplies the boundary
-            // face state. Applying SLAU2 here adds a second low-Mach pressure-
-            // diffusion mass term on top of that characteristic velocity.
-            // Evaluate the physical Euler flux of the reconstructed face state.
+            // The characteristic reconstruction already defines the boundary
+            // face state. Evaluate its physical Euler flux directly instead of
+            // applying a two-state Riemann flux to the reconstructed state.
             flux: physicalNormalFlux3D(pressureBoundaryState!, face.outwardNormal, options.gamma),
             maximumWaveSpeedMps: Math.max(
               Math.abs(left.velocityMps.reduce((sum, value, axis) => sum + value * face.outwardNormal[axis], 0)) +
@@ -370,13 +369,9 @@ function residuals(
         const normalVelocity = left.velocityMps.reduce((sum, value, axis) => sum + value * face.outwardNormal[axis], 0);
         const speedSquared = left.velocityMps.reduce((sum, value) => sum + value * value, 0);
         if (pressureBoundaryPa !== undefined && pressureBoundaryState) {
-          // The characteristic boundary flux is evaluated from its
-          // reconstructed face state. Keep mass, volume, advected-energy and
-          // pressure-work diagnostics tied to that same face state.
+          // Keep all advected diagnostics tied to the reconstructed
+          // characteristic face state, for either flow direction.
           const massFlow = integrated[0];
-          // The pressure-boundary flux is evaluated from the reconstructed
-          // characteristic face state, so all advected diagnostics must use
-          // that same state in either flow direction.
           const faceState = pressureBoundaryState;
           const volumeFlow = massFlow / faceState.densityKgM3;
           const faceSpeedSquared = faceState.velocityMps.reduce((sum, value) => sum + value * value, 0);
