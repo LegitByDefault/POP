@@ -645,41 +645,30 @@ export function diagnoseRectangularDuctGradientStencil3D(cellsPerAxis: number): 
   // three-ring diagnostic stencils. This tests whether wider LS support
   // improves the actual finite-volume viscous divergence, not just pointwise
   // gradient error. Production remains on its established one-ring stencil.
-  const expandedDivergenceErrors = expandedSamples.map(ringVariants => {
-    const gradients = ringVariants.map(variant =>
+  const expandedDivergenceErrors = [0, 1].map(variantIndex => {
+    const ringGradients = stencils.map((stencil, cellIndex) =>
       reconstructPrimitiveGradients3D(
-        stencils[0].centerM, states[0], variant.samples,
+        stencil.centerM, states[cellIndex], expandedSamples[cellIndex][variantIndex].samples,
       )
     );
-    return gradients.map((_, variantIndex) => {
-      const ringGradients = stencils.map((stencil, cellIndex) =>
-        reconstructPrimitiveGradients3D(
-          stencil.centerM, states[cellIndex], ringVariants[variantIndex].samples,
-        )
-      );
-      const assembled = assembleTetraViscousFaceFluxes3D(
-        topology, states, ringGradients,
-        { dynamicViscosityPaS: viscosityPaS, thermalConductivityWPerMK: 0 },
-        { wallBoundaryNames: ['wall'], cellCentersM: stencils.map(stencil => stencil.centerM),
-          zeroGradientBoundaryNames: ['inlet', 'outlet'], thermalBoundary: { mode: 'adiabatic' } },
-      );
-      let errorSquared = 0;
-      for (let cellIndex = 0; cellIndex < mesh.tetrahedra.length; cellIndex++) {
-        const center = stencils[cellIndex].centerM;
-        if (center[0] < 0.1 * lengthM || center[0] > 0.9 * lengthM) continue;
-        const expected = -(pressureDropPa / lengthM) * mesh.tetrahedra[cellIndex].volumeM3;
-        const actual = -assembled.cellResiduals[cellIndex][1];
-        errorSquared += (actual - expected) ** 2;
-      }
-      return Math.sqrt(errorSquared / divergenceReferenceSquared);
-    });
+    const assembled = assembleTetraViscousFaceFluxes3D(
+      topology, states, ringGradients,
+      { dynamicViscosityPaS: viscosityPaS, thermalConductivityWPerMK: 0 },
+      { wallBoundaryNames: ['wall'], cellCentersM: stencils.map(stencil => stencil.centerM),
+        zeroGradientBoundaryNames: ['inlet', 'outlet'], thermalBoundary: { mode: 'adiabatic' } },
+    );
+    let errorSquared = 0;
+    for (let cellIndex = 0; cellIndex < mesh.tetrahedra.length; cellIndex++) {
+      const center = stencils[cellIndex].centerM;
+      if (center[0] < 0.1 * lengthM || center[0] > 0.9 * lengthM) continue;
+      const expected = -(pressureDropPa / lengthM) * mesh.tetrahedra[cellIndex].volumeM3;
+      const actual = -assembled.cellResiduals[cellIndex][1];
+      errorSquared += (actual - expected) ** 2;
+    }
+    return Math.sqrt(errorSquared / divergenceReferenceSquared);
   });
-  const twoRingCellViscousDivergenceRelativeL2Error = expandedDivergenceErrors.reduce(
-    (sum, row) => sum + row[0], 0,
-  ) / expandedDivergenceErrors.length;
-  const threeRingCellViscousDivergenceRelativeL2Error = expandedDivergenceErrors.reduce(
-    (sum, row) => sum + row[1], 0,
-  ) / expandedDivergenceErrors.length;
+  const twoRingCellViscousDivergenceRelativeL2Error = expandedDivergenceErrors[0];
+  const threeRingCellViscousDivergenceRelativeL2Error = expandedDivergenceErrors[1];
   const exactFaceQuadratureDivergenceRelativeL2Error = Math.sqrt(
     exactQuadratureErrorSquared / divergenceReferenceSquared,
   );
