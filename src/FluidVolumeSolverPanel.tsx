@@ -324,13 +324,23 @@ export default function FluidVolumeSolverPanel({ ambientPressureKPa }: { ambient
   };
 
   const cancelDuctSolver3DValidation = () => {
+    // Capture the in-memory progress first: localStorage is intentionally
+    // throttled, so its last durable write may lag behind the visible worker.
+    const activeRun = activeDuctRunRef.current;
+    const saved = readStoredDuctBenchmarkRun();
     ductWorkerRef.current?.terminate();
     ductWorkerRef.current = null;
     activeDuctRunRef.current = null;
     setDuctBenchmarkRunning(false);
     setDuctBenchmarkProgress(null);
-    const saved = readStoredDuctBenchmarkRun();
-    saveStoredDuctBenchmarkRun({ status: 'cancelled', buildId: DUCT_WORKER_BUILD_ID, startedAt: saved?.startedAt ?? new Date().toISOString(), updatedAt: new Date().toISOString(), progress: saved?.progress ?? null, error: '3D duct benchmark cancelled.' });
+    saveStoredDuctBenchmarkRun({
+      status: 'cancelled',
+      buildId: activeRun?.buildId ?? saved?.buildId ?? DUCT_WORKER_BUILD_ID,
+      startedAt: activeRun?.startedAt ?? saved?.startedAt ?? new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+      progress: activeRun?.progress ?? saved?.progress ?? null,
+      error: '3D duct benchmark cancelled.',
+    });
     setError('3D duct benchmark cancelled.');
   };
 
