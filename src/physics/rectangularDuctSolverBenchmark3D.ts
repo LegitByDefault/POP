@@ -447,18 +447,10 @@ export function diagnoseRectangularDuctGradientStencil3D(cellsPerAxis: number): 
   const relativeErrors = errorSquared.map(row =>
     row.map((value, variant) => Math.sqrt(value / referenceSquared[variant])),
   );
-  const derivativeAt = (y: number, z: number, axis: 'y' | 'z'): number => {
-    const coordinate = axis === 'y' ? y : z;
-    const maximum = axis === 'y' ? heightM : widthM;
-    const evaluate = (offset: number) => evaluateRectangularDuctVelocityMps(
-      axis === 'y' ? y + offset : y,
-      axis === 'z' ? z + offset : z,
-      input, pressureDropPa,
+  const derivativeAt = (y: number, z: number, axis: 'y' | 'z'): number =>
+    evaluateRectangularDuctVelocityDerivativePerM(
+      y, z, axis, input, pressureDropPa, h,
     );
-    if (coordinate <= h) return (-3 * evaluate(0) + 4 * evaluate(h) - evaluate(2 * h)) / (2 * h);
-    if (coordinate >= maximum - h) return (3 * evaluate(0) - 4 * evaluate(-h) + evaluate(-2 * h)) / (2 * h);
-    return (evaluate(h) - evaluate(-h)) / (2 * h);
-  };
   const wallNormalErrorSquared = { error: 0, reference: 0 };
   const reconstructedWallNormalErrorSquared = { error: 0, reference: 0 };
   let maximumWallNormalGradientErrorPerS = 0;
