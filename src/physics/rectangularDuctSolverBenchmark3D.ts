@@ -150,7 +150,7 @@ export function validateRectangularDuctProfileDerivativeSampling3D(): {
     dynamicViscosityPaS: 1, volumetricFlowM3PerS: 1,
   };
   const pressureDropPa = 100;
-  const coarseStepM = 1e-5;
+  const coarseStepM = 5e-6;
   const fineStepM = coarseStepM / 2;
   const checks: { name: string; passed: boolean; value: number }[] = [];
   for (const axis of ['y', 'z'] as const) {
