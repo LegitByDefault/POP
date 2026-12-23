@@ -124,7 +124,7 @@ export default function Viewport({modelFiles=[],modelName,running,cutaway,showTr
    const source=modelFiles.find(file=>file.name.toLowerCase()===modelName.toLowerCase());
    if(!source){worker.terminate();fail(new Error('The selected STEP file is no longer available.'));return;}
    source.arrayBuffer().then(buffer=>{if(!cancelled){setRenderStatus('STEP FILE READ · starting geometry conversion…');worker.postMessage({buffer},[buffer]);}}).catch(fail);
-   return()=>{cancelled=true;worker.terminate();companionUrls.forEach(url=>URL.revokeObjectURL(url));};
+   return()=>{cancelled=true;clearStepWorkerTimeout();worker.terminate();companionUrls.forEach(url=>URL.revokeObjectURL(url));};
   }
   if(ext==='STL'){new STLLoader(manager).load(modelUrl,g=>{const position=g.getAttribute('position');if(position){g.setDrawRange(0,g.getIndex()?.count??position.count);g.computeBoundingBox();g.computeBoundingSphere();}const material=new THREE.MeshStandardMaterial({color:0xb7d8f5,side:THREE.DoubleSide,roughness:.62,metalness:.04});const m=new THREE.Mesh(g,material);m.name='Imported STL';m.visible=true;m.frustumCulled=false;finish(m);},undefined,fail);}
   else if(ext==='OBJ'){
