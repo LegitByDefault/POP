@@ -187,16 +187,81 @@ export function validateRectangularDuctProfileDerivativeSampling3D(): {
 
 function fitPressureDropPa(mesh: MetricGmshFluidMesh, states: EulerPrimitive3D[], lengthM: number): number {
   if (!Number.isFinite(lengthM) || lengthM <= 0) throw new RangeError('Duct pressure fit requires a positive finite length.');
-  const points = mesh.tetrahedra.map((cell,index) => ({
-    x: cell.nodeIds.reduce((sum,id)=>sum+mesh.nodes[id-1].x,0)/4,
-    p: states[index].pressurePa,
-  }));
+  if (!mesh.tetrahedra.length || states.length !== mesh.tetrahedra.length) {
+    throw new Error(`Duct pressure regression requires one state per tetrahedron (cells=${mesh.tetrahedra.length}, states=${states.length}).`);
+  }
+  const points = mesh.tetrahedra.map((cell,index) => {
+    const nodeX = cell.nodeIds.map(id => mesh.nodes[id - 1]?.x);
+    const x = nodeX.reduce((sum,value) => sum + (value ?? Number.NaN),0) / 4;
+    const pressurePa = states[index]?.pressurePa;
+    if (!nodeX.every(Number.isFinite) || !Number.isFinite(x) ||
+        !Number.isFinite(pressurePa) || pressurePa <= 0) {
+      throw new RangeError(
+        `Duct pressure regression received an invalid cell sample: cell=${index}, x=${x} m, ` +
+        `pressure=${pressurePa} Pa, nodeX=[${nodeX.join(', ')}] m.`,
+      );
+    }
+    return { x, p: pressurePa };
+  });
   const meanX = points.reduce((sum,p)=>sum+p.x,0)/points.length;
   const meanP = points.reduce((sum,p)=>sum+p.p,0)/points.length;
   const numerator = points.reduce((sum,p)=>sum+(p.x-meanX)*(p.p-meanP),0);
   const denominator = points.reduce((sum,p)=>sum+(p.x-meanX)**2,0);
-  if (!(denominator > 0)) throw new Error('Duct pressure regression has no axial extent.');
-  return -numerator / denominator * lengthM;
+  if (!Number.isFinite(numerator) || !Number.isFinite(denominator) || !(denominator > 0)) {
+    throw new Error(`Duct pressure regression is invalid: covariance=${numerator}, axialVariance=${denominator} m².`);
+  }
+  const pressureDropPa = -numerator / denominator * lengthM;
+  if (!Number.isFinite(pressureDropPa) || pressureDropPa <= 0) {
+    throw new RangeError(
+      `Duct pressure regression produced a non-physical pressure drop: ${pressureDropPa} Pa ` +
+      `(slope=${numerator / denominator} Pa/m, length=${lengthM} m, cells=${points.length}).`,
+    );
+  }
+  return pressureDropPa;
+}
+
+/** Regression checks for finite, physically directed pressure-profile fitting. */
+export function validateRectangularDuctPressureFit3D(): {
+  passed: boolean;
+  checks: { name: string; passed: boolean; value: number; limit: number }[];
+} {
+  const mesh = makeDuctMesh(2);
+  const lengthM = 0.05;
+  const states = mesh.tetrahedra.map(cell => {
+    const x = cell.nodeIds.reduce((sum,id) => sum + mesh.nodes[id - 1].x,0) / 4;
+    return {
+      densityKgM3: 1.2,
+      velocityMps: [0, 0, 0] as [number, number, number],
+      pressurePa: 200 - (100 / lengthM) * x,
+    };
+  });
+  const fittedPressureDropPa = fitPressureDropPa(mesh, states, lengthM);
+  const pressureDropErrorPa = Math.abs(fittedPressureDropPa - 100);
+  const invalidPressureRejected = (() => {
+    try {
+      fitPressureDropPa(mesh, states.map((state,index) => index === 0
+        ? { ...state, pressurePa: Number.NaN } : state), lengthM);
+      return false;
+    } catch (error) {
+      return error instanceof RangeError && String(error).includes('cell=0');
+    }
+  })();
+  const reversedPressureRejected = (() => {
+    try {
+      fitPressureDropPa(mesh, states.map(state => ({ ...state, pressurePa: 100 + 100 * (
+        mesh.tetrahedra[states.indexOf(state)].nodeIds.reduce((sum,id) => sum + mesh.nodes[id - 1].x,0) / 4
+      ) / lengthM })), lengthM);
+      return false;
+    } catch (error) {
+      return error instanceof RangeError && String(error).includes('non-physical pressure drop');
+    }
+  })();
+  const checks = [
+    { name: 'Linear axial pressure profile recovers the imposed pressure drop', passed: pressureDropErrorPa < 1e-9, value: pressureDropErrorPa, limit: 1e-9 },
+    { name: 'Non-finite cell pressure is rejected with its cell index', passed: invalidPressureRejected, value: invalidPressureRejected ? 0 : 1, limit: 0 },
+    { name: 'Pressure rise toward the outlet is rejected as a non-physical drop', passed: reversedPressureRejected, value: reversedPressureRejected ? 0 : 1, limit: 0 },
+  ];
+  return { passed: checks.every(check => check.passed), checks };
 }
 
 /**
