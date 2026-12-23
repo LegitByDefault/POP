@@ -317,11 +317,72 @@ function gradientStencilConditionNumber3D(
   return minimum > 0 ? maximum / minimum : Number.POSITIVE_INFINITY;
 }
 
+/**
+ * Fit the fully-developed axial velocity with a local quadratic in the two
+ * cross-sectional coordinates. Coordinates are scaled by local cell widths
+ * before forming the six-term basis, avoiding unit-driven conditioning.
+ * This is a diagnostic candidate for curved-profile gradients, not yet used
+ * by the production solver.
+ */
+function reconstructQuadraticCrossSectionGradient(
+  centerM: [number, number, number],
+  originVelocity: number,
+  samples: { positionM: [number, number, number]; state: EulerPrimitive3D }[],
+  heightM: number,
+  widthM: number,
+  cellsPerAxis: number,
+): [number, number] {
+  const scaleY = heightM / cellsPerAxis;
+  const scaleZ = widthM / cellsPerAxis;
+  const normal = Array.from({ length: 6 }, () => Array(6).fill(0));
+  const rhs = Array(6).fill(0);
+  const addSample = (dy: number, dz: number, value: number) => {
+    const y = dy / scaleY, z = dz / scaleZ;
+    const basis = [1, y, z, y * y, y * z, z * z];
+    for (let row = 0; row < 6; row++) {
+      rhs[row] += basis[row] * value;
+      for (let column = 0; column < 6; column++) {
+        normal[row][column] += basis[row] * basis[column];
+      }
+    }
+  };
+  addSample(0, 0, originVelocity);
+  for (const sample of samples) {
+    addSample(
+      sample.positionM[1] - centerM[1],
+      sample.positionM[2] - centerM[2],
+      sample.state.velocityMps[0],
+    );
+  }
+  const augmented = normal.map((row, index) => [...row, rhs[index]]);
+  const matrixScale = Math.max(1, ...normal.flat().map(Math.abs));
+  for (let column = 0; column < 6; column++) {
+    let pivot = column;
+    for (let row = column + 1; row < 6; row++) {
+      if (Math.abs(augmented[row][column]) > Math.abs(augmented[pivot][column])) pivot = row;
+    }
+    if (Math.abs(augmented[pivot][column]) <= 1e-11 * matrixScale) {
+      throw new Error('Quadratic cross-section stencil is rank-deficient.');
+    }
+    [augmented[column], augmented[pivot]] = [augmented[pivot], augmented[column]];
+    const divisor = augmented[column][column];
+    for (let j = column; j < 7; j++) augmented[column][j] /= divisor;
+    for (let row = 0; row < 6; row++) {
+      if (row === column) continue;
+      const factor = augmented[row][column];
+      for (let j = column; j < 7; j++) augmented[row][j] -= factor * augmented[column][j];
+    }
+  }
+  return [augmented[1][6] / scaleY, augmented[2][6] / scaleZ];
+}
+
 export function diagnoseRectangularDuctGradientStencil3D(cellsPerAxis: number): {
   cellsPerAxis: number;
   tetrahedra: number;
   relativeL2Error: number;
   twoRingRelativeL2Error: number;
+  twoRingQuadraticRelativeL2Error: number;
+  twoRingQuadraticRankDeficientCellCount: number;
   threeRingRelativeL2Error: number;
   maximumAbsoluteErrorPerS: number;
   wallNormalGradientRelativeL2Error: number;
@@ -486,6 +547,8 @@ export function diagnoseRectangularDuctGradientStencil3D(cellsPerAxis: number): 
   const h = Math.min(heightM, widthM) * 1e-4;
   const powers = [0, 1, 2, 4];
   const errorSquared = powers.map(() => [0, 0, 0]);
+  const quadraticErrorSquared = { error: 0, reference: 0 };
+  let twoRingQuadraticRankDeficientCellCount = 0;
   const referenceSquared = [0, 0, 0];
   const maximumAbsoluteErrorPerS = powers.map(() => [0, 0, 0]);
   let totalVolume = 0;
@@ -505,6 +568,18 @@ export function diagnoseRectangularDuctGradientStencil3D(cellsPerAxis: number): 
       expandedSamples[index][0].samples,
       expandedSamples[index][1].samples,
     ];
+    try {
+      const quadratic = reconstructQuadraticCrossSectionGradient(
+        center, states[index].velocityMps[0], expandedSamples[index][0].samples,
+        heightM, widthM, cellsPerAxis,
+      );
+      const quadraticErrorY = quadratic[0] - exactY;
+      const quadraticErrorZ = quadratic[1] - exactZ;
+      quadraticErrorSquared.error += cell.volumeM3 * (quadraticErrorY ** 2 + quadraticErrorZ ** 2);
+      quadraticErrorSquared.reference += cell.volumeM3 * referenceMagnitudeSquared;
+    } catch {
+      twoRingQuadraticRankDeficientCellCount++;
+    }
     for (let variant = 0; variant < reconstructions.length; variant++) {
       for (let powerIndex = 0; powerIndex < powers.length; powerIndex++) {
         const reconstructed = reconstructPrimitiveGradients3D(
@@ -891,6 +966,10 @@ export function diagnoseRectangularDuctGradientStencil3D(cellsPerAxis: number): 
     tetrahedra: mesh.tetrahedra.length,
     relativeL2Error: relativeErrors[productionPowerIndex][0],
     twoRingRelativeL2Error: relativeErrors[productionPowerIndex][1],
+    twoRingQuadraticRelativeL2Error: twoRingQuadraticRankDeficientCellCount === 0
+      ? Math.sqrt(quadraticErrorSquared.error / quadraticErrorSquared.reference)
+      : Number.POSITIVE_INFINITY,
+    twoRingQuadraticRankDeficientCellCount,
     threeRingRelativeL2Error: relativeErrors[productionPowerIndex][2],
     maximumAbsoluteErrorPerS: maximumAbsoluteErrorPerS[productionPowerIndex][0],
     wallNormalGradientRelativeL2Error: Math.sqrt(
