@@ -98,7 +98,7 @@ export default function Viewport({running,cutaway,showTracers,particleStyle='dot
    }catch(error){if(!cancelled)onModelError(error instanceof Error?error.message:'The STL was read, but POP could not prepare its geometry.');}
   };
   const fail=(e:unknown)=>{if(!cancelled)onModelError(e instanceof Error?e.message:'Unable to load this model file.');};
-  if(modelFormat==='STL'){new STLLoader().load(modelUrl,g=>{const m=new THREE.Mesh(g,new THREE.MeshBasicMaterial({color:0xb7d8f5,side:THREE.DoubleSide}));m.name='Imported STL';finish(m);},undefined,fail);}
+  if(modelFormat==='STL'){new STLLoader().load(modelUrl,g=>{const position=g.getAttribute('position');if(position){g.setDrawRange(0,g.getIndex()?.count??position.count);g.computeBoundingBox();g.computeBoundingSphere();}const material=new THREE.MeshBasicMaterial({color:0xb7d8f5,side:THREE.DoubleSide,wireframe:false});const m=new THREE.Mesh(g,material);m.name='Imported STL';m.visible=true;m.frustumCulled=false;finish(m);},undefined,fail);}
   else if(modelFormat==='OBJ')new OBJLoader().load(modelUrl,finish,undefined,fail);
   else new GLTFLoader().load(modelUrl,g=>finish(g.scene),undefined,fail);
   return()=>{cancelled=true;};
