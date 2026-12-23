@@ -14,12 +14,18 @@ try {
     validateTetraWallGradientStencils3D,
     validateTetraCellGradientStencils3D,
   } = await server.ssrLoadModule('/src/physics/tetraNavierStokes.ts');
-  const { diagnoseRectangularDuctGradientStencil3D, validateRectangularDuctProfileDerivativeSampling3D } = await server.ssrLoadModule('/src/physics/rectangularDuctSolverBenchmark3D.ts');
+  const { diagnoseRectangularDuctGradientStencil3D, validateRectangularDuctProfileDerivativeSampling3D, validateRectangularDuctPressureFit3D } = await server.ssrLoadModule('/src/physics/rectangularDuctSolverBenchmark3D.ts');
   const derivativeSampling = validateRectangularDuctProfileDerivativeSampling3D();
   for (const check of derivativeSampling.checks) {
     process.stdout.write(`[${check.passed ? 'PASS' : 'FAIL'}] Wall-safe rectangular-duct profile derivative: ${check.name} — value=${check.value} 1/s\\n`);
   }
   if (!derivativeSampling.passed) process.exitCode = 1;
+  const pressureFit = validateRectangularDuctPressureFit3D();
+  for (const check of pressureFit.checks) {
+    process.stdout.write(`[${check.passed ? 'PASS' : 'FAIL'}] Rectangular-duct pressure fit: ${check.name} — value=${check.value}, limit=${check.limit}\\n`);
+  }
+  process.stdout.write(`Rectangular-duct pressure-fit regression: ${pressureFit.passed ? 'PASS' : 'FAIL'} · ${pressureFit.checks.filter(check => check.passed).length}/${pressureFit.checks.length} checks\\n`);
+  if (!pressureFit.passed) process.exitCode = 1;
   for (const cellsPerAxis of [2, 4, 6]) {
     const diagnostic = diagnoseRectangularDuctGradientStencil3D(cellsPerAxis);
     const finite = [
