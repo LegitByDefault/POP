@@ -80,7 +80,10 @@ export default function Viewport({modelFiles=[],modelName,running,cutaway,showTr
   for(const file of modelFiles){if(file.name.toLowerCase()===modelName.toLowerCase())continue;const url=URL.createObjectURL(file);companionUrls.set(file.name.toLowerCase(),url);const relative=(file as File&{webkitRelativePath?:string}).webkitRelativePath;if(relative)companionUrls.set(relative.toLowerCase(),url);}
   const manager=new THREE.LoadingManager();
   manager.setURLModifier((url)=>{if(/^(data:|blob:|https?:)/i.test(url))return url;const decoded=decodeURIComponent(url).replace(/\\/g,'/').toLowerCase();return companionUrls.get(decoded)??companionUrls.get(basename(url))??url;});
+  let stepWorkerTimeout:ReturnType<typeof setTimeout>|null=null;
+  const clearStepWorkerTimeout=()=>{if(stepWorkerTimeout!==null){clearTimeout(stepWorkerTimeout);stepWorkerTimeout=null;}};
   const finish=(root:THREE.Object3D)=>{
+   clearStepWorkerTimeout();
    if(cancelled)return;
    try{
    const group=new THREE.Group();group.add(root);group.updateMatrixWorld(true);
@@ -107,13 +110,15 @@ export default function Viewport({modelFiles=[],modelName,running,cutaway,showTr
    }catch(error){if(!cancelled){setRenderStatus('VIEWPORT PREPARATION FAILED · '+(error instanceof Error?error.message:String(error)));onModelError(error instanceof Error?error.message:'The STL was read, but POP could not prepare its geometry.');}}
   };
 
-  const fail=(e:unknown)=>{if(!cancelled){setRenderStatus('MODEL LOAD FAILED · '+(e instanceof Error?e.message:String(e)));onModelError(e instanceof Error?e.message:'Unable to load this model file.');}};
+  const fail=(e:unknown)=>{clearStepWorkerTimeout();if(!cancelled){setRenderStatus('MODEL LOAD FAILED · '+(e instanceof Error?e.message:String(e)));onModelError(e instanceof Error?e.message:'Unable to load this model file.');}};
 
   const ext=modelFormat.toLowerCase();
   if(ext==='STEP'||ext==='STP'){
    setRenderStatus('STEP IMPORT STARTED · preparing background converter…');
    const worker=new Worker(new URL('./stepImport.worker.ts',import.meta.url),{type:'module'});
-   worker.onmessage=(event:MessageEvent<{success?:boolean;result?:unknown;error?:string;type?:string;stage?:string}>)=>{if(cancelled)return;if(event.data.type==='progress'){setRenderStatus(event.data.stage??'STEP import in progress…');return;}if(!event.data.success){fail(new Error(event.data.error??'OpenCascade could not read this STEP file.'));return;}try{const root=buildStepScene(event.data.result);if(!root)throw new Error('The STEP file contained no renderable parts.');finish(root);}catch(error){fail(error);}};
+   const armWorkerTimeout=()=>{clearStepWorkerTimeout();stepWorkerTimeout=setTimeout(()=>{worker.terminate();fail(new Error('STEP conversion exceeded 3 minutes without finishing. The file may be too complex for the current browser converter.'));},180000);};
+   armWorkerTimeout();
+   worker.onmessage=(event:MessageEvent<{success?:boolean;result?:unknown;error?:string;type?:string;stage?:string}>)=>{if(cancelled)return;if(event.data.type==='progress'){setRenderStatus(event.data.stage??'STEP import in progress…');armWorkerTimeout();return;}clearStepWorkerTimeout();if(!event.data.success){fail(new Error(event.data.error??'OpenCascade could not read this STEP file.'));return;}try{const root=buildStepScene(event.data.result);if(!root)throw new Error('The STEP file contained no renderable parts.');finish(root);}catch(error){fail(error);}};
    worker.onerror=(event)=>fail(new Error(event.message||'STEP import worker failed. Check that the browser can load the STEP converter and its WebAssembly file.'));
    worker.onmessageerror=()=>fail(new Error('STEP import worker returned data the browser could not decode.'));
    const source=modelFiles.find(file=>file.name.toLowerCase()===modelName.toLowerCase());
