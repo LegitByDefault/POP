@@ -330,6 +330,8 @@ export function diagnoseRectangularDuctGradientStencil3D(cellsPerAxis: number): 
   maximumReconstructedWallNormalGradientErrorPerS: number;
   interiorFaceViscousFluxRelativeL2Error: number;
   weightedInteriorFaceViscousFluxRelativeL2Error: number;
+  minimumInteriorFaceDistanceRatio: number;
+  maximumInteriorFaceDistanceRatio: number;
   correctedInteriorFaceViscousFluxRelativeL2Error: number;
   maximumInteriorFaceViscousFluxErrorPa: number;
   productionCellViscousDivergenceRelativeL2Error: number;
@@ -572,6 +574,8 @@ export function diagnoseRectangularDuctGradientStencil3D(cellsPerAxis: number): 
   let correctedInteriorFaceErrorSquared = 0;
   let interiorFaceReferenceSquared = 0;
   let maximumInteriorFaceViscousFluxErrorPa = 0;
+  let minimumInteriorFaceDistanceRatio = Number.POSITIVE_INFINITY;
+  let maximumInteriorFaceDistanceRatio = 0;
   for (const face of topology.faces) {
     if (face.neighborCell === null || face.centerM[0] < 0.1 * lengthM || face.centerM[0] > 0.9 * lengthM) continue;
     const owner = face.ownerCell, neighbor = face.neighborCell;
@@ -591,6 +595,9 @@ export function diagnoseRectangularDuctGradientStencil3D(cellsPerAxis: number): 
       (sum, value, axis) => sum + (value - face.centerM[axis]) * face.outwardNormal[axis], 0,
     ));
     const distanceSum = ownerDistance + neighborDistance;
+    const distanceRatio = Math.max(ownerDistance, neighborDistance) / Math.min(ownerDistance, neighborDistance);
+    minimumInteriorFaceDistanceRatio = Math.min(minimumInteriorFaceDistanceRatio, distanceRatio);
+    maximumInteriorFaceDistanceRatio = Math.max(maximumInteriorFaceDistanceRatio, distanceRatio);
     if (!(ownerDistance > 0) || !(neighborDistance > 0) || !Number.isFinite(distanceSum)) {
       throw new Error('Interior-face diagnostic found invalid centroid-to-face distances.');
     }
@@ -867,6 +874,8 @@ export function diagnoseRectangularDuctGradientStencil3D(cellsPerAxis: number): 
     maximumReconstructedWallNormalGradientErrorPerS,
     interiorFaceViscousFluxRelativeL2Error,
     weightedInteriorFaceViscousFluxRelativeL2Error,
+    minimumInteriorFaceDistanceRatio,
+    maximumInteriorFaceDistanceRatio,
     correctedInteriorFaceViscousFluxRelativeL2Error,
     maximumInteriorFaceViscousFluxErrorPa,
     productionCellViscousDivergenceRelativeL2Error,
