@@ -835,6 +835,17 @@ export function validateTetraRectangularDuctPressureDrop3D(
       },
     });
     const computedPressureDropPa = fitPressureDropPa(mesh, result.cellStates, lengthM);
+    if (!Number.isFinite(computedPressureDropPa) || computedPressureDropPa <= 0) {
+      const pressures = result.cellStates.map(state => state.pressurePa);
+      const finitePressures = pressures.filter(Number.isFinite);
+      const minimumPressurePa = finitePressures.length ? Math.min(...finitePressures) : Number.NaN;
+      const maximumPressurePa = finitePressures.length ? Math.max(...finitePressures) : Number.NaN;
+      throw new Error(
+        `Mesh ${cellsPerAxis * 2}×${cellsPerAxis}×${cellsPerAxis} completed, but its fitted axial pressure drop is not positive and finite: ` +
+        `fit=${computedPressureDropPa} Pa; finite cell-pressure range=${minimumPressurePa}–${maximumPressurePa} Pa; ` +
+        `non-finite pressure cells=${pressures.length - finitePressures.length}.`,
+      );
+    }
     // Compare the computed axial cell-centred velocity profile with the
     // independent fully-developed rectangular-duct solution at the fitted
     // numerical pressure drop. Exclude the first and last 10% of duct length
