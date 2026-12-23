@@ -264,6 +264,7 @@ export function diagnoseRectangularDuctGradientStencil3D(cellsPerAxis: number): 
   maximumWallNormalGradientErrorPerS: number;
   maximumReconstructedWallNormalGradientErrorPerS: number;
   interiorFaceViscousFluxRelativeL2Error: number;
+  weightedInteriorFaceViscousFluxRelativeL2Error: number;
   correctedInteriorFaceViscousFluxRelativeL2Error: number;
   maximumInteriorFaceViscousFluxErrorPa: number;
   productionCellViscousDivergenceRelativeL2Error: number;
