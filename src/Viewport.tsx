@@ -272,7 +272,7 @@ function createThreadedConnector(units:string,color=0x27d9ed,diameterIn=.5,pitch
   for(let i=0;i<segments;i++)for(let k=0;k<3;k++){const a=i*4+k,b=a+4;threadIndices.push(a,b,a+1,b,b+1,a+1);}
   const geometry=new THREE.BufferGeometry();geometry.setAttribute('position',new THREE.Float32BufferAttribute(threadPositions,3));geometry.setIndex(threadIndices);geometry.computeVertexNormals();group.add(new THREE.Mesh(geometry,silver));
   const lip=new THREE.Mesh(new THREE.TorusGeometry(female?outerRadius:majorRadius,.018*scale,12,64),silver);lip.rotation.y=Math.PI/2;lip.position.x=length;group.add(lip);
-  group.userData.popConnectorSpec={design,gender,diameterIn,lengthIn:length/scale,threadTurns:turns,threadPitchIn,threadStandard:design==='coarselock'?'POP CoarseLock · deliberately coarse thread preview':'configurable thread preview',threadHandedness:handedness,fitStatus:'visual-only; internal female thread is not boolean-cut or tolerance-validated'};
+  group.userData.popConnectorSpec={design,gender,diameterIn,lengthIn:length/scale,threadTurns:turns,pitchIn,threadStandard:design==='coarselock'?'POP CoarseLock · deliberately coarse thread preview':'configurable thread preview',threadHandedness:handedness,fitStatus:'visual-only; internal female thread is not boolean-cut or tolerance-validated'};
  }
  group.traverse(object=>{if(object instanceof THREE.Mesh){object.renderOrder=15;object.frustumCulled=false;}});return group;
 }
