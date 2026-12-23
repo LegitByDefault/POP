@@ -736,14 +736,31 @@ export function diagnoseRectangularDuctGradientStencil3D(cellsPerAxis: number): 
   const productionAxialFaceViscousTractionRmsPa = Math.sqrt(
     axialFaceTractionSquaredArea / axialFaceArea,
   );
+  // Integrate the manufactured traction over each triangular face with a
+  // symmetric three-point degree-two triangle rule. Evaluating only at the
+  // face centroid is not an exact reference for the nonlinear rectangular-duct
+  // profile and can hide a separate face-quadrature contribution to divergence.
   const exactFaceDivergence = mesh.tetrahedra.map(() => 0);
+  const triangleQuadrature = [
+    [2 / 3, 1 / 6, 1 / 6],
+    [1 / 6, 2 / 3, 1 / 6],
+    [1 / 6, 1 / 6, 2 / 3],
+  ] as const;
   for (const face of topology.faces) {
-    const exactY = derivativeAt(face.centerM[1], face.centerM[2], 'y');
-    const exactZ = derivativeAt(face.centerM[1], face.centerM[2], 'z');
-    const exactTraction = viscosityPaS * (
-      exactY * face.outwardNormal[1] + exactZ * face.outwardNormal[2]
-    );
-    const integrated = exactTraction * face.areaM2;
+    const vertices = face.nodeIds.map(id => mesh.nodes[id - 1]);
+    if (vertices.length !== 3 || vertices.some(vertex => !vertex)) {
+      throw new Error('Exact viscous face quadrature encountered a missing triangle vertex.');
+    }
+    const integrated = triangleQuadrature.reduce((sum, barycentric) => {
+      const y = barycentric.reduce((value, weight, index) => value + weight * vertices[index].y, 0);
+      const z = barycentric.reduce((value, weight, index) => value + weight * vertices[index].z, 0);
+      const exactY = derivativeAt(y, z, 'y');
+      const exactZ = derivativeAt(y, z, 'z');
+      const traction = viscosityPaS * (
+        exactY * face.outwardNormal[1] + exactZ * face.outwardNormal[2]
+      );
+      return sum + traction * face.areaM2 / triangleQuadrature.length;
+    }, 0);
     exactFaceDivergence[face.ownerCell] += integrated;
     if (face.neighborCell !== null) exactFaceDivergence[face.neighborCell] -= integrated;
   }
