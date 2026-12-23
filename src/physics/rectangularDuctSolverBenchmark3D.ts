@@ -502,6 +502,7 @@ export function diagnoseRectangularDuctGradientStencil3D(cellsPerAxis: number): 
   // each face centre. Also measure a standard non-orthogonal correction based
   // on the cell-to-cell velocity jump; neither variant changes production.
   let interiorFaceErrorSquared = 0;
+  let weightedInteriorFaceErrorSquared = 0;
   let correctedInteriorFaceErrorSquared = 0;
   let interiorFaceReferenceSquared = 0;
   let maximumInteriorFaceViscousFluxErrorPa = 0;
@@ -516,6 +517,19 @@ export function diagnoseRectangularDuctGradientStencil3D(cellsPerAxis: number): 
     ).velocityGradientPerS[0];
     const averageGradient = ownerGradient.map((value, axis) =>
       0.5 * (value + neighborGradient[axis])
+    ) as [number, number, number];
+    const ownerDistance = Math.abs(stencils[owner].centerM.reduce(
+      (sum, value, axis) => sum + (value - face.centerM[axis]) * face.outwardNormal[axis], 0,
+    ));
+    const neighborDistance = Math.abs(stencils[neighbor].centerM.reduce(
+      (sum, value, axis) => sum + (value - face.centerM[axis]) * face.outwardNormal[axis], 0,
+    ));
+    const distanceSum = ownerDistance + neighborDistance;
+    if (!(ownerDistance > 0) || !(neighborDistance > 0) || !Number.isFinite(distanceSum)) {
+      throw new Error('Interior-face diagnostic found invalid centroid-to-face distances.');
+    }
+    const weightedGradient = ownerGradient.map((value, axis) =>
+      (neighborDistance * value + ownerDistance * neighborGradient[axis]) / distanceSum
     ) as [number, number, number];
     const centerDelta = stencils[neighbor].centerM.map((value, axis) =>
       value - stencils[owner].centerM[axis]
@@ -535,11 +549,15 @@ export function diagnoseRectangularDuctGradientStencil3D(cellsPerAxis: number): 
     const averageTraction = viscosityPaS * (
       averageGradient[1] * face.outwardNormal[1] + averageGradient[2] * face.outwardNormal[2]
     );
+    const weightedTraction = viscosityPaS * (
+      weightedGradient[1] * face.outwardNormal[1] + weightedGradient[2] * face.outwardNormal[2]
+    );
     const correctedTraction = viscosityPaS * (
       correctedGradient[1] * face.outwardNormal[1] + correctedGradient[2] * face.outwardNormal[2]
     );
     const weight = face.areaM2;
     interiorFaceErrorSquared += weight * (averageTraction - exactTraction) ** 2;
+    weightedInteriorFaceErrorSquared += weight * (weightedTraction - exactTraction) ** 2;
     correctedInteriorFaceErrorSquared += weight * (correctedTraction - exactTraction) ** 2;
     interiorFaceReferenceSquared += weight * exactTraction ** 2;
     maximumInteriorFaceViscousFluxErrorPa = Math.max(
@@ -552,6 +570,9 @@ export function diagnoseRectangularDuctGradientStencil3D(cellsPerAxis: number): 
   }
   const interiorFaceViscousFluxRelativeL2Error = Math.sqrt(
     interiorFaceErrorSquared / interiorFaceReferenceSquared,
+  );
+  const weightedInteriorFaceViscousFluxRelativeL2Error = Math.sqrt(
+    weightedInteriorFaceErrorSquared / interiorFaceReferenceSquared,
   );
   const correctedInteriorFaceViscousFluxRelativeL2Error = Math.sqrt(
     correctedInteriorFaceErrorSquared / interiorFaceReferenceSquared,
@@ -779,6 +800,7 @@ export function diagnoseRectangularDuctGradientStencil3D(cellsPerAxis: number): 
     maximumWallNormalGradientErrorPerS,
     maximumReconstructedWallNormalGradientErrorPerS,
     interiorFaceViscousFluxRelativeL2Error,
+    weightedInteriorFaceViscousFluxRelativeL2Error,
     correctedInteriorFaceViscousFluxRelativeL2Error,
     maximumInteriorFaceViscousFluxErrorPa,
     productionCellViscousDivergenceRelativeL2Error,
