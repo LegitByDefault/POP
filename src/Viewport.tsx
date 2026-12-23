@@ -78,7 +78,7 @@ export default function Viewport({running,cutaway,showTracers,particleStyle='dot
    try{
    const group=new THREE.Group();group.add(root);group.updateMatrixWorld(true);
    // STL files can omit useful vertex normals; rebuild them before the first render.
-   root.traverse(object=>{if(object instanceof THREE.Mesh){const geometry=object.geometry;if(geometry.getAttribute('position')&&!geometry.getAttribute('normal'))geometry.computeVertexNormals();geometry.computeBoundingSphere();object.visible=true;}});
+   root.visible=true;root.traverse(object=>{object.visible=true;if(object instanceof THREE.Mesh){const geometry=object.geometry;if(geometry.getAttribute('position')&&!geometry.getAttribute('normal'))geometry.computeVertexNormals();geometry.computeBoundingBox();geometry.computeBoundingSphere();object.frustumCulled=false;object.renderOrder=2;}});
    const box=new THREE.Box3().setFromObject(group);
    if(box.isEmpty()){onModelError('The file loaded but contains no renderable geometry.');return;}
    const size=box.getSize(new THREE.Vector3());const center=box.getCenter(new THREE.Vector3());
@@ -94,7 +94,7 @@ export default function Viewport({running,cutaway,showTracers,particleStyle='dot
    }catch(error){if(!cancelled)onModelError(error instanceof Error?error.message:'The STL was read, but POP could not prepare its geometry.');}
   };
   const fail=(e:unknown)=>{if(!cancelled)onModelError(e instanceof Error?e.message:'Unable to load this model file.');};
-  if(modelFormat==='STL'){new STLLoader().load(modelUrl,g=>{const m=new THREE.Mesh(g,new THREE.MeshStandardMaterial({color:0x8299b1,metalness:.2,roughness:.55,side:THREE.DoubleSide}));finish(m);},undefined,fail);}
+  if(modelFormat==='STL'){new STLLoader().load(modelUrl,g=>{const m=new THREE.Mesh(g,new THREE.MeshBasicMaterial({color:0xb7d8f5,side:THREE.DoubleSide}));m.name='Imported STL';finish(m);},undefined,fail);}
   else if(modelFormat==='OBJ')new OBJLoader().load(modelUrl,finish,undefined,fail);
   else new GLTFLoader().load(modelUrl,g=>finish(g.scene),undefined,fail);
   return()=>{cancelled=true;};
