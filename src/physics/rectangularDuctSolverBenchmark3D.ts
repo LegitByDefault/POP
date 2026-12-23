@@ -141,6 +141,35 @@ function evaluateRectangularDuctVelocityDerivativePerM(
   return (evaluate(stepM) - evaluate(-stepM)) / (2 * stepM);
 }
 
+export function validateRectangularDuctProfileDerivativeSampling3D(): {
+  passed: boolean;
+  checks: { name: string; passed: boolean; value: number }[];
+} {
+  const input = {
+    lengthM: 0.05, widthM: 0.02, heightM: 0.01,
+    dynamicViscosityPaS: 1, volumetricFlowM3PerS: 1,
+  };
+  const pressureDropPa = 100;
+  const stepM = 1e-6;
+  const checks: { name: string; passed: boolean; value: number }[] = [];
+  for (const axis of ['y', 'z'] as const) {
+    const maximum = axis === 'y' ? input.heightM : input.widthM;
+    for (const fraction of [0, 0.25, 0.5, 0.75, 1]) {
+      const yM = axis === 'y' ? maximum * fraction : input.heightM * 0.5;
+      const zM = axis === 'z' ? maximum * fraction : input.widthM * 0.5;
+      const derivative = evaluateRectangularDuctVelocityDerivativePerM(
+        yM, zM, axis, input, pressureDropPa, stepM,
+      );
+      checks.push({
+        name: `${axis}-derivative at ${fraction * 100}% of duct span is finite`,
+        passed: Number.isFinite(derivative),
+        value: derivative,
+      });
+    }
+  }
+  return { passed: checks.every(check => check.passed), checks };
+}
+
 function fitPressureDropPa(mesh: MetricGmshFluidMesh, states: EulerPrimitive3D[], lengthM: number): number {
   if (!Number.isFinite(lengthM) || lengthM <= 0) throw new RangeError('Duct pressure fit requires a positive finite length.');
   const points = mesh.tetrahedra.map((cell,index) => ({
