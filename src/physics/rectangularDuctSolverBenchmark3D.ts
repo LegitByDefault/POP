@@ -109,6 +109,38 @@ function makeDuctMesh(cells: number): MetricGmshFluidMesh {
   };
 }
 
+function evaluateRectangularDuctVelocityDerivativePerM(
+  yM: number,
+  zM: number,
+  axis: 'y' | 'z',
+  input: { lengthM: number; widthM: number; heightM: number; dynamicViscosityPaS: number; volumetricFlowM3PerS: number },
+  pressureDropPa: number,
+  stepM: number,
+): number {
+  const maximum = axis === 'y' ? input.heightM : input.widthM;
+  const coordinate = axis === 'y' ? yM : zM;
+  if (![yM, zM, pressureDropPa, stepM, maximum].every(Number.isFinite) ||
+      yM < 0 || yM > input.heightM || zM < 0 || zM > input.widthM ||
+      stepM <= 0 || maximum <= 0) {
+    throw new RangeError(
+      `Invalid duct derivative sample: axis=${axis}, y=${yM}, z=${zM}, step=${stepM}, pressureDrop=${pressureDropPa} Pa.`,
+    );
+  }
+  const evaluate = (offsetM: number) => evaluateRectangularDuctVelocityMps(
+    axis === 'y' ? yM + offsetM : yM,
+    axis === 'z' ? zM + offsetM : zM,
+    input,
+    pressureDropPa,
+  );
+  if (coordinate < stepM) {
+    return (-3 * evaluate(0) + 4 * evaluate(stepM) - evaluate(2 * stepM)) / (2 * stepM);
+  }
+  if (coordinate > maximum - stepM) {
+    return (3 * evaluate(0) - 4 * evaluate(-stepM) + evaluate(-2 * stepM)) / (2 * stepM);
+  }
+  return (evaluate(stepM) - evaluate(-stepM)) / (2 * stepM);
+}
+
 function fitPressureDropPa(mesh: MetricGmshFluidMesh, states: EulerPrimitive3D[], lengthM: number): number {
   if (!Number.isFinite(lengthM) || lengthM <= 0) throw new RangeError('Duct pressure fit requires a positive finite length.');
   const points = mesh.tetrahedra.map((cell,index) => ({
@@ -892,14 +924,12 @@ export function validateTetraRectangularDuctPressureDrop3D(
       const index = allProfileCells.indexOf(cell);
       const center = gradientStencils[index].centerM;
       const h = Math.min(heightM, widthM) * 1e-4;
-      const exactY = (
-        evaluateRectangularDuctVelocityMps(center[1] + h, center[2], profileReference, computedPressureDropPa) -
-        evaluateRectangularDuctVelocityMps(center[1] - h, center[2], profileReference, computedPressureDropPa)
-      ) / (2 * h);
-      const exactZ = (
-        evaluateRectangularDuctVelocityMps(center[1], center[2] + h, profileReference, computedPressureDropPa) -
-        evaluateRectangularDuctVelocityMps(center[1], center[2] - h, profileReference, computedPressureDropPa)
-      ) / (2 * h);
+      const exactY = evaluateRectangularDuctVelocityDerivativePerM(
+        center[1], center[2], 'y', profileReference, computedPressureDropPa, h,
+      );
+      const exactZ = evaluateRectangularDuctVelocityDerivativePerM(
+        center[1], center[2], 'z', profileReference, computedPressureDropPa, h,
+      );
       const reconstructed = reconstructPrimitiveGradients3D(
         gradientStencils[index].centerM, result.cellStates[index], gradientStencils[index].samples,
       ).velocityGradientPerS[0];
@@ -937,14 +967,12 @@ export function validateTetraRectangularDuctPressureDrop3D(
       const index = allProfileCells.indexOf(cell);
       const center = analyticalStencils[index].centerM;
       const h = Math.min(heightM, widthM) * 1e-4;
-      const exactY = (
-        evaluateRectangularDuctVelocityMps(center[1] + h, center[2], profileReference, computedPressureDropPa) -
-        evaluateRectangularDuctVelocityMps(center[1] - h, center[2], profileReference, computedPressureDropPa)
-      ) / (2 * h);
-      const exactZ = (
-        evaluateRectangularDuctVelocityMps(center[1], center[2] + h, profileReference, computedPressureDropPa) -
-        evaluateRectangularDuctVelocityMps(center[1], center[2] - h, profileReference, computedPressureDropPa)
-      ) / (2 * h);
+      const exactY = evaluateRectangularDuctVelocityDerivativePerM(
+        center[1], center[2], 'y', profileReference, computedPressureDropPa, h,
+      );
+      const exactZ = evaluateRectangularDuctVelocityDerivativePerM(
+        center[1], center[2], 'z', profileReference, computedPressureDropPa, h,
+      );
       const reconstructed = reconstructPrimitiveGradients3D(
         analyticalStencils[index].centerM, analyticalStates[index], analyticalStencils[index].samples,
       ).velocityGradientPerS[0];
