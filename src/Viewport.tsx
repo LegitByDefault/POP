@@ -41,7 +41,7 @@ export default function Viewport({modelFiles=[],modelName,running,cutaway,showTr
   const camera=new THREE.PerspectiveCamera(42,1,.001,100000);camera.position.set(5.6,4.1,7.2);
   const renderer=new THREE.WebGLRenderer({antialias:true});renderer.setPixelRatio(Math.min(devicePixelRatio,2));renderer.localClippingEnabled=true;host.current.appendChild(renderer.domElement);
   scene.add(new THREE.HemisphereLight(0xc8dcff,0x202938,2));const key=new THREE.DirectionalLight(0xffffff,2.4);key.position.set(4,7,5);scene.add(key);
-  const grid=new THREE.GridHelper(14,28,0x344355,0x243140);grid.position.y=-1.45;scene.add(grid);
+  const grid=new THREE.GridHelper(14,28,0x344355,0x243140);grid.name='pop-workspace-reference-grid';grid.position.y=-1.45;scene.add(grid);
   const sample=new THREE.Group();scene.add(sample);
   const wallMat=new THREE.MeshStandardMaterial({color:0x65788e,metalness:.45,roughness:.34,side:THREE.DoubleSide,clippingPlanes:[new THREE.Plane(new THREE.Vector3(0,0,1),0)]});
   const shell=new THREE.Mesh(new THREE.CylinderGeometry(1,1,7,64,1,true),wallMat);shell.rotation.z=Math.PI/2;shell.rotation.x=Math.PI/2;sample.add(shell);
@@ -49,7 +49,7 @@ export default function Viewport({modelFiles=[],modelName,running,cutaway,showTr
   for(const x of [-3.5,3.5]){const rim=new THREE.Mesh(new THREE.TorusGeometry(1,.055,12,64),rimMat);rim.rotation.y=Math.PI/2;rim.position.x=x;sample.add(rim);}
   const tracers:THREE.Mesh[]=[];const tracerMat=new THREE.MeshBasicMaterial({color:0x42d6e8});
   for(let i=0;i<180;i++){const m=new THREE.Mesh(new THREE.SphereGeometry(.025,8,8),tracerMat);m.position.set((Math.random()-.5)*7,(Math.random()-.5)*1.35,(Math.random()-.5)*1.35);scene.add(m);tracers.push(m);}
-  const axes=new THREE.AxesHelper(1.2);axes.position.set(-4.1,-1.25,-1.3);scene.add(axes);
+  const axes=new THREE.AxesHelper(1.2);axes.name='pop-workspace-reference-axes';axes.position.set(-4.1,-1.25,-1.3);scene.add(axes);
   const target=new THREE.Vector3(0,0,0);let radius=5; const raycaster=new THREE.Raycaster();const particleRaycaster=new THREE.Raycaster(); const pointer=new THREE.Vector2();
   const resize=()=>{if(!host.current)return;const rect=host.current.getBoundingClientRect(),w=Math.max(1,Math.floor(rect.width)),h=Math.max(1,Math.floor(rect.height));camera.aspect=w/h;camera.updateProjectionMatrix();renderer.setSize(w,h,false);const active=state.current;if(active?.imported&&active.radius>0){const direction=camera.position.clone().sub(active.target);if(direction.lengthSq()<1e-10)direction.set(1,.72,1.28);direction.normalize();camera.position.copy(active.target).addScaledVector(direction,cameraDistanceToFit(camera,active.radius));camera.lookAt(active.target);}};resize();
   let drag=false,pan=false,moved=false,lastX=0,lastY=0,downX=0,downY=0;const el=renderer.domElement;
@@ -73,6 +73,8 @@ export default function Viewport({modelFiles=[],modelName,running,cutaway,showTr
   const s=state.current;if(!s){if(modelUrl){setRenderStatus('VIEWPORT INITIALIZATION FAILED · WebGL scene is not ready; import was not started.');onModelError('The 3D viewport did not initialize, so the selected model could not be imported.');}return;}
   clearSelectedFaceOverlay(s.scene,selectedFaceOverlay);clearTopologyOverlay(s.scene,topologyOverlayRef);clearBoundaryOverlay(s.scene,selectedBoundaryOverlay);clearBoundaryHighlight(s.scene,selectedBoundaryHighlight);clearAlignmentPreview(s.scene,alignmentPreviewRef);patchNormalRef.current=null;loopPointsRef.current=[];
   s.sample.visible=!modelUrl;
+  const workspaceGrid=s.scene.getObjectByName('pop-workspace-reference-grid');if(workspaceGrid)workspaceGrid.visible=!modelUrl;
+  const workspaceAxes=s.scene.getObjectByName('pop-workspace-reference-axes');if(workspaceAxes)workspaceAxes.visible=!modelUrl;
   if(!modelUrl){componentBoundsRef.current.clear();if(componentHighlightRef.current){s.scene.remove(componentHighlightRef.current);componentHighlightRef.current.geometry.dispose();(componentHighlightRef.current.material as THREE.Material).dispose();componentHighlightRef.current=null;}s.bounds=null;if(s.connector){s.scene.remove(s.connector);disposeObjectResources(s.connector);s.connector=null;}if(s.imported){s.scene.remove(s.imported);disposeObjectResources(s.imported);s.imported=null;}s.target.set(0,0,0);s.radius=5;onModelInfo(null);return;}
   let cancelled=false;
   const companionUrls=new Map<string,string>();
