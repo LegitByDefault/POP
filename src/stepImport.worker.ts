@@ -2,7 +2,7 @@ import occtImportJs from '@sunbox/occt-import-js';
 import wasmUrl from '@sunbox/occt-import-js/dist/occt-import-js.wasm?url';
 
 type RequestMessage={buffer:ArrayBuffer};
-let importer:ReturnType<typeof occtImportJs>|null=null;
+let importer:Awaited<ReturnType<typeof occtImportJs>>|null=null;
 let importerPromise:Promise<Awaited<ReturnType<typeof occtImportJs>>>|null=null;
 
 self.onmessage=async(event:MessageEvent<RequestMessage>)=>{
