@@ -150,20 +150,35 @@ export function validateRectangularDuctProfileDerivativeSampling3D(): {
     dynamicViscosityPaS: 1, volumetricFlowM3PerS: 1,
   };
   const pressureDropPa = 100;
-  const stepM = 1e-6;
+  const coarseStepM = 1e-5;
+  const fineStepM = coarseStepM / 2;
   const checks: { name: string; passed: boolean; value: number }[] = [];
   for (const axis of ['y', 'z'] as const) {
     const maximum = axis === 'y' ? input.heightM : input.widthM;
     for (const fraction of [0, 0.25, 0.5, 0.75, 1]) {
       const yM = axis === 'y' ? maximum * fraction : input.heightM * 0.5;
       const zM = axis === 'z' ? maximum * fraction : input.widthM * 0.5;
-      const derivative = evaluateRectangularDuctVelocityDerivativePerM(
-        yM, zM, axis, input, pressureDropPa, stepM,
+      const coarse = evaluateRectangularDuctVelocityDerivativePerM(
+        yM, zM, axis, input, pressureDropPa, coarseStepM,
       );
+      const fine = evaluateRectangularDuctVelocityDerivativePerM(
+        yM, zM, axis, input, pressureDropPa, fineStepM,
+      );
+      const velocityScalePerM = Math.max(
+        Math.abs(evaluateRectangularDuctVelocityMps(yM, zM, input, pressureDropPa)) / maximum,
+        1e-12,
+      );
+      const relativeStepDifference = Math.abs(coarse - fine) /
+        Math.max(Math.abs(fine), velocityScalePerM * 1e-8);
       checks.push({
         name: `${axis}-derivative at ${fraction * 100}% of duct span is finite`,
-        passed: Number.isFinite(derivative),
-        value: derivative,
+        passed: Number.isFinite(coarse) && Number.isFinite(fine),
+        value: fine,
+      });
+      checks.push({
+        name: `${axis}-derivative at ${fraction * 100}% is stable under step halving`,
+        passed: Number.isFinite(relativeStepDifference) && relativeStepDifference < 2e-4,
+        value: relativeStepDifference,
       });
     }
   }
