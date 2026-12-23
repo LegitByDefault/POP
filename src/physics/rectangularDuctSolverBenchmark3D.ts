@@ -358,6 +358,10 @@ export function diagnoseRectangularDuctGradientStencil3D(cellsPerAxis: number): 
   interiorStencilSampleCountMin: number;
   interiorStencilSampleCountMean: number;
   interiorStencilSampleCountMax: number;
+  twoRingInteriorStencilSampleCountMin: number;
+  twoRingInteriorStencilSampleCountMean: number;
+  twoRingInteriorStencilSampleCountMax: number;
+  twoRingInteriorStencilConditionNumberMax: number;
   interiorStencilConditionNumberMax: number;
   wallAdjacentStencilCount: number;
   wallAdjacentStencilSampleCountMean: number;
@@ -456,6 +460,14 @@ export function diagnoseRectangularDuctGradientStencil3D(cellsPerAxis: number): 
   }
   const interiorStencils = interiorStencilEntries.map(({ stencil }) => stencil);
   const interiorSampleCounts = interiorStencils.map(stencil => stencil.samples.length);
+  const twoRingInteriorStencils = interiorStencilEntries.map(({ index }) => ({
+    centerM: stencils[index].centerM,
+    samples: expandedSamples[index][0].samples,
+  }));
+  const twoRingInteriorSampleCounts = twoRingInteriorStencils.map(stencil => stencil.samples.length);
+  const twoRingInteriorStencilConditionNumberMax = Math.max(...twoRingInteriorStencils.map(stencil =>
+    gradientStencilConditionNumber3D(stencil.centerM, stencil.samples)
+  ));
   const interiorStencilConditionNumberMax = Math.max(...interiorStencils.map(stencil =>
     gradientStencilConditionNumber3D(stencil.centerM, stencil.samples)
   ));
@@ -918,6 +930,10 @@ export function diagnoseRectangularDuctGradientStencil3D(cellsPerAxis: number): 
     interiorStencilSampleCountMin: Math.min(...interiorSampleCounts),
     interiorStencilSampleCountMean: interiorSampleCounts.reduce((sum, value) => sum + value, 0) / interiorSampleCounts.length,
     interiorStencilSampleCountMax: Math.max(...interiorSampleCounts),
+    twoRingInteriorStencilSampleCountMin: Math.min(...twoRingInteriorSampleCounts),
+    twoRingInteriorStencilSampleCountMean: twoRingInteriorSampleCounts.reduce((sum, value) => sum + value, 0) / twoRingInteriorSampleCounts.length,
+    twoRingInteriorStencilSampleCountMax: Math.max(...twoRingInteriorSampleCounts),
+    twoRingInteriorStencilConditionNumberMax,
     interiorStencilConditionNumberMax,
     wallAdjacentStencilCount: wallAdjacentInteriorStencils.length,
     wallAdjacentStencilSampleCountMean,
