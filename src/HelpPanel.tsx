@@ -1,5 +1,3 @@
-import React from 'react';
-
 type Props={open:boolean;onClose:()=>void};
 
 export default function HelpPanel({open,onClose}:Props){
