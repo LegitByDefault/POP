@@ -8,6 +8,7 @@ let importerPromise:Promise<Awaited<ReturnType<typeof occtImportJs>>>|null=null;
 self.onmessage=async(event:MessageEvent<RequestMessage>)=>{
  try{
   const buffer=event.data.buffer;
+  self.postMessage({type:'progress',stage:'Initializing OpenCascade WebAssembly…'});
   if(!importerPromise){
    importerPromise=(async()=>{
     const response=await fetch(wasmUrl);
@@ -17,6 +18,7 @@ self.onmessage=async(event:MessageEvent<RequestMessage>)=>{
    })();
   }
   importer=await importerPromise;
+  self.postMessage({type:'progress',stage:'Converting STEP geometry…'});
   const result=importer.ReadStepFile(new Uint8Array(buffer),{
    linearUnit:'millimeter',
    linearDeflectionType:'bounding_box_ratio',
