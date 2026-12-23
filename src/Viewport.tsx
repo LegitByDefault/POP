@@ -252,7 +252,7 @@ function createThreadedConnector(units:string,color=0x27d9ed,diameterIn=.5,pitch
  group.name='POP fixed '+design+' '+gender+' mounting connector';
  const metal=new THREE.MeshStandardMaterial({color,metalness:.68,roughness:.24,emissive:0x07515b,emissiveIntensity:.45});
  const silver=new THREE.MeshStandardMaterial({color:0xe1edf4,metalness:.82,roughness:.2,emissive:0x253c48,emissiveIntensity:.2});
- const flange=new THREE.Mesh(new THREE.CylinderGeometry(majorRadius*1.32,majorRadius*1.32,.09*scale,64),silver);flange.rotation.z=-Math.PI/2;flange.position.x=-.045*scale;group.add(flange);
+ // Keep the fixed connector compact; a broad backing flange looked like a loose plate.
  if(design==='quarterturn'){
   const outer=majorRadius*1.22,inner=majorRadius*.88;
   if(gender==='male'){
@@ -271,7 +271,7 @@ function createThreadedConnector(units:string,color=0x27d9ed,diameterIn=.5,pitch
   for(let i=0;i<=segments;i++){const t=i/segments,angle=t*turns*Math.PI*2*handSign,axial=t*length;for(let k=0;k<4;k++){const radius=radii[k];threadPositions.push(axial+profileOffsets[k],radius*Math.cos(angle),radius*Math.sin(angle));}}
   for(let i=0;i<segments;i++)for(let k=0;k<3;k++){const a=i*4+k,b=a+4;threadIndices.push(a,b,a+1,b,b+1,a+1);}
   const geometry=new THREE.BufferGeometry();geometry.setAttribute('position',new THREE.Float32BufferAttribute(threadPositions,3));geometry.setIndex(threadIndices);geometry.computeVertexNormals();group.add(new THREE.Mesh(geometry,silver));
-  const lip=new THREE.Mesh(new THREE.TorusGeometry(female?outerRadius:majorRadius,.018*scale,12,64),silver);lip.rotation.y=Math.PI/2;lip.position.x=length;group.add(lip);
+ // Keep the thread end clear; omit the decorative ring that looked detached.
   group.userData.popConnectorSpec={design,gender,diameterIn,lengthIn:length/scale,threadTurns:turns,pitchIn,threadStandard:design==='coarselock'?'POP CoarseLock · deliberately coarse thread preview':'configurable thread preview',threadHandedness:handedness,fitStatus:'visual-only; internal female thread is not boolean-cut or tolerance-validated'};
  }
  group.traverse(object=>{if(object instanceof THREE.Mesh){object.renderOrder=15;object.frustumCulled=false;}});return group;
