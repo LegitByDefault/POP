@@ -75,6 +75,7 @@ export default function Viewport({running,cutaway,showTracers,particleStyle='dot
   let cancelled=false;
   const finish=(root:THREE.Object3D)=>{
    if(cancelled)return;
+   try{
    const group=new THREE.Group();group.add(root);
    const box=new THREE.Box3().setFromObject(group);
    if(box.isEmpty()){onModelError('The file loaded but contains no renderable geometry.');return;}
@@ -88,6 +89,7 @@ export default function Viewport({running,cutaway,showTracers,particleStyle='dot
    s.camera.near=Math.max(s.radius/10000,.000001);s.camera.far=Math.max(s.radius*100,100);s.camera.updateProjectionMatrix();
    s.camera.position.copy(s.target).addScaledVector(direction,distance);s.camera.lookAt(s.target);
    if(componentHighlightRef.current){s.scene.remove(componentHighlightRef.current);componentHighlightRef.current.geometry.dispose();(componentHighlightRef.current.material as THREE.Material).dispose();componentHighlightRef.current=null;}const diagnostics=analyzeGeometry(root);componentBoundsRef.current=new Map((diagnostics.components??[]).map(component=>[component.id,new THREE.Box3(new THREE.Vector3(component.bounds[0],component.bounds[1],component.bounds[2]),new THREE.Vector3(component.bounds[3],component.bounds[4],component.bounds[5]))]));const topology=new THREE.Group();const addIssueLines=(positions:number[],color:number)=>{const geometry=new THREE.BufferGeometry();geometry.setAttribute('position',new THREE.Float32BufferAttribute(positions,3));const lines=new THREE.LineSegments(geometry,new THREE.LineBasicMaterial({color,depthTest:false,transparent:true,opacity:1}));lines.renderOrder=24;topology.add(lines);};addIssueLines(diagnostics.boundaryEdgePositions,0xffa43a);addIssueLines(diagnostics.nonManifoldEdgePositions,0xff3b81);addIssueLines(diagnostics.degenerateTrianglePositions,0x35d7e8);topology.children[0].visible=showOpenEdgesRef.current;topology.children[1].visible=showNonManifoldEdgesRef.current;topology.children[2].visible=showDegenerateTrianglesRef.current;topology.visible=showTopologyIssuesRef.current;s.scene.add(topology);topologyOverlayRef.current=topology;onModelInfo({dimensions:`${size.x.toPrecision(5)} × ${size.y.toPrecision(5)} × ${size.z.toPrecision(5)}`,meshes:countMeshes(root),format:modelFormat,diagnostics});
+   }catch(error){if(!cancelled)onModelError(error instanceof Error?error.message:'The STL was read, but POP could not prepare its geometry.');}
   };
   const fail=(e:unknown)=>{if(!cancelled)onModelError(e instanceof Error?e.message:'Unable to load this model file.');};
   if(modelFormat==='STL'){new STLLoader().load(modelUrl,g=>{const m=new THREE.Mesh(g,new THREE.MeshStandardMaterial({color:0x8299b1,metalness:.2,roughness:.55,side:THREE.DoubleSide}));finish(m);},undefined,fail);}
