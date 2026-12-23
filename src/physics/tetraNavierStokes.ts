@@ -1001,8 +1001,31 @@ export function validateTetraViscousFaceAssembly3D(): {
   const affineInteriorTractionError = Math.hypot(...affineExpected.map((value, axis) =>
     affineAssembly.integratedFaceFluxes[0][axis + 1] - value
   ));
+  const unequalDistanceTopology = {
+    faces: [{
+      ownerCell: 0, neighborCell: 1, boundaryName: null,
+      centerM: [0, 0, 0], outwardNormal: [0, 1, 0], areaM2: 1,
+    }],
+  } as unknown as import('./gmshFluidMesh').GmshFiniteVolumeTopology;
+  const lowShear: PrimitiveGradients3D = {
+    velocityGradientPerS: [[0, 2, 0], [0, 0, 0], [0, 0, 0]],
+    temperatureGradientKPerM: [0, 0, 0],
+  };
+  const highShear: PrimitiveGradients3D = {
+    velocityGradientPerS: [[0, 6, 0], [0, 0, 0], [0, 0, 0]],
+    temperatureGradientKPerM: [0, 0, 0],
+  };
+  const unequalDistanceAssembly = assembleTetraViscousFaceFluxes3D(
+    unequalDistanceTopology, states, [lowShear, highShear], transport,
+    { cellCentersM: [[0, -1, 0], [0, 2, 0]] },
+  );
+  const unequalDistanceExpected = transport.dynamicViscosityPaS * (2 * 2 + 1 * 6) / 3;
+  const unequalDistanceInterpolationError = Math.abs(
+    unequalDistanceAssembly.integratedFaceFluxes[0][1] - unequalDistanceExpected,
+  );
   const checks = [
     { name: 'Skew interior face preserves the analytic affine Newtonian traction', passed: affineInteriorTractionError < 1e-12, value: affineInteriorTractionError, limit: 1e-12 },
+    { name: 'Unequal centroid-to-face distances use linear face-plane gradient interpolation', passed: unequalDistanceInterpolationError < 1e-12, value: unequalDistanceInterpolationError, limit: 1e-12 },
     { name: 'Interior viscous face contributes equal and opposite cell residuals', passed: equalOppositeError < 1e-12, value: equalOppositeError, limit: 1e-12 },
     { name: 'Unspecified outlet viscous boundary flux is not fabricated', passed: openBoundaryFluxMagnitude === 0, value: openBoundaryFluxMagnitude, limit: 0 },
     { name: 'Integrated viscous face flux is finite and nonzero for the shear fixture', passed: assembled.integratedFaceFluxes[0].every(Number.isFinite) && Math.abs(assembled.integratedFaceFluxes[0][1]) > 0, value: Math.abs(assembled.integratedFaceFluxes[0][1]), limit: 0 },
