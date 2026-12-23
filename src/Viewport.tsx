@@ -49,7 +49,7 @@ export default function Viewport({running,cutaway,showTracers,particleStyle='dot
   for(let i=0;i<180;i++){const m=new THREE.Mesh(new THREE.SphereGeometry(.025,8,8),tracerMat);m.position.set((Math.random()-.5)*7,(Math.random()-.5)*1.35,(Math.random()-.5)*1.35);scene.add(m);tracers.push(m);}
   const axes=new THREE.AxesHelper(1.2);axes.position.set(-4.1,-1.25,-1.3);scene.add(axes);
   const target=new THREE.Vector3(0,0,0);let radius=5; const raycaster=new THREE.Raycaster();const particleRaycaster=new THREE.Raycaster(); const pointer=new THREE.Vector2();
-  const resize=()=>{if(!host.current)return;const w=host.current.clientWidth,h=host.current.clientHeight;camera.aspect=w/h;camera.updateProjectionMatrix();renderer.setSize(w,h);};resize();
+  const resize=()=>{if(!host.current)return;const rect=host.current.getBoundingClientRect(),w=Math.max(1,Math.floor(rect.width)),h=Math.max(1,Math.floor(rect.height));camera.aspect=w/h;camera.updateProjectionMatrix();renderer.setSize(w,h,false);const active=state.current;if(active?.imported&&active.radius>0){const direction=camera.position.clone().sub(active.target);if(direction.lengthSq()<1e-10)direction.set(1,.72,1.28);direction.normalize();camera.position.copy(active.target).addScaledVector(direction,cameraDistanceToFit(camera,active.radius));camera.lookAt(active.target);}};resize();
   let drag=false,pan=false,moved=false,lastX=0,lastY=0,downX=0,downY=0;const el=renderer.domElement;
   const down=(e:PointerEvent)=>{drag=true;moved=false;pan=e.button===2;lastX=e.clientX;lastY=e.clientY;downX=e.clientX;downY=e.clientY;el.setPointerCapture(e.pointerId);};
   const move=(e:PointerEvent)=>{if(!drag)return;const dx=e.clientX-lastX,dy=e.clientY-lastY;if(Math.abs(e.clientX-downX)>4||Math.abs(e.clientY-downY)>4)moved=true;lastX=e.clientX;lastY=e.clientY;if(pan){const offset=camera.position.clone().sub(target);const right=new THREE.Vector3().crossVectors(offset,camera.up).normalize();const up=new THREE.Vector3().crossVectors(right,offset).normalize();const viewRadius=state.current?.radius??radius;const shift=right.multiplyScalar(-dx*viewRadius*.0015).add(up.multiplyScalar(dy*viewRadius*.0015));camera.position.add(shift);target.add(shift);}else{const offset=camera.position.clone().sub(target);const orbitUp=camera.up.clone().normalize();offset.applyAxisAngle(orbitUp,-dx*.008);const right=new THREE.Vector3().crossVectors(offset,orbitUp).normalize();offset.applyAxisAngle(right,dy*.008);camera.position.copy(target).add(offset);}camera.lookAt(target);};
@@ -76,7 +76,9 @@ export default function Viewport({running,cutaway,showTracers,particleStyle='dot
   const finish=(root:THREE.Object3D)=>{
    if(cancelled)return;
    try{
-   const group=new THREE.Group();group.add(root);
+   const group=new THREE.Group();group.add(root);group.updateMatrixWorld(true);
+   // STL files can omit useful vertex normals; rebuild them before the first render.
+   root.traverse(object=>{if(object instanceof THREE.Mesh){const geometry=object.geometry;if(geometry.getAttribute('position')&&!geometry.getAttribute('normal'))geometry.computeVertexNormals();geometry.computeBoundingSphere();object.visible=true;}});
    const box=new THREE.Box3().setFromObject(group);
    if(box.isEmpty()){onModelError('The file loaded but contains no renderable geometry.');return;}
    const size=box.getSize(new THREE.Vector3());const center=box.getCenter(new THREE.Vector3());
