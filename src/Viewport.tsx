@@ -112,8 +112,9 @@ export default function Viewport({modelFiles=[],modelName,running,cutaway,showTr
 
   const fail=(e:unknown)=>{clearStepWorkerTimeout();if(!cancelled){setRenderStatus('MODEL LOAD FAILED · '+(e instanceof Error?e.message:String(e)));onModelError(e instanceof Error?e.message:'Unable to load this model file.');}};
 
-  const ext=modelFormat.toLowerCase();
-  if(ext==='STEP'||ext==='STP'){
+  const ext=modelFormat.trim().toLowerCase();
+  setRenderStatus(`IMPORT REQUEST RECEIVED · ${ext.toUpperCase()} · preparing loader…`);
+  if(ext==='step'||ext==='stp'){
    setRenderStatus('STEP IMPORT STARTED · preparing background converter…');
    const worker=new Worker(new URL('./stepImport.worker.ts',import.meta.url),{type:'module'});
    const armWorkerTimeout=()=>{clearStepWorkerTimeout();stepWorkerTimeout=setTimeout(()=>{worker.terminate();fail(new Error('STEP conversion exceeded 3 minutes without finishing. The file may be too complex for the current browser converter.'));},180000);};
@@ -126,14 +127,15 @@ export default function Viewport({modelFiles=[],modelName,running,cutaway,showTr
    source.arrayBuffer().then(buffer=>{if(!cancelled){setRenderStatus('STEP FILE READ · starting geometry conversion…');worker.postMessage({buffer},[buffer]);}}).catch(fail);
    return()=>{cancelled=true;clearStepWorkerTimeout();worker.terminate();companionUrls.forEach(url=>URL.revokeObjectURL(url));};
   }
-  if(ext==='STL'){new STLLoader(manager).load(modelUrl,g=>{const position=g.getAttribute('position');if(position){g.setDrawRange(0,g.getIndex()?.count??position.count);g.computeBoundingBox();g.computeBoundingSphere();}const material=new THREE.MeshStandardMaterial({color:0xb7d8f5,side:THREE.DoubleSide,roughness:.62,metalness:.04});const m=new THREE.Mesh(g,material);m.name='Imported STL';m.visible=true;m.frustumCulled=false;finish(m);},undefined,fail);}
-  else if(ext==='OBJ'){
+  if(ext==='stl'){new STLLoader(manager).load(modelUrl,g=>{const position=g.getAttribute('position');if(position){g.setDrawRange(0,g.getIndex()?.count??position.count);g.computeBoundingBox();g.computeBoundingSphere();}const material=new THREE.MeshStandardMaterial({color:0xb7d8f5,side:THREE.DoubleSide,roughness:.62,metalness:.04});const m=new THREE.Mesh(g,material);m.name='Imported STL';m.visible=true;m.frustumCulled=false;finish(m);},undefined,fail);}
+  else if(ext==='obj'){
    const stem=modelName.replace(/\\.[^.]+$/,'').toLowerCase();
    const materialFile=modelFiles.find(file=>file.name.toLowerCase()===stem+'.mtl')??modelFiles.find(file=>file.name.toLowerCase().endsWith('.mtl'));
    const loadObj=async()=>{const loader=new OBJLoader(manager);if(materialFile){const materials=new MTLLoader(manager).parse(await materialFile.text(),'');materials.preload();loader.setMaterials(materials);}loader.load(modelUrl,finish,undefined,fail);};
    void loadObj().catch(fail);
   }
-  else if(ext==='GLTF'||ext==='GLB'){const source=modelFiles.find(file=>file.name.toLowerCase()===modelName.toLowerCase());if(!source){fail(new Error('The selected glTF file is no longer available.'));}else{const loader=new GLTFLoader(manager);source.arrayBuffer().then(buffer=>{if(!cancelled)loader.parse(buffer,'',g=>finish(g.scene),fail);}).catch(fail);}}
+  else if(ext==='gltf'||ext==='glb'){const source=modelFiles.find(file=>file.name.toLowerCase()===modelName.toLowerCase());if(!source){fail(new Error('The selected glTF file is no longer available.'));}else{const loader=new GLTFLoader(manager);source.arrayBuffer().then(buffer=>{if(!cancelled)loader.parse(buffer,'',g=>finish(g.scene),fail);}).catch(fail);}}
+  else {fail(new Error(`Unsupported model format "${modelFormat}". Choose STEP/STP, STL, OBJ, GLB, or glTF.`));}
   return()=>{cancelled=true;companionUrls.forEach(url=>URL.revokeObjectURL(url));};
  },[modelUrl,modelFormat,modelName,modelFiles,units,onModelInfo,onModelError]);
  useEffect(()=>{const s=state.current;if(!s)return;const sampleClip=cutaway?[new THREE.Plane(new THREE.Vector3(0,0,1),0)]:[];s.sample.traverse(o=>{if(o instanceof THREE.Mesh){const mats=Array.isArray(o.material)?o.material:[o.material];mats.forEach(m=>{m.clippingPlanes=sampleClip;});}});if(s.imported){const focusedBounds=focusedComponentId===null?null:componentBoundsRef.current.get(focusedComponentId)??null;const modelClip=cutaway&&s.bounds?[createLongitudinalCutawayPlane(s.imported,s.bounds,cutawayOffset,cutawayRotation,focusedBounds)]:[];s.imported.traverse(o=>{if(o instanceof THREE.Mesh){const mats=Array.isArray(o.material)?o.material:[o.material];mats.forEach(m=>{m.clippingPlanes=modelClip;});}});}s.tracers.forEach((t,i)=>t.visible=showTracers&&i<Math.max(1,Math.min(s.tracers.length,Math.round(90*flowDensity))));},[cutaway,cutawayOffset,cutawayRotation,showTracers,modelUrl,flowDensity,focusedComponentId]);
