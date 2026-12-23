@@ -398,14 +398,12 @@ export function diagnoseRectangularDuctGradientStencil3D(cellsPerAxis: number): 
     const cell = mesh.tetrahedra[index];
     const center = stencils[index].centerM;
     if (center[0] < 0.1 * lengthM || center[0] > 0.9 * lengthM) continue;
-    const exactY = (
-      evaluateRectangularDuctVelocityMps(center[1] + h, center[2], input, pressureDropPa) -
-      evaluateRectangularDuctVelocityMps(center[1] - h, center[2], input, pressureDropPa)
-    ) / (2 * h);
-    const exactZ = (
-      evaluateRectangularDuctVelocityMps(center[1], center[2] + h, input, pressureDropPa) -
-      evaluateRectangularDuctVelocityMps(center[1], center[2] - h, input, pressureDropPa)
-    ) / (2 * h);
+    const exactY = evaluateRectangularDuctVelocityDerivativePerM(
+      center[1], center[2], 'y', input, pressureDropPa, h,
+    );
+    const exactZ = evaluateRectangularDuctVelocityDerivativePerM(
+      center[1], center[2], 'z', input, pressureDropPa, h,
+    );
     const referenceMagnitudeSquared = exactY ** 2 + exactZ ** 2;
     const reconstructions = [
       stencils[index].samples,
