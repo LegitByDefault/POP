@@ -247,10 +247,10 @@ function clearBoundaryOverlay(scene:THREE.Scene|undefined,ref:{current:THREE.Lin
 function unitsToScene(units:string){return units==='mm'?25.4:units==='cm'?2.54:units==='m'?0.0254:1;}
 function createThreadedConnector(units:string,color=0x36c7d5):THREE.Group{
  const scale=unitsToScene(units),length=.4*scale,majorRadius=.25*scale,coreRadius=majorRadius*.91,group=new THREE.Group();
- const core=new THREE.Mesh(new THREE.CylinderGeometry(coreRadius,coreRadius,length*.9,64,1,false),new THREE.MeshStandardMaterial({color,metalness:.72,roughness:.3}));
+ const core=new THREE.Mesh(new THREE.CylinderGeometry(coreRadius,coreRadius,length,64,1,false),new THREE.MeshStandardMaterial({color,metalness:.72,roughness:.3}));
  core.rotation.z=-Math.PI/2;core.position.x=length*.25;group.add(core);
  const turns=5,points:THREE.Vector3[]=[];
- for(let i=0;i<=turns*32;i++){const t=i/(turns*32),angle=t*turns*Math.PI*2,x=length*(.05+.9*t);points.push(new THREE.Vector3(x,majorRadius*.94*Math.cos(angle),majorRadius*.94*Math.sin(angle)));}
+ for(let i=0;i<=turns*32;i++){const t=i/(turns*32),angle=t*turns*Math.PI*2,x=length*(-.25+t);points.push(new THREE.Vector3(x,majorRadius*.94*Math.cos(angle),majorRadius*.94*Math.sin(angle)));}
  const threadCurve=new THREE.CatmullRomCurve3(points,false,'centripetal');
  const thread=new THREE.Mesh(new THREE.TubeGeometry(threadCurve,turns*48,.012*scale,8,false),new THREE.MeshStandardMaterial({color:0xb9c6d3,metalness:.82,roughness:.24}));
  group.add(thread);
