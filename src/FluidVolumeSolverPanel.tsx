@@ -356,10 +356,14 @@ export default function FluidVolumeSolverPanel({ ambientPressureKPa }: { ambient
       activeDuctRunRef.current = null;
       setDuctBenchmarkRunning(false);
     };
-    const persistFailure = (message: string) => persistRun({
-      status: 'failed', buildId: DUCT_WORKER_BUILD_ID, startedAt,
-      updatedAt: new Date().toISOString(), progress: lastProgress, error: message,
-    });
+    const persistFailure = (message: string) => {
+      const failedRun: StoredDuctBenchmarkRun = {
+        status: 'failed', buildId: DUCT_WORKER_BUILD_ID, startedAt,
+        updatedAt: new Date().toISOString(), progress: lastProgress, error: message,
+      };
+      setRecoveredDuctRun(failedRun);
+      return persistRun(failedRun);
+    };
     const expectedWorkerBuildId = DUCT_WORKER_BUILD_ID;
     let verifiedWorkerHandshake = false;
     worker.onmessage = (event: MessageEvent) => {
