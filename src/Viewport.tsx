@@ -257,7 +257,7 @@ function createThreadedConnector(units:string,color=0x27d9ed,diameterIn=.5,pitch
  core.rotation.z=-Math.PI/2;core.position.x=length*.5;core.frustumCulled=false;group.add(core);
  const flange=new THREE.Mesh(new THREE.CylinderGeometry(majorRadius*1.32,majorRadius*1.32,.09*scale,64),silver);
  flange.rotation.z=-Math.PI/2;flange.position.x=-.045*scale;flange.frustumCulled=false;group.add(flange);
- const turns=Math.max(2,Math.round(length/threadPitch)),segments=turns*64,handSign=handedness==='right'?1:-1,threadDepth=majorRadius-coreRadius,profileOffsets=[-.5,-.25,.25,.5].map(v=>v*threadPitch),profileRadii=[coreRadius,majorRadius,majorRadius,coreRadius],threadPositions:number[]=[],threadIndices:number[]=[];
+ const turns=Math.max(2,Math.round(length/threadPitch)),segments=turns*64,handSign=handedness==='right'?1:-1,profileOffsets=[-.5,-.25,.25,.5].map(v=>v*threadPitch),profileRadii=[coreRadius,majorRadius,majorRadius,coreRadius],threadPositions:number[]=[],threadIndices:number[]=[];
  for(let i=0;i<=segments;i++){const t=i/segments,angle=t*turns*Math.PI*2*handSign,axial=t*length;for(let k=0;k<profileOffsets.length;k++){const radius=profileRadii[k];threadPositions.push(axial+profileOffsets[k],radius*Math.cos(angle),radius*Math.sin(angle));}}
  for(let i=0;i<segments;i++)for(let k=0;k<profileOffsets.length-1;k++){const a=i*profileOffsets.length+k,b=a+profileOffsets.length;threadIndices.push(a,b,a+1,b,b+1,a+1);}
  const threadGeometry=new THREE.BufferGeometry();threadGeometry.setAttribute('position',new THREE.Float32BufferAttribute(threadPositions,3));threadGeometry.setIndex(threadIndices);threadGeometry.computeVertexNormals();
