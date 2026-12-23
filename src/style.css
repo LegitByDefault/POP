@@ -4,4 +4,4 @@
 .viewport:has(canvas){cursor:grab}
 .viewport:has(canvas):active{cursor:grabbing}
 
-.viewport-debug{position:absolute;left:16px;right:16px;bottom:10px;z-index:5;padding:8px 10px;border:1px solid #53677b;border-radius:5px;background:rgba(5,10,16,.92);color:#e5edf6;font:10px/1.5 ui-monospace,SFMono-Regular,Consolas,monospace;overflow-wrap:anywhere;pointer-events:none}
+.viewport-debug{position:absolute;left:16px;right:16px;bottom:10px;z-index:5;display:flex;align-items:center;gap:12px;padding:8px 10px;border:1px solid #53677b;border-radius:5px;background:rgba(5,10,16,.96);color:#e5edf6;font:10px/1.5 ui-monospace,SFMono-Regular,Consolas,monospace;overflow-wrap:anywhere;pointer-events:auto}.viewport-debug span{flex:1;min-width:0}.viewport-debug button{flex:none;background:#26394b;border:1px solid #61778d;border-radius:4px;color:#fff;padding:6px 9px;font:600 10px/1.2 ui-sans-serif,system-ui;cursor:pointer}.viewport-debug button:hover{background:#354e65}
