@@ -3,3 +3,5 @@
 .toolbar-actions button.selected{background:#17434b;border-color:#35b8c9;color:#8ce5ed}
 .viewport:has(canvas){cursor:grab}
 .viewport:has(canvas):active{cursor:grabbing}
+
+.viewport-debug{position:absolute;left:16px;right:16px;bottom:10px;z-index:5;padding:8px 10px;border:1px solid #53677b;border-radius:5px;background:rgba(5,10,16,.92);color:#e5edf6;font:10px/1.5 ui-monospace,SFMono-Regular,Consolas,monospace;overflow-wrap:anywhere;pointer-events:none}
