@@ -65,7 +65,20 @@ export function calculateRectangularDuctPressureDrop(
 export function evaluateRectangularDuctVelocityMps(yM: number, zM: number, input: RectangularDuctReferenceInput, pressureDropPa: number): number {
   const width = Math.max(input.widthM, input.heightM);
   const height = Math.min(input.widthM, input.heightM);
-  if (![yM, zM, pressureDropPa].every(Number.isFinite) || yM < 0 || yM > height || zM < 0 || zM > width || pressureDropPa <= 0) throw new RangeError('Rectangular-duct profile coordinates and pressure drop must be finite and inside the duct.');
+  const validDimensions = [input.lengthM, input.widthM, input.heightM, input.dynamicViscosityPaS]
+    .every(Number.isFinite) && input.lengthM > 0 && input.widthM > 0 &&
+    input.heightM > 0 && input.dynamicViscosityPaS > 0;
+  const validSample = [yM, zM, pressureDropPa].every(Number.isFinite) &&
+    yM >= 0 && yM <= height && zM >= 0 && zM <= width && pressureDropPa > 0;
+  if (!validDimensions || !validSample) {
+    throw new RangeError(
+      'Invalid rectangular-duct profile evaluation: ' +
+      `y=${yM} m (valid 0–${height} m), z=${zM} m (valid 0–${width} m), ` +
+      `pressureDrop=${pressureDropPa} Pa; input length=${input.lengthM} m, ` +
+      `width=${input.widthM} m, height=${input.heightM} m, ` +
+      `viscosity=${input.dynamicViscosityPaS} Pa·s.`,
+    );
+  }
   const gradient = pressureDropPa / input.lengthM;
   let sum = 0;
   for (let index = 0; index < 120; index++) {
