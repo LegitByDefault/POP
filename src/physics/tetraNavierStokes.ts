@@ -757,19 +757,45 @@ export function assembleTetraViscousFaceFluxes3D(
     if (neighbor !== null && (!Number.isInteger(neighbor) || neighbor < 0 || neighbor >= cellStates.length || neighbor === owner)) {
       throw new Error('Viscous assembly received an invalid interior-face neighbor.');
     }
+    // Interpolate cell-centred states and gradients to the actual face plane.
+    // On a general tetrahedral mesh the face is not equidistant from the two
+    // cell centroids; arithmetic averaging therefore samples the wrong point.
+    // Linear normal interpolation is exact for fields varying linearly between
+    // centroids and reduces to the arithmetic average on symmetric faces.
+    let ownerWeight = 1;
+    let neighborWeight = 0;
+    if (neighbor !== null && options.cellCentersM) {
+      if (!face.centerM?.every(Number.isFinite)) {
+        throw new Error('Interior viscous interpolation requires a finite face centre when cell centres are supplied.');
+      }
+      const ownerDistance = Math.abs(options.cellCentersM[owner].reduce(
+        (sum, value, axis) => sum + (value - face.centerM[axis]) * face.outwardNormal[axis], 0,
+      ));
+      const neighborDistance = Math.abs(options.cellCentersM[neighbor].reduce(
+        (sum, value, axis) => sum + (value - face.centerM[axis]) * face.outwardNormal[axis], 0,
+      ));
+      const distanceSum = ownerDistance + neighborDistance;
+      if (!(ownerDistance > 0) || !(neighborDistance > 0) || !Number.isFinite(distanceSum)) {
+        throw new Error('Interior viscous interpolation requires positive finite centroid-to-face distances.');
+      }
+      ownerWeight = neighborDistance / distanceSum;
+      neighborWeight = ownerDistance / distanceSum;
+    } else if (neighbor !== null) {
+      ownerWeight = neighborWeight = 0.5;
+    }
     const state = neighbor === null ? cellStates[owner] : {
-      densityKgM3: 0.5 * (cellStates[owner].densityKgM3 + cellStates[neighbor].densityKgM3),
-      pressurePa: 0.5 * (cellStates[owner].pressurePa + cellStates[neighbor].pressurePa),
+      densityKgM3: ownerWeight * cellStates[owner].densityKgM3 + neighborWeight * cellStates[neighbor].densityKgM3,
+      pressurePa: ownerWeight * cellStates[owner].pressurePa + neighborWeight * cellStates[neighbor].pressurePa,
       velocityMps: cellStates[owner].velocityMps.map((value, axis) =>
-        0.5 * (value + cellStates[neighbor!].velocityMps[axis])
+        ownerWeight * value + neighborWeight * cellStates[neighbor!].velocityMps[axis]
       ) as [number, number, number],
     };
     const gradients = neighbor === null ? cellGradients[owner] : {
       velocityGradientPerS: cellGradients[owner].velocityGradientPerS.map((row, i) =>
-        row.map((value, j) => 0.5 * (value + cellGradients[neighbor!].velocityGradientPerS[i][j]))
+        row.map((value, j) => ownerWeight * value + neighborWeight * cellGradients[neighbor!].velocityGradientPerS[i][j])
       ) as PrimitiveGradients3D['velocityGradientPerS'],
       temperatureGradientKPerM: cellGradients[owner].temperatureGradientKPerM.map((value, axis) =>
-        0.5 * (value + cellGradients[neighbor!].temperatureGradientKPerM[axis])
+        ownerWeight * value + neighborWeight * cellGradients[neighbor!].temperatureGradientKPerM[axis]
       ) as [number, number, number],
     };
     const faceWallVelocity = options.wallVelocityByBoundaryNameMps?.[face.boundaryName ?? ''] ?? wallVelocity;
