@@ -33,3 +33,15 @@
 .help-callout{padding:12px 14px;border-left:3px solid #d5a84f;border-radius:4px;background:#28251e;color:#e4d4b2!important}
 .help-footer{display:flex;align-items:center;justify-content:space-between;padding:12px 30px;border-top:1px solid #29394a;color:#8499ad;font-size:10px}
 @media(max-width:760px){.help-backdrop{padding:0}.help-panel{border-radius:0}.help-header{padding:18px}.help-content{grid-template-columns:1fr;gap:10px;padding:12px 18px}.help-toc{position:static;max-height:115px;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));overflow:auto;padding:0}.help-article{padding-right:4px}.help-footer{padding:10px 18px}.header-help-button{margin-left:6px}}
+
+/* Inspector hierarchy: keep setup visible; tuck away diagnostic/solver detail. */
+.inspector-accordion{margin-top:18px;border-top:1px solid #293646;padding-top:12px}
+.inspector-accordion>summary{display:flex;align-items:center;justify-content:space-between;gap:12px;list-style:none;cursor:pointer;color:#9eb2c5;font-size:10px;font-weight:750;letter-spacing:.13em;padding:5px 2px}
+.inspector-accordion>summary::-webkit-details-marker{display:none}
+.inspector-accordion>summary::after{content:'＋';color:#69d6df;font-size:14px}
+.inspector-accordion[open]>summary::after{content:'−'}
+.inspector-accordion>summary:hover{color:#8ce5ed}
+.inspector-accordion>.inspector-block{border-top:0;margin-top:8px;padding-top:4px}
+.inspector-accordion>.inspector-block>h4{display:none}
+.model-units-panel{border-top:1px solid #3a6671;background:linear-gradient(135deg,rgba(26,64,74,.18),transparent);padding:14px 12px;border-radius:7px}
+.model-units-panel select{width:100%;background:#1a2532;border:1px solid #3b6470;border-radius:5px;padding:10px;color:#e3ebf4}
