@@ -257,10 +257,11 @@ function createThreadedConnector(units:string,color=0x27d9ed,diameterIn=.5,pitch
  core.rotation.z=-Math.PI/2;core.position.x=length*.5;core.frustumCulled=false;group.add(core);
  const flange=new THREE.Mesh(new THREE.CylinderGeometry(majorRadius*1.32,majorRadius*1.32,.09*scale,64),silver);
  flange.rotation.z=-Math.PI/2;flange.position.x=-.045*scale;flange.frustumCulled=false;group.add(flange);
- const turns=Math.max(2,Math.round(length/threadPitch)),points:THREE.Vector3[]=[];
- for(let i=0;i<=turns*48;i++){const t=i/(turns*48),angle=t*turns*Math.PI*2*(handedness==='right'?1:-1),x=t*length;points.push(new THREE.Vector3(x,majorRadius*.99*Math.cos(angle),majorRadius*.99*Math.sin(angle)));}
- const threadCurve=new THREE.CatmullRomCurve3(points,false,'centripetal');
- const thread=new THREE.Mesh(new THREE.TubeGeometry(threadCurve,turns*64,.018*scale,10,false),silver);thread.frustumCulled=false;group.add(thread);
+ const turns=Math.max(2,Math.round(length/threadPitch)),segments=turns*64,handSign=handedness==='right'?1:-1,threadDepth=majorRadius-coreRadius,profileOffsets=[-.5,-.25,.25,.5].map(v=>v*threadPitch),profileRadii=[coreRadius,majorRadius,majorRadius,coreRadius],threadPositions:number[]=[],threadIndices:number[]=[];
+ for(let i=0;i<=segments;i++){const t=i/segments,angle=t*turns*Math.PI*2*handSign,axial=t*length;for(let k=0;k<profileOffsets.length;k++){const radius=profileRadii[k];threadPositions.push(axial+profileOffsets[k],radius*Math.cos(angle),radius*Math.sin(angle));}}
+ for(let i=0;i<segments;i++)for(let k=0;k<profileOffsets.length-1;k++){const a=i*profileOffsets.length+k,b=a+profileOffsets.length;threadIndices.push(a,b,a+1,b,b+1,a+1);}
+ const threadGeometry=new THREE.BufferGeometry();threadGeometry.setAttribute('position',new THREE.Float32BufferAttribute(threadPositions,3));threadGeometry.setIndex(threadIndices);threadGeometry.computeVertexNormals();
+ const thread=new THREE.Mesh(threadGeometry,silver);thread.frustumCulled=false;group.add(thread);
  const lip=new THREE.Mesh(new THREE.TorusGeometry(majorRadius,.018*scale,12,64),silver);
  lip.rotation.y=Math.PI/2;lip.position.x=length;lip.frustumCulled=false;group.add(lip);
  group.traverse(object=>{if(object instanceof THREE.Mesh){object.renderOrder=15;object.frustumCulled=false;}});
