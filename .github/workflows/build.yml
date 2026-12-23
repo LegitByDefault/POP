@@ -19,6 +19,13 @@ jobs:
           node-version: 24
       - run: npm install --no-audit --no-fund
       - run: npm run build
+      - name: Upload production web build
+        uses: actions/upload-artifact@v4
+        with:
+          name: POP-Web-Build
+          path: dist/**
+          if-no-files-found: error
+          retention-days: 14
       - name: Run transient solver and checkpoint regressions
         run: npm run validate:transient-solver
       - name: Validate duct worker and recovery stage contract
