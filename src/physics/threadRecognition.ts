@@ -66,12 +66,17 @@ export function detectThreadCandidates(root:THREE.Object3D):ThreadCandidate[] {
       }
       const pitch=span*bestLag/bins,turns=span/pitch;
       if(best<.34||turns<2.5||turns>100)continue;
-      const diameter=2*mean;
-      if(!(diameter>0))continue;
-      const candidate:Profile={axis,diameter,pitch,turns,confidence:Math.min(.92,Math.max(0,(best-.25)/.7))};
-      if(!found.some(item=>item.axis===candidate.axis&&Math.abs(item.pitch-candidate.pitch)<span/bins*2&&Math.abs(item.minorDiameter-candidate.diameter)<span*.01)){
-        const outerRadius=Math.max(...high.filter(Number.isFinite)),gender=mean<outerRadius*.82?'female':'male';
-        found.push({axis,majorDiameter:candidate.diameter+pitch*.9,minorDiameter:candidate.diameter,pitch,turns,confidence:candidate.confidence,handedness:'unknown',gender,evidence:'Periodic radial envelope in imported triangle mesh; verify against source CAD or measured hardware.'});
+      const envelopeDiameter=2*mean;
+      if(!(envelopeDiameter>0))continue;
+      // The outer envelope oscillates on external threads; the inner envelope
+      // oscillates on internal bores. Keep the measured crest/root side as the
+      // appropriate major or minor diameter instead of expanding both alike.
+      const external=profile===high;
+      const majorDiameter=external?envelopeDiameter:envelopeDiameter+pitch*.9;
+      const minorDiameter=external?Math.max(envelopeDiameter-pitch*.9,envelopeDiameter*.65):envelopeDiameter;
+      const candidate:Profile={axis,diameter:envelopeDiameter,pitch,turns,confidence:Math.min(.92,Math.max(0,(best-.25)/.7))};
+      if(!found.some(item=>item.axis===candidate.axis&&Math.abs(item.pitch-candidate.pitch)<span/bins*2&&Math.abs(item.majorDiameter-majorDiameter)<span*.01)){
+        found.push({axis,majorDiameter,minorDiameter,pitch,turns,confidence:candidate.confidence,handedness:'unknown',gender:external?'male':'female',evidence:'Periodic outer radial envelope suggests an external thread; periodic inner radial envelope suggests an internal thread. Verify against source CAD or measured hardware.'});
       }
     }
   });
