@@ -1,6 +1,6 @@
-# POP — Particle / Airflow Visualization
+# Pfft! — Particle / Airflow Visualization
 
-POP is a Windows-first 3D geometry and airflow-visualization workspace built with Vite, React, TypeScript, Three.js, and a Tauri v2 desktop shell.
+Pfft! is a Windows-first 3D geometry and airflow-visualization workspace built with Vite, React, TypeScript, Three.js, and a Tauri v2 desktop shell.
 
 ## Current status
 
@@ -12,14 +12,14 @@ The particle display can be switched between dot and directional-streak styles, 
 
 ## Windows desktop installer
 
-The Windows CI workflow builds a per-user NSIS installer and publishes it as the **`POP-Windows-Installer`** workflow artifact when the build succeeds.
+The Windows CI workflow builds a per-user NSIS installer and publishes it as the **`Pfft!-Windows-Installer`** workflow artifact when the build succeeds.
 
-1. Open the repository's [Actions page](https://github.com/LegitByDefault/POP/actions/workflows/windows-installer.yml).
-2. Open the latest successful **Build POP Windows installer** run.
-3. Under **Artifacts**, download **POP-Windows-Installer**.
-4. Extract the ZIP and run `POP_0.1.0_x64-setup.exe` (the filename changes with the app version).
+1. Open the repository's [Actions page](https://github.com/LegitByDefault/__REPO_Pfft!__/actions/workflows/windows-installer.yml).
+2. Open the latest successful **Build Pfft! Windows installer** run.
+3. Under **Artifacts**, download **Pfft!-Windows-Installer**.
+4. Extract the ZIP and run `Pfft!_0.1.0_x64-setup.exe` (the filename changes with the app version).
 
-The installer is configured for a per-user installation. Windows uninstall registration is provided by the NSIS bundle; remove POP through **Windows Settings → Apps → Installed apps** or the Start menu uninstall entry.
+The installer is configured for a per-user installation. Windows uninstall registration is provided by the NSIS bundle; remove Pfft! through **Windows Settings → Apps → Installed apps** or the Start menu uninstall entry.
 
 ## Run in a browser for development
 
@@ -74,4 +74,4 @@ The generated NSIS installer is placed under `src-tauri/target/release/bundle/ns
 - Architecture: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
 - 3D model authoring: [docs/MODEL_AUTHORING.md](docs/MODEL_AUTHORING.md)
 
-POP is an engineering visualization and exploration tool, not a certified design or safety instrument.
+Pfft! is an engineering visualization and exploration tool, not a certified design or safety instrument.
