@@ -9,6 +9,8 @@ export type ThreadCandidate = {
   confidence: number;
   handedness: 'unknown';
   gender: 'male'|'female'|'unknown';
+  axialStart: number;
+  axialEnd: number;
   evidence: string;
 };
 
@@ -64,7 +66,11 @@ export function detectThreadCandidates(root:THREE.Object3D):ThreadCandidate[] {
         const corr=sum/Math.max(count,1)/variance;
         if(corr>best){best=corr;bestLag=lag;}
       }
-      const pitch=span*bestLag/bins,turns=span/pitch;
+      const pitch=span*bestLag/bins;
+      const amplitude=Math.sqrt(variance),active=fill.map(v=>Math.abs(v-mean)>Math.max(amplitude*.24,span*1e-5));
+      const first=active.findIndex(Boolean),last=active.lastIndexOf(true);
+      if(first<0||last<first)continue;
+      const axialStart=min+first*span/bins,axialEnd=min+(last+1)*span/bins,turns=(axialEnd-axialStart)/pitch;
       if(best<.34||turns<2.5||turns>100)continue;
       const envelopeDiameter=2*mean;
       if(!(envelopeDiameter>0))continue;
@@ -76,7 +82,7 @@ export function detectThreadCandidates(root:THREE.Object3D):ThreadCandidate[] {
       const minorDiameter=external?Math.max(envelopeDiameter-pitch*.9,envelopeDiameter*.65):envelopeDiameter;
       const candidate:Profile={axis,diameter:envelopeDiameter,pitch,turns,confidence:Math.min(.92,Math.max(0,(best-.25)/.7))};
       if(!found.some(item=>item.axis===candidate.axis&&Math.abs(item.pitch-candidate.pitch)<span/bins*2&&Math.abs(item.majorDiameter-majorDiameter)<span*.01)){
-        found.push({axis,majorDiameter,minorDiameter,pitch,turns,confidence:candidate.confidence,handedness:'unknown',gender:external?'male':'female',evidence:'Periodic outer radial envelope suggests an external thread; periodic inner radial envelope suggests an internal thread. Verify against source CAD or measured hardware.'});
+        found.push({axis,majorDiameter,minorDiameter,pitch,turns,confidence:candidate.confidence,handedness:'unknown',gender:external?'male':'female',axialStart,axialEnd,evidence:'Periodic outer radial envelope suggests an external thread; periodic inner radial envelope suggests an internal thread. Verify against source CAD or measured hardware.'});
       }
     }
   });
