@@ -12,11 +12,11 @@ The particle display can be switched between dot and directional-streak styles, 
 
 ## Windows desktop installer
 
-The Windows CI workflow builds a per-user NSIS installer and publishes it as the **`Pfft!-Windows-Installer`** workflow artifact when the build succeeds.
+The Windows CI workflow builds a per-user NSIS installer and publishes it as the **`Pfft-Windows-Installer`** workflow artifact when the build succeeds.
 
-1. Open the repository's [Actions page](https://github.com/LegitByDefault/__REPO_Pfft!__/actions/workflows/windows-installer.yml).
+1. Open the repository's [Actions page](https://github.com/LegitByDefault/POP/actions/workflows/windows-installer.yml).
 2. Open the latest successful **Build Pfft! Windows installer** run.
-3. Under **Artifacts**, download **Pfft!-Windows-Installer**.
+3. Under **Artifacts**, download **Pfft-Windows-Installer**.
 4. Extract the ZIP and run `Pfft!_0.1.0_x64-setup.exe` (the filename changes with the app version).
 
 The installer is configured for a per-user installation. Windows uninstall registration is provided by the NSIS bundle; remove Pfft! through **Windows Settings → Apps → Installed apps** or the Start menu uninstall entry.
