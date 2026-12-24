@@ -147,58 +147,7 @@ export default function Viewport({onThreadCandidates,threadDiameterIn,threadPitc
  useEffect(()=>{const s=state.current;if(!s)return;const sampleClip=cutaway?[new THREE.Plane(new THREE.Vector3(0,0,1),0)]:[];s.sample.traverse(o=>{if(o instanceof THREE.Mesh){const mats=Array.isArray(o.material)?o.material:[o.material];mats.forEach(m=>{m.clippingPlanes=sampleClip;});}});if(s.imported){const focusedBounds=focusedComponentId===null?null:componentBoundsRef.current.get(focusedComponentId)??null;const modelClip=cutaway&&s.bounds?[createLongitudinalCutawayPlane(s.imported,s.bounds,cutawayOffset,cutawayRotation,focusedBounds)]:[];s.imported.traverse(o=>{if(o instanceof THREE.Mesh){const mats=Array.isArray(o.material)?o.material:[o.material];mats.forEach(m=>{m.clippingPlanes=modelClip;});}});}s.tracers.forEach((t,i)=>t.visible=showTracers&&i<Math.max(1,Math.min(s.tracers.length,Math.round(90*flowDensity))));},[cutaway,cutawayOffset,cutawayRotation,showTracers,modelUrl,flowDensity,focusedComponentId]);
  useEffect(()=>{const s=state.current;if(!s)return;const d=s.radius;const frame=s.imported?.userData.popPrincipalAxes as {longitudinal:THREE.Vector3;crossSection:THREE.Vector3;sectionNormal:THREE.Vector3}|undefined;const longitudinal=frame?.longitudinal??new THREE.Vector3(1,0,0),crossSection=frame?.crossSection??new THREE.Vector3(0,1,0),sectionNormal=frame?.sectionNormal??new THREE.Vector3(0,0,1);const presets:Record<string,THREE.Vector3>={'Perspective':longitudinal.clone().addScaledVector(crossSection,.72).addScaledVector(sectionNormal,1.28),'Inlet / Side':sectionNormal.clone(),'Outlet':sectionNormal.clone().negate(),'Top':crossSection.clone(),'Bottom':crossSection.clone().negate(),'Front':longitudinal.clone(),'Rear':longitudinal.clone().negate(),'Along model':longitudinal.clone(),'Across model':crossSection.clone(),'Section normal':sectionNormal.clone()};const direction=(presets[view]??presets.Perspective).clone().normalize(),cameraUp=Math.abs(direction.dot(crossSection))>.92?sectionNormal:crossSection;s.camera.up.copy(cameraUp).normalize();s.camera.position.copy(s.target).addScaledVector(direction,cameraDistanceToFit(s.camera,d));s.camera.lookAt(s.target);},[view,viewResetKey,modelUrl,cutawayRotation]);
 
- useEffect(()=>{
-  if(attachRequest<=lastAttachRequestRef.current)return;
-  lastAttachRequestRef.current=attachRequest;
-  const s=state.current;
-  if(!s?.imported||!s.connector||!manualAttachmentPoint||!manualAttachmentConfirmed||alignmentDirection==='unconfirmed'||!patchNormalRef.current){
-   setRenderStatus('ATTACHMENT NOT APPLIED · import a model, pick its mounting face, confirm the datum, and choose the connector direction.');
-   return;
-  }
-  try{
-   const model=s.imported,connector=s.connector;
-   model.updateWorldMatrix(true,false);
-   const localDatum=model.worldToLocal(new THREE.Vector3(manualAttachmentPoint.x,manualAttachmentPoint.y,manualAttachmentPoint.z));
-   const outward=patchNormalRef.current.clone().normalize().multiplyScalar(alignmentDirection==='reverse'?-1:1);
-   const connectorAxis=(connector.userData.popConnectorAxis as THREE.Vector3|undefined)?.clone().normalize()??new THREE.Vector3(1,0,0).applyQuaternion(connector.quaternion).normalize();
-   const rotation=new THREE.Quaternion().setFromUnitVectors(outward,connectorAxis.clone().negate());
-   model.quaternion.premultiply(rotation);
-   const principal=model.userData.popPrincipalAxes as {longitudinal?:THREE.Vector3;crossSection?:THREE.Vector3;sectionNormal?:THREE.Vector3}|undefined;
-   if(principal){principal.longitudinal?.applyQuaternion(rotation).normalize();principal.crossSection?.applyQuaternion(rotation).normalize();principal.sectionNormal?.applyQuaternion(rotation).normalize();}
-   model.updateWorldMatrix(true,true);
-   const rotatedDatum=localDatum.applyMatrix4(model.matrixWorld);
-   const base=connector.getWorldPosition(new THREE.Vector3());
-   const length=Number(connector.userData.popConnectorSpec?.lengthIn??.4)*unitsToScene(units);
-   // The connector's local +X axis runs from its mounting root to its exposed mating end.
-   // Both male and female versions must mate at that exposed end, never at opposite ends based on gender.
-   const target=base.addScaledVector(connectorAxis,length);
-   model.position.add(target.sub(rotatedDatum));
-   model.updateWorldMatrix(true,true);
-   // Selection and alignment overlays are world-space objects; remove them after moving the model so they cannot remain as floating ghost geometry.
-   clearSelectedFaceOverlay(s.scene,selectedFaceOverlay);
-   clearBoundaryOverlay(s.scene,selectedBoundaryOverlay);
-   clearBoundaryHighlight(s.scene,selectedBoundaryHighlight);
-   clearAlignmentPreview(s.scene,alignmentPreviewRef);
-   const boundsHelper=model.children.find(child=>child instanceof THREE.Box3Helper) as THREE.Box3Helper|undefined;
-   if(boundsHelper)model.remove(boundsHelper);
-   const modelBounds=new THREE.Box3().setFromObject(model);
-   if(boundsHelper){boundsHelper.box.copy(modelBounds);model.add(boundsHelper);}
-   s.bounds=modelBounds.clone();
-   flowInitializedRef.current=null;
-   placeParticlesAtFlowInlet(s.tracers,modelBounds,flowAxisRef.current,flowDirectionRef.current,model);
-   const combined=modelBounds.clone().union(new THREE.Box3().setFromObject(connector));
-   const sphere=combined.getBoundingSphere(new THREE.Sphere());
-   const viewDirection=s.camera.position.clone().sub(s.target);
-   if(viewDirection.lengthSq()<1e-10)viewDirection.set(1,.72,1.28);
-   viewDirection.normalize();s.target.copy(sphere.center);s.radius=Math.max(sphere.radius,.001);
-   s.camera.position.copy(s.target).addScaledVector(viewDirection,cameraDistanceToFit(s.camera,s.radius));s.camera.lookAt(s.target);
-   const candidates=detectThreadCandidates(model);model.userData.popThreadCandidates=candidates;onThreadCandidates(candidates);
-   s.scene.updateMatrixWorld(true);s.renderer.render(s.scene,s.camera);
-   setRenderStatus('ATTACHMENT ALIGNMENT APPLIED · mounting datum and face normal aligned to the app-owned connector. Thread fit and collision clearance remain unverified.');
-  }catch(error){
-   setRenderStatus('ATTACHMENT FAILED · '+(error instanceof Error?error.message:String(error)));
-  }
- },[attachRequest,manualAttachmentPoint,manualAttachmentConfirmed,alignmentDirection,connectorGender,units,onThreadCandidates]);
+
  return <div className="viewport" ref={host}><div className="viewport-overlay">{modelUrl?'IMPORTED MODEL':'SAMPLE GEOMETRY'} <span>·</span> VIEWPORT PREVIEW</div>{modelUrl&&<div className="viewport-debug"><span>{renderStatus}</span><button type="button" onClick={()=>{void navigator.clipboard.writeText(renderStatus).then(()=>setDiagnosticCopied(true)).catch(()=>setDiagnosticCopied(false));}}>{diagnosticCopied?'Copied':'Copy diagnostics'}</button></div>}</div>;
 }
 
