@@ -67,12 +67,29 @@ export function detectThreadCandidates(root:THREE.Object3D):ThreadCandidate[] {
         if(corr>best){best=corr;bestLag=lag;}
       }
       const pitch=span*bestLag/bins;
-      const amplitude=Math.sqrt(variance),active=fill.map(v=>Math.abs(v-mean)>Math.max(amplitude*.24,span*1e-5));
+      // Remove the slowly varying body envelope before locating the threaded
+      // band. Comparing every bin with one global mean incorrectly marks a
+      // long smooth shank as threaded whenever its radius differs from the
+      // short threaded end.
+      const smoothingRadius=Math.max(2,Math.round(bestLag*1.5));
+      const prefix=new Array(bins+1).fill(0);
+      for(let i=0;i<bins;i++)prefix[i+1]=prefix[i]+fill[i];
+      const residual=fill.map((value,i)=>{
+        const start=Math.max(0,i-smoothingRadius),end=Math.min(bins,i+smoothingRadius+1);
+        const localMean=(prefix[end]-prefix[start])/(end-start);
+        return value-localMean;
+      });
+      const residualRms=Math.sqrt(residual.reduce((sum,value)=>sum+value*value,0)/bins);
+      if(residualRms<Math.max(span*1e-5,1e-9))continue;
+      const active=residual.map(value=>Math.abs(value)>Math.max(residualRms*.2,span*1e-6));
+      // Bridge tiny facet gaps, but do not join separate threaded features.
+      for(let i=1;i<bins-1;i++)if(!active[i]&&active[i-1]&&active[i+1])active[i]=true;
       const first=active.findIndex(Boolean),last=active.lastIndexOf(true);
       if(first<0||last<first)continue;
       const axialStart=min+first*span/bins,axialEnd=min+(last+1)*span/bins,turns=(axialEnd-axialStart)/pitch;
       if(best<.34||turns<2.5||turns>100)continue;
-      const envelopeDiameter=2*mean;
+      const bandValues=fill.slice(first,last+1),bandMean=bandValues.reduce((sum,value)=>sum+value,0)/bandValues.length;
+      const envelopeDiameter=2*bandMean;
       if(!(envelopeDiameter>0))continue;
       // The outer envelope oscillates on external threads; the inner envelope
       // oscillates on internal bores. Keep the measured crest/root side as the
@@ -80,7 +97,7 @@ export function detectThreadCandidates(root:THREE.Object3D):ThreadCandidate[] {
       const external=profile===high;
       const majorDiameter=external?envelopeDiameter:envelopeDiameter+pitch*.9;
       const minorDiameter=external?Math.max(envelopeDiameter-pitch*.9,envelopeDiameter*.65):envelopeDiameter;
-      const candidate:Profile={axis,diameter:envelopeDiameter,pitch,turns,confidence:Math.min(.92,Math.max(0,(best-.25)/.7))};
+      const candidate:Profile={axis,diameter:envelopeDiameter,pitch,turns,confidence:Math.min(.92,Math.max(0,(best-.25)/.7))*Math.min(1,Math.max(.35,turns/4))};
       if(!found.some(item=>item.axis===candidate.axis&&Math.abs(item.pitch-candidate.pitch)<span/bins*2&&Math.abs(item.majorDiameter-majorDiameter)<span*.01)){
         found.push({axis,majorDiameter,minorDiameter,pitch,turns,confidence:candidate.confidence,handedness:'unknown',gender:external?'male':'female',axialStart,axialEnd,evidence:'Periodic outer radial envelope suggests an external thread; periodic inner radial envelope suggests an internal thread. Verify against source CAD or measured hardware.'});
       }
