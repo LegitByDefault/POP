@@ -199,6 +199,11 @@ export default function Viewport({onThreadCandidates,threadDiameterIn,threadPitc
    const target=connectorGender==='male'?base:base.addScaledVector(connectorAxis,length);
    model.position.add(target.sub(rotatedDatum));
    model.updateWorldMatrix(true,true);
+   // Selection and alignment overlays are world-space objects; remove them after moving the model so they cannot remain as floating ghost geometry.
+   clearSelectedFaceOverlay(s.scene,selectedFaceOverlay);
+   clearBoundaryOverlay(s.scene,selectedBoundaryOverlay);
+   clearBoundaryHighlight(s.scene,selectedBoundaryHighlight);
+   clearAlignmentPreview(s.scene,alignmentPreviewRef);
    const boundsHelper=model.children.find(child=>child instanceof THREE.Box3Helper) as THREE.Box3Helper|undefined;
    if(boundsHelper)model.remove(boundsHelper);
    const modelBounds=new THREE.Box3().setFromObject(model);
