@@ -196,7 +196,9 @@ export default function Viewport({onThreadCandidates,threadDiameterIn,threadPitc
    const rotatedDatum=localDatum.applyMatrix4(model.matrixWorld);
    const base=connector.getWorldPosition(new THREE.Vector3());
    const length=Number(connector.userData.popConnectorSpec?.lengthIn??.4)*unitsToScene(units);
-   const target=connectorGender==='male'?base:base.addScaledVector(connectorAxis,length);
+   // The connector's local +X axis runs from its mounting root to its exposed mating end.
+   // Both male and female versions must mate at that exposed end, never at opposite ends based on gender.
+   const target=base.addScaledVector(connectorAxis,length);
    model.position.add(target.sub(rotatedDatum));
    model.updateWorldMatrix(true,true);
    // Selection and alignment overlays are world-space objects; remove them after moving the model so they cannot remain as floating ghost geometry.
