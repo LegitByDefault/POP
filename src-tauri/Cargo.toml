@@ -1,8 +1,8 @@
 [package]
 name = "pop"
 version = "0.1.0"
-description = "POP Particle / Airflow Visualization"
-authors = ["POP contributors"]
+description = "Pfft! Particle / Airflow Visualization"
+authors = ["Pfft! contributors"]
 edition = "2021"
 
 [build-dependencies]
