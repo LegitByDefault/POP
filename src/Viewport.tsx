@@ -175,8 +175,8 @@ function analyzeThreadedRegion(mesh:THREE.Mesh,seed:number,root:THREE.Object3D,c
  const seedRadius=match.radius,minor=candidate.minorDiameter*.5,major=candidate.majorDiameter*.5,tolerance=match.tol;
  const vertices:THREE.Vector3[]=[],axial:number[]=[];let area=0;const centroid=new THREE.Vector3();let selected=0;
  for(let t=0;t<count;t++){
-  const tri=[0,1,2].map(k=>point(index?index.getX(t*3+k):t*3+k)),mid=tri[0].clone().add(tri[1]).add(tri[2]).multiplyScalar(1/3),radius=radialDistance(mid);
-  if(radius<minor-tolerance||radius>major+tolerance||Math.abs(radius-seedRadius)>tolerance*1.6)continue;
+  const tri=[0,1,2].map(k=>point(index?index.getX(t*3+k):t*3+k)),mid=tri[0].clone().add(tri[1]).add(tri[2]).multiplyScalar(1/3),radius=radialDistance(mid),axialPosition=mid.getComponent(axisIndex);
+  if(axialPosition<candidate.axialStart-candidate.pitch||axialPosition>candidate.axialEnd+candidate.pitch||radius<minor-tolerance||radius>major+tolerance||Math.abs(radius-seedRadius)>tolerance*1.6)continue;
   const cross=new THREE.Vector3().crossVectors(tri[1].clone().sub(tri[0]),tri[2].clone().sub(tri[0])),normal=cross.clone().normalize();
   if(Math.abs(normal.dot(axis))>.82)continue;
   const triangleArea=cross.length()*.5;if(!Number.isFinite(triangleArea)||triangleArea<=1e-14)continue;
