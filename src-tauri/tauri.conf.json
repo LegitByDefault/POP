@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "POP",
+  "productName": "Pfft!",
   "version": "0.1.0",
   "identifier": "com.legitbydefault.pop",
   "build": {
@@ -12,7 +12,7 @@
   "app": {
     "windows": [
       {
-        "title": "POP — Particle / Airflow Visualization",
+        "title": "Pfft! — Particle / Airflow Visualization",
         "width": 1440,
         "height": 900,
         "minWidth": 980,
