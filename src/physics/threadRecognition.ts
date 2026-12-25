@@ -221,6 +221,21 @@ export function detectThreadCandidates(root:THREE.Object3D):ThreadCandidate[] {
       if(selectedPeaks.length>=12)break;
     }
     selectedPeaks.sort((a,b)=>a-b);
+    // A single helical surface naturally produces two radial histogram modes
+    // (crest and root). Merge modes whose intervening valley remains populated;
+    // keep genuinely separated bore/outer surfaces as independent candidates.
+    const distinctPeaks:number[]=[];
+    for(const peak of selectedPeaks){
+      const previous=distinctPeaks[distinctPeaks.length-1];
+      if(previous===undefined){distinctPeaks.push(peak);continue;}
+      let valley=previous;
+      for(let i=previous+1;i<peak;i++)if(smoothHistogram[i]<smoothHistogram[valley])valley=i;
+      const lowerPeak=Math.min(smoothHistogram[previous],smoothHistogram[peak]);
+      if(smoothHistogram[valley]>=lowerPeak*.22){
+        if(smoothHistogram[peak]>smoothHistogram[previous])distinctPeaks[distinctPeaks.length-1]=peak;
+      }else distinctPeaks.push(peak);
+    }
+    selectedPeaks.splice(0,selectedPeaks.length,...distinctPeaks);
     let leftValley=0;
     for(let i=1;i<=selectedPeaks[0];i++)if(smoothHistogram[i]<smoothHistogram[leftValley])leftValley=i;
     const radialBoundaries=[leftValley];
