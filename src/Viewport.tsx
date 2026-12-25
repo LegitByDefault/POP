@@ -4,7 +4,7 @@ import { STLLoader } from 'three/examples/jsm/loaders/STLLoader.js';
 import { OBJLoader } from 'three/examples/jsm/loaders/OBJLoader.js';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { MTLLoader } from 'three/examples/jsm/loaders/MTLLoader.js';
-import { detectThreadCandidates, type ThreadCandidate } from './physics/threadRecognition';
+import { detectThreadCandidates, getMatingThreadDiameter, type ThreadCandidate } from './physics/threadRecognition';
 
 type GeometryDiagnostics={triangles:number;degenerateTriangles:number;boundaryEdges:number;nonManifoldEdges:number;connectedComponents:number;components:{id:number;triangles:number;degenerateTriangles:number;boundaryEdges:number;nonManifoldEdges:number;dimensions:string;center:string;bounds:number[]}[];boundaryEdgePositions:number[];nonManifoldEdgePositions:number[];degenerateTrianglePositions:number[]};
 type Info={dimensions:string;meshes:number;format:string;diagnostics?:GeometryDiagnostics};
@@ -76,7 +76,7 @@ export default function Viewport({onThreadCandidates,threadDiameterIn,threadPitc
  const detected=candidates.filter(candidate=>candidate.confidence>=.55&&candidate.gender!=='unknown').sort((a,b)=>b.confidence-a.confidence)[0];
  if(connectionDesign==='quarterturn'&&detected){setRenderStatus('ATTACHMENT BLOCKED · the imported model shows a standard thread, but Pfft! is configured for QuarterTurn. Select a matching bayonet feature or change CONNECTION DESIGN.');return;}
  if(detected){
-  const modelUnitsPerInch=unitsToScene(units),detectedDiameterIn=detected.majorDiameter/modelUnitsPerInch,detectedPitchIn=detected.pitch/modelUnitsPerInch;
+  const modelUnitsPerInch=unitsToScene(units),detectedDiameterIn=getMatingThreadDiameter(detected)/modelUnitsPerInch,detectedPitchIn=detected.pitch/modelUnitsPerInch;
   const configuredGender=connectorSpec?.gender??connectorGender,expectedImportedGender=configuredGender==='male'?'female':'male',expectedDiameterIn=Number(connectorSpec?.diameterIn??threadDiameterIn),expectedPitchIn=Number(connectorSpec?.pitchIn??threadPitchIn);
   const diameterError=Math.abs(detectedDiameterIn-expectedDiameterIn)/Math.max(expectedDiameterIn,1e-9),pitchError=Math.abs(detectedPitchIn-expectedPitchIn)/Math.max(expectedPitchIn,1e-9);
   if(detected.gender!==expectedImportedGender){setRenderStatus('ATTACHMENT BLOCKED · detected imported '+detected.gender+' thread requires a '+(detected.gender==='male'?'female':'male')+' Pfft! connector; current connector is '+(connectorSpec?.gender??connectorGender)+'.');return;}if(detected.handedness!=='unknown'&&(connectorSpec?.threadHandedness??threadHandedness)!==detected.handedness){setRenderStatus('ATTACHMENT BLOCKED · detected imported '+detected.handedness+'-hand thread does not match the configured '+(connectorSpec?.threadHandedness??threadHandedness)+'-hand Pfft! connector.');return;}
