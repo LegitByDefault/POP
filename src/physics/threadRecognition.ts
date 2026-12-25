@@ -9,7 +9,7 @@ export type ThreadCandidate = {
   pitch: number;
   turns: number;
   confidence: number;
-  handedness: 'unknown';
+  handedness: 'right'|'left'|'unknown';
   gender: 'male'|'female'|'unknown';
   axialStart: number;
   axialEnd: number;
@@ -101,6 +101,33 @@ function intervalCorrelation(residuals:number[][],start:number,end:number,lag:nu
   return used?correlation/used:0;
 }
 
+function shiftedCorrelation(base:number[],other:number[],start:number,end:number,shift:number):number {
+  const first=Math.max(start,start-shift),last=Math.min(end,end-shift);
+  let sumA=0,sumB=0,sumAA=0,sumBB=0,sumAB=0,count=0;
+  for(let i=first;i<=last;i++){
+    const a=base[i],b=other[i+shift];
+    sumA+=a;sumB+=b;sumAA+=a*a;sumBB+=b*b;sumAB+=a*b;count++;
+  }
+  if(count<8)return 0;
+  const covariance=sumAB-sumA*sumB/count,varianceA=sumAA-sumA*sumA/count,varianceB=sumBB-sumB*sumB/count;
+  return varianceA>1e-20&&varianceB>1e-20?covariance/Math.sqrt(varianceA*varianceB):0;
+}
+
+function inferHandedness(rows:number[][],start:number,end:number,lag:number):'right'|'left'|'unknown' {
+  if(rows.length<5)return'unknown';
+  const radius=Math.max(2,Math.round(lag*1.5)),base=movingResidual(rows[0],radius),quarter=movingResidual(rows[Math.floor(rows.length/4)],radius);
+  const maxShift=Math.max(2,Math.floor(lag*.45));
+  let bestShift=0,bestCorrelation=-Infinity,positive=-Infinity,negative=-Infinity;
+  for(let shift=-maxShift;shift<=maxShift;shift++){
+    const correlation=shiftedCorrelation(base,quarter,start,end,shift);
+    if(shift>0)positive=Math.max(positive,correlation);
+    if(shift<0)negative=Math.max(negative,correlation);
+    if(correlation>bestCorrelation){bestCorrelation=correlation;bestShift=shift;}
+  }
+  if(bestCorrelation<.35||Math.abs(positive-negative)<.18||bestShift===0)return'unknown';
+  return bestShift>0?'right':'left';
+}
+
 function classifyGender(mesh:THREE.Mesh,axis:THREE.Vector3,origin:THREE.Vector3,start:number,end:number,minRadius:number,maxRadius:number):{gender:'male'|'female'|'unknown';consistency:number} {
   const position=mesh.geometry.getAttribute('position'),index=mesh.geometry.getIndex();
   if(!position)return{gender:'unknown',consistency:0};
@@ -173,7 +200,7 @@ export function detectThreadCandidates(root:THREE.Object3D):ThreadCandidate[] {
       if(high)highRows.push(high);
     }
     if(lowRows.length<Math.ceil(sectors*.55)||highRows.length<Math.ceil(sectors*.55))return;
-    let best:Interval|null=null,bestEnvelope:'low'|'high'='high';
+    let best:Interval|null=null,bestEnvelope:'low'|'high'='high',bestRows:number[][]|null=null;
     for(const envelope of ['high','low'] as const){
       const rows=envelope==='high'?highRows:lowRows;
       for(let lag=3;lag<=Math.floor(bins/5);lag++){
@@ -189,12 +216,12 @@ export function detectThreadCandidates(root:THREE.Object3D):ThreadCandidate[] {
           if(correlation<.42)continue;
           const score=correlation*Math.min(1,turns/4);
           if(!best||score>best.score+.008||(Math.abs(score-best.score)<=.008&&lag<best.lag)){
-            best={...interval,lag,correlation,score};bestEnvelope=envelope;
+            best={...interval,lag,correlation,score};bestEnvelope=envelope;bestRows=rows;
           }
         }
       }
     }
-    if(!best)return;
+    if(!best||!bestRows)return;
     const start=minAxial+best.start*span/bins,end=minAxial+(best.end+1)*span/bins,pitch=best.lag*span/bins,turns=(end-start)/pitch;
     if(turns<2.5||turns>120)return;
     const selectedRadii=samples.filter(sample=>sample.axial>=start&&sample.axial<=end).map(sample=>sample.radius);
@@ -205,13 +232,13 @@ export function detectThreadCandidates(root:THREE.Object3D):ThreadCandidate[] {
     const pitchRatio=pitch/majorDiameter,depthRatio=(majorDiameter-minorDiameter)/majorDiameter;
     if(pitchRatio<.005||pitchRatio>.25||depthRatio<.003||depthRatio>.3)return;
     const genderResult=classifyGender(object,axis,origin,start,end,minorDiameter*.5,majorDiameter*.5);
-    const confidence=Math.min(.96,Math.max(0,(best.correlation-.32)/.62))*Math.min(1,turns/4);
+    const confidence=Math.min(.96,Math.max(0,(best.correlation-.32)/.62))*Math.min(1,turns/4),handedness=inferHandedness(bestRows,best.start,best.end,best.lag);
     const dominant=[Math.abs(axis.x),Math.abs(axis.y),Math.abs(axis.z)].indexOf(Math.max(Math.abs(axis.x),Math.abs(axis.y),Math.abs(axis.z)));
     const axisLabel=(['x','y','z'] as const)[dominant];
-    const evidence='Unwrapped '+bestEnvelope+' radial envelope repeats every '+pitch.toFixed(5)+' model units across '+turns.toFixed(1)+' turns; face-normal radial orientation '+(genderResult.gender==='male'?'outward':genderResult.gender==='female'?'inward':'ambiguous')+'. Verify against source CAD or measured hardware.';
+    const evidence='Unwrapped '+bestEnvelope+' radial envelope repeats every '+pitch.toFixed(5)+' model units across '+turns.toFixed(1)+' turns; face-normal radial orientation '+(genderResult.gender==='male'?'outward':genderResult.gender==='female'?'inward':'ambiguous')+' and '+(handedness==='unknown'?'unknown handedness':handedness+'-hand rotation')+'. Verify against source CAD or measured hardware.';
     found.push({
       axis:axisLabel,axisDirection:{x:axis.x,y:axis.y,z:axis.z},axisOrigin:{x:origin.x,y:origin.y,z:origin.z},
-      majorDiameter,minorDiameter,pitch,turns,confidence,handedness:'unknown',gender:genderResult.gender,
+      majorDiameter,minorDiameter,pitch,turns,confidence,handedness,gender:genderResult.gender,
       axialStart:start,axialEnd:end,evidence,
     });
   });
