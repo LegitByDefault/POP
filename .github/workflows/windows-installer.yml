@@ -30,7 +30,7 @@ jobs:
         run: npm install --no-audit --no-fund
       - name: Generate Windows application icons from approved Pfft! artwork
         run: npm run tauri -- icon src-tauri/icons/pfft-approved.png --output src-tauri/icons
-      - name: Upload generated icon assets for visual verification
+      - name: Upload generated icon assets
         uses: actions/upload-artifact@v4
         with:
           name: Pfft-Windows-Icon-Assets
@@ -42,6 +42,31 @@ jobs:
           if-no-files-found: error
       - name: Build Windows installer
         run: npm run tauri build -- --bundles nsis
+      - name: Extract icons embedded in built Windows executables
+        shell: pwsh
+        run: |
+          Add-Type -AssemblyName System.Drawing
+          New-Item -ItemType Directory -Force -Path icon-verification | Out-Null
+          $targets = @(
+            @{ Name = "Pfft-App-Executable"; Path = "src-tauri/target/release/pop.exe" },
+            @{ Name = "Pfft-Installer"; Path = (Get-ChildItem "src-tauri/target/release/bundle/nsis/*.exe" | Select-Object -First 1).FullName }
+          )
+          foreach ($target in $targets) {
+            if (-not (Test-Path $target.Path)) { throw "Missing executable: $($target.Path)" }
+            $icon = [System.Drawing.Icon]::ExtractAssociatedIcon((Resolve-Path $target.Path).Path)
+            if ($null -eq $icon) { throw "No associated Windows icon found in $($target.Path)" }
+            $bitmap = $icon.ToBitmap()
+            $bitmap.Save("icon-verification/$($target.Name).png", [System.Drawing.Imaging.ImageFormat]::Png)
+            $icon.Save([System.IO.File]::Create("icon-verification/$($target.Name).ico"))
+            $bitmap.Dispose()
+            $icon.Dispose()
+          }
+      - name: Upload icons extracted from actual executables
+        uses: actions/upload-artifact@v4
+        with:
+          name: Pfft-Embedded-Executable-Icons
+          path: icon-verification/*
+          if-no-files-found: error
       - name: Upload Windows installer
         uses: actions/upload-artifact@v4
         with:
