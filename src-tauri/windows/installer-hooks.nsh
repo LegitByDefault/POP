@@ -1,7 +1,14 @@
+; Capture this directory while the hook file is being included. NSIS expands
+; macro bodies from the generated installer script, where __FILEDIR__ differs.
+!define PFFT_HOOK_DIR "${__FILEDIR__}"
+
 !macro NSIS_HOOK_POSTINSTALL
-  ; Do not rely on Explorer extracting the executable's icon or reusing a
-  ; cached icon for an older Pfft! installation. Point both shortcuts at the
-  ; standalone, app-owned ICO installed with this package.
+  ; Copy the exact approved ICO into a deterministic install location. This
+  ; avoids depending on Tauri's resource-folder layout or Explorer's EXE icon.
+  SetOutPath "$INSTDIR\resources"
+  File /oname=icon.ico "${PFFT_HOOK_DIR}\..\icons\icon.ico"
+
+  ; Make both shortcuts use that standalone approved ICO.
   CreateDirectory "$SMPROGRAMS\Pfft!"
   CreateShortcut "$SMPROGRAMS\Pfft!\Pfft!.lnk" "$INSTDIR\pop.exe" "" "$INSTDIR\resources\icon.ico" 0
   CreateShortcut "$DESKTOP\Pfft!.lnk" "$INSTDIR\pop.exe" "" "$INSTDIR\resources\icon.ico" 0
