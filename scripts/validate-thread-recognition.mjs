@@ -4,7 +4,7 @@ import { detectThreadCandidates } from '../src/physics/threadRecognition.ts';
 
 function makeThreadedSurface({ gender='male', threaded=true, rotation=null }={}) {
   const axialCount=2048, angularCount=128, length=2.4, pitch=.08;
-  const threadStart=.45, threadEnd=1.95, baseRadius=.225, amplitude=.018;
+  const threadStart=-.75, threadEnd=.75, baseRadius=.225, amplitude=.018;
   const positions=[], indices=[];
   for(let i=0;i<=axialCount;i++){
     const z=-length/2+(i/axialCount)*length;
