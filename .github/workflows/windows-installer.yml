@@ -13,7 +13,7 @@ on:
   workflow_dispatch:
 concurrency:
   group: pop-windows-installer
-  cancel-in-progress: false
+  cancel-in-progress: true
 jobs:
   windows-installer:
     runs-on: windows-latest
