@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import * as THREE from 'three';
-import { detectThreadCandidates } from '../src/physics/threadRecognition.ts';
+import { detectThreadCandidates, getMatingThreadDiameter } from '../src/physics/threadRecognition.ts';
 
 function makeThreadedSurface({ gender='male', handedness='right', threaded=true, rotation=null }={}) {
   const axialCount=2048, angularCount=128, length=2.4, pitch=.08;
@@ -51,6 +51,8 @@ function checkThread(gender, handedness, rotation=null) {
 
 checkThread('male','right');
 checkThread('female','left');
+assert.equal(getMatingThreadDiameter({gender:'male',majorDiameter:.5,minorDiameter:.44}),.5,'an imported male thread mates against its major diameter');
+assert.equal(getMatingThreadDiameter({gender:'female',majorDiameter:.5,minorDiameter:.44}),.44,'an imported female thread mates against its minor diameter');
 const rotation=new THREE.Quaternion().setFromEuler(new THREE.Euler(.37,.61,-.28));
 checkThread('male','right',rotation);
 const smooth=detectThreadCandidates(makeThreadedSurface({gender:'male',handedness:'right',threaded:false}));
