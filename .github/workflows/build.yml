@@ -19,6 +19,8 @@ jobs:
           node-version: 24
       - run: npm install --no-audit --no-fund
       - run: npm run build
+      - name: Validate male/female thread recognition and false-positive rejection
+        run: npm run validate:thread-recognition
       - name: Upload production web build
         uses: actions/upload-artifact@v4
         with:
