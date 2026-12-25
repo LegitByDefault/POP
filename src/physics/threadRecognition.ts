@@ -245,7 +245,12 @@ export function detectThreadCandidates(root:THREE.Object3D):ThreadCandidate[] {
   return found.sort((a,b)=>b.confidence-a.confidence).slice(0,4);
 }
 
-/** Diameter used for the opposite connector's major thread diameter. */
+/** Diameter used for the opposite connector's major thread diameter.
+ * Internal major diameter is root-to-root; the mating external major diameter
+ * is set slightly smaller. The reverse direction uses the female bore's
+ * existing 1.5% radial clearance in createThreadedConnector.
+ */
 export function getMatingThreadDiameter(candidate:Pick<ThreadCandidate,'gender'|'majorDiameter'|'minorDiameter'>):number {
-  return candidate.gender==='female'?candidate.minorDiameter:candidate.majorDiameter;
+  const defaultDiametralClearance=0.015;
+  return candidate.gender==='female'?candidate.majorDiameter*(1-defaultDiametralClearance):candidate.majorDiameter;
 }
