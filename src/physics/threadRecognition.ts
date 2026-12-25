@@ -104,10 +104,10 @@ function intervalCorrelation(residuals:number[][],start:number,end:number,lag:nu
 function classifyGender(mesh:THREE.Mesh,axis:THREE.Vector3,origin:THREE.Vector3,start:number,end:number,minRadius:number,maxRadius:number):{gender:'male'|'female'|'unknown';consistency:number} {
   const position=mesh.geometry.getAttribute('position'),index=mesh.geometry.getIndex();
   if(!position)return{gender:'unknown',consistency:0};
-  const count=index?Math.floor(index.count/3):Math.floor(position.count/3);
+  const count=index?Math.floor(index.count/3):Math.floor(position.count/3),stride=Math.max(1,Math.ceil(count/150000));
   const point=(i:number)=>mesh.localToWorld(new THREE.Vector3().fromBufferAttribute(position,i));
   let weightedNormal=0,totalWeight=0;
-  for(let triangle=0;triangle<count;triangle++){
+  for(let triangle=0;triangle<count;triangle+=stride){
     const ids=[0,1,2].map(k=>index?index.getX(triangle*3+k):triangle*3+k);
     const a=point(ids[0]),b=point(ids[1]),c=point(ids[2]);
     const center=a.clone().add(b).add(c).multiplyScalar(1/3),delta=center.clone().sub(origin),axial=delta.dot(axis);
