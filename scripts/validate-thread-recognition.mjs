@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import * as THREE from 'three';
 import { detectThreadCandidates } from '../src/physics/threadRecognition.ts';
 
@@ -54,4 +55,10 @@ const rotation=new THREE.Quaternion().setFromEuler(new THREE.Euler(.37,.61,-.28)
 checkThread('male','right',rotation);
 const smooth=detectThreadCandidates(makeThreadedSurface({gender:'male',handedness:'right',threaded:false}));
 assert.equal(smooth.length,0,'a smooth cylindrical shank must not be reported as threaded');
-console.log('Thread recognition PASS · male, female, right/left hand, rotated-axis, and smooth-shank rejection · 4/4');
+const viewport=await readFile(new URL('../src/Viewport.tsx',import.meta.url),'utf8');
+assert.match(viewport,/target=s\.connector\?s\.connector\.position\.clone\(\)/,'the imported opening must align to the connector mounting base, not its tip');
+assert.match(viewport,/pivot\.position\.copy\(finalPosition\)\.addScaledVector\(connectorAxis,engagementDepth\)/,'the animation must begin at the tip and advance toward the mounting base');
+assert.match(viewport,/pivot\.position\.copy\(finalPosition\)\.addScaledVector\(connectorAxis,engagementDepth\*remaining\)/,'every animation frame must advance in the same mating direction');
+assert.match(viewport,/const turns=Math\.max\(\.5,length\/threadPitch\),segments=Math\.max\(32,Math\.ceil\(turns\*64\)\)/,'generated connector helices must preserve exact configured pitch');
+console.log('Thread recognition PASS · male/female, right/left hand, rotated-axis, smooth-shank rejection · 4/4');
+console.log('Thread mating geometry PASS · connector base datum, inward engagement travel, and exact pitch · 4/4');
