@@ -42,6 +42,37 @@ jobs:
           if-no-files-found: error
       - name: Build Windows installer
         run: npm run tauri build -- --bundles nsis
+      - name: Install package and verify real Windows shortcut icon targets
+        shell: pwsh
+        run: |
+          $installer = Get-ChildItem "src-tauri/target/release/bundle/nsis/*.exe" | Select-Object -First 1
+          if ($null -eq $installer) { throw "NSIS installer was not produced" }
+          $installDir = Join-Path $env:RUNNER_TEMP "Pfft-Icon-Install"
+          Start-Process -FilePath $installer.FullName -ArgumentList @("/S", "/D=$installDir") -Wait
+          $expectedIcon = Join-Path $installDir "resources/icons/icon.ico"
+          if (-not (Test-Path $expectedIcon)) { throw "Approved ICO was not installed at $expectedIcon" }
+          $expectedHash = (Get-FileHash "src-tauri/icons/icon.ico" -Algorithm SHA256).Hash
+          $installedHash = (Get-FileHash $expectedIcon -Algorithm SHA256).Hash
+          if ($expectedHash -ne $installedHash) { throw "Installed ICO differs from generated approved ICO" }
+          $shell = New-Object -ComObject WScript.Shell
+          $shortcuts = @(
+            (Join-Path $env:APPDATA "Microsoft/Windows/Start Menu/Programs/Pfft!/Pfft!.lnk"),
+            (Join-Path ([Environment]::GetFolderPath("Desktop")) "Pfft!.lnk")
+          )
+          foreach ($shortcutPath in $shortcuts) {
+            if (-not (Test-Path $shortcutPath)) { throw "Expected shortcut missing: $shortcutPath" }
+            $shortcut = $shell.CreateShortcut($shortcutPath)
+            if ([IO.Path]::GetFullPath($shortcut.TargetPath) -ne [IO.Path]::GetFullPath((Join-Path $installDir "pop.exe"))) {
+              throw "Shortcut target is wrong: $shortcutPath -> $($shortcut.TargetPath)"
+            }
+            $actualIcon = ($shortcut.IconLocation -split ',')[0].Trim('"')
+            if ([IO.Path]::GetFullPath($actualIcon) -ne [IO.Path]::GetFullPath($expectedIcon)) {
+              throw "Shortcut does not point to the approved ICO: $shortcutPath -> $($shortcut.IconLocation)"
+            }
+            Write-Host "VERIFIED shortcut: $shortcutPath"
+            Write-Host "  Target: $($shortcut.TargetPath)"
+            Write-Host "  Icon:   $($shortcut.IconLocation)"
+          }
       - name: Extract icons embedded in built Windows executables
         shell: pwsh
         run: |
