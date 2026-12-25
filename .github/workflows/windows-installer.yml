@@ -49,7 +49,7 @@ jobs:
           if ($null -eq $installer) { throw "NSIS installer was not produced" }
           $installDir = Join-Path $env:RUNNER_TEMP "Pfft-Icon-Install"
           Start-Process -FilePath $installer.FullName -ArgumentList @("/S", "/D=$installDir") -Wait
-          $expectedIcon = Join-Path $installDir "resources/icons/icon.ico"
+          $expectedIcon = Join-Path $installDir "resources/icon.ico"
           if (-not (Test-Path $expectedIcon)) { throw "Approved ICO was not installed at $expectedIcon" }
           $expectedHash = (Get-FileHash "src-tauri/icons/icon.ico" -Algorithm SHA256).Hash
           $installedHash = (Get-FileHash $expectedIcon -Algorithm SHA256).Hash
