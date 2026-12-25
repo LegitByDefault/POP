@@ -47,9 +47,6 @@
         "startMenuFolder": "Pfft!",
         "installerHooks": "./windows/installer-hooks.nsh"
       }
-    },
-    "resources": {
-      "icons/icon.ico": "icon.ico"
     }
   }
 }
