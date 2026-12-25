@@ -62,5 +62,7 @@ assert.match(viewport,/target=s\.connector\?s\.connector\.position\.clone\(\)/,'
 assert.match(viewport,/pivot\.position\.copy\(finalPosition\)\.addScaledVector\(connectorAxis,engagementDepth\)/,'the animation must begin at the tip and advance toward the mounting base');
 assert.match(viewport,/pivot\.position\.copy\(finalPosition\)\.addScaledVector\(connectorAxis,engagementDepth\*remaining\)/,'every animation frame must advance in the same mating direction');
 assert.match(viewport,/const turns=Math\.max\(\.5,length\/threadPitch\),segments=Math\.max\(32,Math\.ceil\(turns\*64\)\)/,'generated connector helices must preserve exact configured pitch');
+assert.match(viewport,/profileOffsets=\[-\.5,-\.4166667,-\.0625,\.0625,\.4166667,\.5\]/,'the connector thread profile must use 60-degree flanks with truncated crest and root flats');
+assert.match(viewport,/for\(let k=0;k<profileOffsets\.length-1;k\+\+\)/,'all six thread-profile stations must be connected into the swept helix');
 console.log('Thread recognition PASS · male/female, right/left hand, rotated-axis, smooth-shank rejection · 4/4');
 console.log('Thread mating geometry PASS · connector base datum, inward engagement travel, and exact pitch · 4/4');
