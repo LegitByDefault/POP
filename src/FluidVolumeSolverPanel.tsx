@@ -503,7 +503,7 @@ export default function FluidVolumeSolverPanel({ ambientPressureKPa }: { ambient
     setSuddenExpansionResult(null);
     setSuddenExpansionProgress({ phase: 'Loading versioned 30 ms worker', timeS: 0, finalTimeS: 0.03, steps: 0, maximumSteps: 200000 });
     setSuddenExpansionRunning(true);
-    const worker = new Worker(new URL('./workers/suddenExpansionBenchmark.787b1d7.worker.ts', import.meta.url), { type: 'module', name: 'pop-sudden-expansion-787b1d7-face-total-pressure-reynolds' });
+    const worker = new Worker(new URL('./workers/suddenExpansionBenchmark.worker.ts', import.meta.url), { type: 'module', name: 'pop-sudden-expansion-face-total-pressure-reynolds' });
     expansionWorkerRef.current = worker;
     const finish = () => {
       worker.terminate();
