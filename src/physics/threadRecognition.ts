@@ -221,14 +221,18 @@ export function detectThreadCandidates(root:THREE.Object3D):ThreadCandidate[] {
       if(selectedPeaks.length>=12)break;
     }
     selectedPeaks.sort((a,b)=>a-b);
-    const radialBoundaries=[0];
+    let leftValley=0;
+    for(let i=1;i<=selectedPeaks[0];i++)if(smoothHistogram[i]<smoothHistogram[leftValley])leftValley=i;
+    const radialBoundaries=[leftValley];
     for(let p=0;p<selectedPeaks.length-1;p++){
       const left=selectedPeaks[p],right=selectedPeaks[p+1];
       let valley=left;
       for(let i=left+1;i<right;i++)if(smoothHistogram[i]<smoothHistogram[valley])valley=i;
       radialBoundaries.push(valley);
     }
-    radialBoundaries.push(histogramSize-1);
+    let rightValley=histogramSize-1;
+    for(let i=selectedPeaks[selectedPeaks.length-1]+1;i<histogramSize;i++)if(smoothHistogram[i]<smoothHistogram[rightValley])rightValley=i;
+    radialBoundaries.push(rightValley);
     const axisCandidates:ThreadCandidate[]=[];
     for(let layer=0;layer<selectedPeaks.length;layer++){
       const lower=radiusMin+radialBoundaries[layer]*radiusSpan/histogramSize;
@@ -308,7 +312,7 @@ export function detectThreadCandidates(root:THREE.Object3D):ThreadCandidate[] {
       if(!duplicate)found.push(candidate);
     }
   });
-  return found.sort((a,b)=>b.confidence-a.confidence).slice(0,4);
+  return found.sort((a,b)=>b.confidence-a.confidence).slice(0,8);
 }
 
 /** Diameter used for the opposite connector's major thread diameter.
