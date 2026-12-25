@@ -244,3 +244,8 @@ export function detectThreadCandidates(root:THREE.Object3D):ThreadCandidate[] {
   });
   return found.sort((a,b)=>b.confidence-a.confidence).slice(0,4);
 }
+
+/** Diameter used for the opposite connector's major thread diameter. */
+export function getMatingThreadDiameter(candidate:Pick<ThreadCandidate,'gender'|'majorDiameter'|'minorDiameter'>):number {
+  return candidate.gender==='female'?candidate.minorDiameter:candidate.majorDiameter;
+}
