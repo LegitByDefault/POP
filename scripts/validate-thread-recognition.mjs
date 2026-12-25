@@ -52,7 +52,7 @@ function checkThread(gender, handedness, rotation=null) {
 checkThread('male','right');
 checkThread('female','left');
 assert.equal(getMatingThreadDiameter({gender:'male',majorDiameter:.5,minorDiameter:.44}),.5,'an imported male thread mates against its major diameter');
-assert.equal(getMatingThreadDiameter({gender:'female',majorDiameter:.5,minorDiameter:.44}),.44,'an imported female thread mates against its minor diameter');
+assert.equal(getMatingThreadDiameter({gender:'female',majorDiameter:.5,minorDiameter:.44}),.4925,'an imported female thread uses its root-to-root major diameter with 1.5% diametral clearance');
 const rotation=new THREE.Quaternion().setFromEuler(new THREE.Euler(.37,.61,-.28));
 checkThread('male','right',rotation);
 const smooth=detectThreadCandidates(makeThreadedSurface({gender:'male',handedness:'right',threaded:false}));
