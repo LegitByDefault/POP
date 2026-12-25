@@ -165,7 +165,7 @@ export function detectThreadCandidates(root:THREE.Object3D):ThreadCandidate[] {
       const cell=angleBin*bins+axialBin;
       lows[cell]=Math.min(lows[cell],sample.radius);highs[cell]=Math.max(highs[cell],sample.radius);
     }
-    const lowRows:number[][]=[],highRows:number[][];
+    const lowRows:number[][]=[],highRows:number[][]=[];
     for(let sector=0;sector<sectors;sector++){
       const low=interpolateProfile(lows.slice(sector*bins,(sector+1)*bins));
       const high=interpolateProfile(highs.slice(sector*bins,(sector+1)*bins));
