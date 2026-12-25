@@ -184,63 +184,129 @@ export function detectThreadCandidates(root:THREE.Object3D):ThreadCandidate[] {
     }
     const span=maxAxial-minAxial;
     if(!(span>1e-8)||samples.length<200)return;
-    const bins=512,sectors=16,cellCount=bins*sectors;
-    const lows=new Array(cellCount).fill(Infinity),highs=new Array(cellCount).fill(-Infinity);
-    for(const sample of samples){
-      const axialBin=Math.min(bins-1,Math.max(0,Math.floor((sample.axial-minAxial)/span*bins)));
-      const angleBin=Math.min(sectors-1,Math.max(0,Math.floor((sample.angle+Math.PI)/(Math.PI*2)*sectors)));
-      const cell=angleBin*bins+axialBin;
-      lows[cell]=Math.min(lows[cell],sample.radius);highs[cell]=Math.max(highs[cell],sample.radius);
+    // Split the mesh's radial samples into independent cylindrical surface bands.
+    // A single low/high envelope across the whole mesh merges cage ribs, inner
+    // bores and outer threads, which destroys the periodic signal and diameter.
+    const bins=512,sectors=16,radiusValues=samples.map(sample=>sample.radius).sort((a,b)=>a-b);
+    const radiusMin=radiusValues[0],radiusMax=radiusValues[radiusValues.length-1],radiusSpan=radiusMax-radiusMin;
+    if(!(radiusSpan>1e-8))return;
+    const histogramSize=256,histogram=new Array(histogramSize).fill(0);
+    for(const radius of radiusValues){
+      const bin=Math.min(histogramSize-1,Math.max(0,Math.floor((radius-radiusMin)/radiusSpan*histogramSize)));
+      histogram[bin]++;
     }
-    const lowRows:number[][]=[],highRows:number[][]=[];
-    for(let sector=0;sector<sectors;sector++){
-      const low=interpolateProfile(lows.slice(sector*bins,(sector+1)*bins));
-      const high=interpolateProfile(highs.slice(sector*bins,(sector+1)*bins));
-      if(low)lowRows.push(low);
-      if(high)highRows.push(high);
+    const smoothHistogram=histogram.map((_,i)=>{
+      let sum=0,count=0;
+      for(let k=Math.max(0,i-2);k<=Math.min(histogramSize-1,i+2);k++){sum+=histogram[k];count++;}
+      return sum/count;
+    });
+    const peakHeight=Math.max(...smoothHistogram),peakBins:number[]=[];
+    for(let i=2;i<histogramSize-2;i++){
+      if(smoothHistogram[i]>=peakHeight*.012&&smoothHistogram[i]>=smoothHistogram[i-1]&&smoothHistogram[i]>=smoothHistogram[i+1]){
+        if(peakBins.length&&i-peakBins[peakBins.length-1]<4){
+          if(smoothHistogram[i]>smoothHistogram[peakBins[peakBins.length-1]])peakBins[peakBins.length-1]=i;
+        }else peakBins.push(i);
+      }
     }
-    if(lowRows.length<Math.ceil(sectors*.55)||highRows.length<Math.ceil(sectors*.55))return;
-    let best:Interval|null=null,bestEnvelope:'low'|'high'='high',bestRows:number[][]|null=null;
-    for(const envelope of ['high','low'] as const){
-      const rows=envelope==='high'?highRows:lowRows;
-      for(let lag=3;lag<=Math.floor(bins/5);lag++){
-        const radius=Math.max(2,Math.round(lag*1.5)),residuals=rows.map(row=>movingResidual(row,radius));
-        const activity=Array.from({length:bins},(_,i)=>Math.sqrt(residuals.reduce((sum,row)=>sum+row[i]*row[i],0)/residuals.length));
-        const peak=Math.max(...activity);
-        if(peak<span*1e-5)continue;
-        const intervals=findIntervals(activity,Math.max(peak*.28,span*1e-5));
-        for(const interval of intervals){
-          const length=interval.end-interval.start+1,turns=length/lag;
-          if(turns<2.5)continue;
-          const correlation=intervalCorrelation(residuals,interval.start,interval.end,lag);
-          if(correlation<.42)continue;
-          const score=correlation*Math.min(1,turns/4);
-          if(!best||score>best.score+.008||(Math.abs(score-best.score)<=.008&&lag<best.lag)){
-            best={...interval,lag,correlation,score};bestEnvelope=envelope;bestRows=rows;
+    if(!peakBins.length){
+      let bestBin=0;
+      for(let i=1;i<histogramSize;i++)if(smoothHistogram[i]>smoothHistogram[bestBin])bestBin=i;
+      peakBins.push(bestBin);
+    }
+    // Retain the strongest distinct radial surfaces; periodicity below is the
+    // actual thread test, so a rib or cage band cannot become a thread by itself.
+    const selectedPeaks:number[]=[];
+    for(const peak of peakBins.slice().sort((a,b)=>smoothHistogram[b]-smoothHistogram[a])){
+      if(selectedPeaks.every(existing=>Math.abs(existing-peak)>=5))selectedPeaks.push(peak);
+      if(selectedPeaks.length>=12)break;
+    }
+    selectedPeaks.sort((a,b)=>a-b);
+    const radialBoundaries=[0];
+    for(let p=0;p<selectedPeaks.length-1;p++){
+      const left=selectedPeaks[p],right=selectedPeaks[p+1];
+      let valley=left;
+      for(let i=left+1;i<right;i++)if(smoothHistogram[i]<smoothHistogram[valley])valley=i;
+      radialBoundaries.push(valley);
+    }
+    radialBoundaries.push(histogramSize-1);
+    const axisCandidates:ThreadCandidate[]=[];
+    for(let layer=0;layer<selectedPeaks.length;layer++){
+      const lower=radiusMin+radialBoundaries[layer]*radiusSpan/histogramSize;
+      const upper=radiusMin+(radialBoundaries[layer+1]+1)*radiusSpan/histogramSize;
+      const layerSamples=samples.filter(sample=>sample.radius>=lower&&sample.radius<=upper);
+      if(layerSamples.length<Math.max(180,samples.length*.0005))continue;
+      const layerRadii=layerSamples.map(sample=>sample.radius).sort((a,b)=>a-b);
+      const layerMin=layerRadii[Math.floor(layerRadii.length*.02)],layerMax=layerRadii[Math.floor(layerRadii.length*.98)];
+      if(!(layerMax>layerMin)||layerMax-layerMin>Math.max(radiusMax*.18,radiusSpan*.025))continue;
+      const cellCount=bins*sectors,lows=new Array(cellCount).fill(Infinity),highs=new Array(cellCount).fill(-Infinity);
+      for(const sample of layerSamples){
+        const axialBin=Math.min(bins-1,Math.max(0,Math.floor((sample.axial-minAxial)/span*bins)));
+        const angleBin=Math.min(sectors-1,Math.max(0,Math.floor((sample.angle+Math.PI)/(Math.PI*2)*sectors)));
+        const cell=angleBin*bins+axialBin;
+        lows[cell]=Math.min(lows[cell],sample.radius);highs[cell]=Math.max(highs[cell],sample.radius);
+      }
+      const lowRows:number[][]=[],highRows:number[][]=[];
+      for(let sector=0;sector<sectors;sector++){
+        const low=interpolateProfile(lows.slice(sector*bins,(sector+1)*bins));
+        const high=interpolateProfile(highs.slice(sector*bins,(sector+1)*bins));
+        if(low)lowRows.push(low);
+        if(high)highRows.push(high);
+      }
+      if(lowRows.length<Math.ceil(sectors*.55)||highRows.length<Math.ceil(sectors*.55))continue;
+      let best:Interval|null=null,bestEnvelope:'low'|'high'='high',bestRows:number[][]|null=null;
+      for(const envelope of ['high','low'] as const){
+        const rows=envelope==='high'?highRows:lowRows;
+        for(let lag=3;lag<=Math.floor(bins/5);lag++){
+          const radius=Math.max(2,Math.round(lag*1.5)),residuals=rows.map(row=>movingResidual(row,radius));
+          const activity=Array.from({length:bins},(_,i)=>Math.sqrt(residuals.reduce((sum,row)=>sum+row[i]*row[i],0)/residuals.length));
+          const peak=Math.max(...activity);
+          if(peak<span*1e-5)continue;
+          const intervals=findIntervals(activity,Math.max(peak*.28,span*1e-5));
+          for(const interval of intervals){
+            const length=interval.end-interval.start+1,turns=length/lag;
+            if(turns<2.5)continue;
+            const correlation=intervalCorrelation(residuals,interval.start,interval.end,lag);
+            if(correlation<.42)continue;
+            const score=correlation*Math.min(1,turns/4);
+            if(!best||score>best.score+.008||(Math.abs(score-best.score)<=.008&&lag<best.lag)){
+              best={...interval,lag,correlation,score};bestEnvelope=envelope;bestRows=rows;
+            }
           }
         }
       }
+      if(!best||!bestRows)continue;
+      const start=minAxial+best.start*span/bins,end=minAxial+(best.end+1)*span/bins,pitch=best.lag*span/bins,turns=(end-start)/pitch;
+      if(turns<2.5||turns>120)continue;
+      const selectedRadii=layerSamples.filter(sample=>sample.axial>=start&&sample.axial<=end).map(sample=>sample.radius);
+      if(selectedRadii.length<80)continue;
+      selectedRadii.sort((a,b)=>a-b);
+      const minorDiameter=2*selectedRadii[Math.floor(selectedRadii.length*.05)],majorDiameter=2*selectedRadii[Math.floor(selectedRadii.length*.95)];
+      if(!(majorDiameter>minorDiameter&&minorDiameter>0))continue;
+      const pitchRatio=pitch/majorDiameter,depthRatio=(majorDiameter-minorDiameter)/majorDiameter;
+      if(pitchRatio<.005||pitchRatio>.25||depthRatio<.003||depthRatio>.3)continue;
+      const genderResult=classifyGender(object,axis,origin,start,end,minorDiameter*.5,majorDiameter*.5);
+      const confidence=Math.min(.96,Math.max(0,(best.correlation-.32)/.62))*Math.min(1,turns/4),handedness=inferHandedness(bestRows,best.start,best.end,best.lag);
+      const dominant=[Math.abs(axis.x),Math.abs(axis.y),Math.abs(axis.z)].indexOf(Math.max(Math.abs(axis.x),Math.abs(axis.y),Math.abs(axis.z)));
+      const axisLabel=(['x','y','z'] as const)[dominant];
+      const evidence='Independent radial surface '+(layer+1)+' · unwrapped '+bestEnvelope+' envelope repeats every '+pitch.toFixed(5)+' model units across '+turns.toFixed(1)+' turns; face-normal radial orientation '+(genderResult.gender==='male'?'outward':genderResult.gender==='female'?'inward':'ambiguous')+' and '+(handedness==='unknown'?'unknown handedness':handedness+'-hand rotation')+'. Verify against source CAD or measured hardware.';
+      axisCandidates.push({
+        axis:axisLabel,axisDirection:{x:axis.x,y:axis.y,z:axis.z},axisOrigin:{x:origin.x,y:origin.y,z:origin.z},
+        majorDiameter,minorDiameter,pitch,turns,confidence,handedness,gender:genderResult.gender,
+        axialStart:start,axialEnd:end,evidence,
+      });
     }
-    if(!best||!bestRows)return;
-    const start=minAxial+best.start*span/bins,end=minAxial+(best.end+1)*span/bins,pitch=best.lag*span/bins,turns=(end-start)/pitch;
-    if(turns<2.5||turns>120)return;
-    const selectedRadii=samples.filter(sample=>sample.axial>=start&&sample.axial<=end).map(sample=>sample.radius);
-    if(selectedRadii.length<80)return;
-    selectedRadii.sort((a,b)=>a-b);
-    const minorDiameter=2*selectedRadii[Math.floor(selectedRadii.length*.05)],majorDiameter=2*selectedRadii[Math.floor(selectedRadii.length*.95)];
-    if(!(majorDiameter>minorDiameter&&minorDiameter>0))return;
-    const pitchRatio=pitch/majorDiameter,depthRatio=(majorDiameter-minorDiameter)/majorDiameter;
-    if(pitchRatio<.005||pitchRatio>.25||depthRatio<.003||depthRatio>.3)return;
-    const genderResult=classifyGender(object,axis,origin,start,end,minorDiameter*.5,majorDiameter*.5);
-    const confidence=Math.min(.96,Math.max(0,(best.correlation-.32)/.62))*Math.min(1,turns/4),handedness=inferHandedness(bestRows,best.start,best.end,best.lag);
-    const dominant=[Math.abs(axis.x),Math.abs(axis.y),Math.abs(axis.z)].indexOf(Math.max(Math.abs(axis.x),Math.abs(axis.y),Math.abs(axis.z)));
-    const axisLabel=(['x','y','z'] as const)[dominant];
-    const evidence='Unwrapped '+bestEnvelope+' radial envelope repeats every '+pitch.toFixed(5)+' model units across '+turns.toFixed(1)+' turns; face-normal radial orientation '+(genderResult.gender==='male'?'outward':genderResult.gender==='female'?'inward':'ambiguous')+' and '+(handedness==='unknown'?'unknown handedness':handedness+'-hand rotation')+'. Verify against source CAD or measured hardware.';
-    found.push({
-      axis:axisLabel,axisDirection:{x:axis.x,y:axis.y,z:axis.z},axisOrigin:{x:origin.x,y:origin.y,z:origin.z},
-      majorDiameter,minorDiameter,pitch,turns,confidence,handedness,gender:genderResult.gender,
-      axialStart:start,axialEnd:end,evidence,
-    });
+    // Adjacent radial peaks can describe the same physical thread. Collapse only
+    // near-identical detections; preserve distinct bore and outside diameters.
+    for(const candidate of axisCandidates){
+      const duplicate=found.some(existing=>{
+        const pitchClose=Math.abs(existing.pitch-candidate.pitch)/Math.max(existing.pitch,candidate.pitch)<.08;
+        const diameterClose=Math.abs(existing.majorDiameter-candidate.majorDiameter)/Math.max(existing.majorDiameter,candidate.majorDiameter)<.06;
+        const overlap=Math.max(0,Math.min(existing.axialEnd,candidate.axialEnd)-Math.max(existing.axialStart,candidate.axialStart));
+        const shorter=Math.min(existing.axialEnd-existing.axialStart,candidate.axialEnd-candidate.axialStart);
+        return pitchClose&&diameterClose&&shorter>0&&overlap/shorter>.75;
+      });
+      if(!duplicate)found.push(candidate);
+    }
   });
   return found.sort((a,b)=>b.confidence-a.confidence).slice(0,4);
 }
