@@ -173,7 +173,7 @@ export function detectThreadCandidates(root:THREE.Object3D):ThreadCandidate[] {
       if(high)highRows.push(high);
     }
     if(lowRows.length<Math.ceil(sectors*.55)||highRows.length<Math.ceil(sectors*.55))return;
-    let best:Interval|null=null,bestRows:number[][]|null=null,bestEnvelope:'low'|'high'='high',bestActivity=0;
+    let best:Interval|null=null,bestEnvelope:'low'|'high'='high';
     for(const envelope of ['high','low'] as const){
       const rows=envelope==='high'?highRows:lowRows;
       for(let lag=3;lag<=Math.floor(bins/5);lag++){
@@ -189,22 +189,21 @@ export function detectThreadCandidates(root:THREE.Object3D):ThreadCandidate[] {
           if(correlation<.42)continue;
           const score=correlation*Math.min(1,turns/4);
           if(!best||score>best.score+.008||(Math.abs(score-best.score)<=.008&&lag<best.lag)){
-            best={...interval,lag,correlation,score};bestRows=rows;bestEnvelope=envelope;
-            bestActivity=peak;
+            best={...interval,lag,correlation,score};bestEnvelope=envelope;
           }
         }
       }
     }
-    if(!best||!bestRows)return;
+    if(!best)return;
     const start=minAxial+best.start*span/bins,end=minAxial+(best.end+1)*span/bins,pitch=best.lag*span/bins,turns=(end-start)/pitch;
     if(turns<2.5||turns>120)return;
-    const selectedLows:number[]=[],selectedHighs:number[]=[];
-    for(const sample of samples)if(sample.axial>=start&&sample.axial<=end){selectedLows.push(sample.radius);selectedHighs.push(sample.radius);}
-    if(selectedLows.length<80)return;
-    selectedLows.sort((a,b)=>a-b);selectedHighs.sort((a,b)=>a-b);
-    const trim=Math.floor(selectedLows.length*.05),coreLows=selectedLows.slice(trim,selectedLows.length-trim),coreHighs=selectedHighs.slice(trim,selectedHighs.length-trim);
-    const minorDiameter=2*coreLows[Math.floor(coreLows.length*.5)],majorDiameter=2*coreHighs[Math.floor(coreHighs.length*.5)];
+    const selectedRadii=samples.filter(sample=>sample.axial>=start&&sample.axial<=end).map(sample=>sample.radius);
+    if(selectedRadii.length<80)return;
+    selectedRadii.sort((a,b)=>a-b);
+    const minorDiameter=2*selectedRadii[Math.floor(selectedRadii.length*.05)],majorDiameter=2*selectedRadii[Math.floor(selectedRadii.length*.95)];
     if(!(majorDiameter>minorDiameter&&minorDiameter>0))return;
+    const pitchRatio=pitch/majorDiameter,depthRatio=(majorDiameter-minorDiameter)/majorDiameter;
+    if(pitchRatio<.005||pitchRatio>.25||depthRatio<.003||depthRatio>.3)return;
     const genderResult=classifyGender(object,axis,origin,start,end,minorDiameter*.5,majorDiameter*.5);
     const confidence=Math.min(.96,Math.max(0,(best.correlation-.32)/.62))*Math.min(1,turns/4);
     const dominant=[Math.abs(axis.x),Math.abs(axis.y),Math.abs(axis.z)].indexOf(Math.max(Math.abs(axis.x),Math.abs(axis.y),Math.abs(axis.z)));
