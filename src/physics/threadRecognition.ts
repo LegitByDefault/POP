@@ -2,6 +2,8 @@ import * as THREE from 'three';
 
 export type ThreadCandidate = {
   axis: 'x'|'y'|'z';
+  axisDirection: {x:number;y:number;z:number};
+  axisOrigin: {x:number;y:number;z:number};
   majorDiameter: number;
   minorDiameter: number;
   pitch: number;
@@ -14,13 +16,121 @@ export type ThreadCandidate = {
   evidence: string;
 };
 
-type Profile = {axis:'x'|'y'|'z';diameter:number;pitch:number;turns:number;confidence:number};
+type Interval = {start:number;end:number;lag:number;correlation:number;score:number};
+
+function principalAxis(points:THREE.Vector3[],center:THREE.Vector3,size:THREE.Vector3):THREE.Vector3 {
+  const covariance=[[0,0,0],[0,0,0],[0,0,0]];
+  for(const point of points){
+    const d=point.clone().sub(center),v=[d.x,d.y,d.z];
+    for(let i=0;i<3;i++)for(let j=i;j<3;j++)covariance[i][j]+=v[i]*v[j];
+  }
+  for(let i=0;i<3;i++)for(let j=i;j<3;j++)covariance[i][j]/=Math.max(points.length,1);
+  covariance[1][0]=covariance[0][1];covariance[2][0]=covariance[0][2];covariance[2][1]=covariance[1][2];
+  const order=[0,1,2].sort((a,b)=>size.getComponent(b)-size.getComponent(a));
+  let axis=new THREE.Vector3().setComponent(order[0],1);
+  for(let iteration=0;iteration<40;iteration++){
+    const next=new THREE.Vector3(
+      covariance[0][0]*axis.x+covariance[0][1]*axis.y+covariance[0][2]*axis.z,
+      covariance[1][0]*axis.x+covariance[1][1]*axis.y+covariance[1][2]*axis.z,
+      covariance[2][0]*axis.x+covariance[2][1]*axis.y+covariance[2][2]*axis.z,
+    );
+    if(next.lengthSq()<1e-24)break;
+    next.normalize();
+    if(next.dot(axis)<0)next.negate();
+    if(next.distanceToSquared(axis)<1e-18){axis.copy(next);break;}
+    axis.copy(next);
+  }
+  const components=[Math.abs(axis.x),Math.abs(axis.y),Math.abs(axis.z)],dominant=components.indexOf(Math.max(...components));
+  if(axis.getComponent(dominant)<0)axis.negate();
+  return axis.normalize();
+}
+
+function interpolateProfile(values:number[]):number[]|null {
+  const valid:number[]=[];
+  for(let i=0;i<values.length;i++)if(Number.isFinite(values[i]))valid.push(i);
+  if(valid.length<values.length*.35)return null;
+  const result=values.slice();
+  let cursor=0;
+  for(let i=0;i<result.length;i++){
+    if(Number.isFinite(result[i]))continue;
+    while(cursor+1<valid.length&&valid[cursor+1]<i)cursor++;
+    const before=valid[cursor],after=valid[Math.min(cursor+1,valid.length-1)];
+    if(before===after)result[i]=result[before];
+    else{
+      const t=(i-before)/(after-before);
+      result[i]=result[before]*(1-t)+result[after]*t;
+    }
+  }
+  return result;
+}
+
+function movingResidual(values:number[],radius:number):number[] {
+  const prefix=new Array(values.length+1).fill(0);
+  for(let i=0;i<values.length;i++)prefix[i+1]=prefix[i]+values[i];
+  return values.map((value,i)=>{
+    const start=Math.max(0,i-radius),end=Math.min(values.length,i+radius+1);
+    return value-(prefix[end]-prefix[start])/(end-start);
+  });
+}
+
+function findIntervals(activity:number[],threshold:number):{start:number;end:number}[] {
+  const active=activity.map(value=>value>threshold);
+  for(let i=1;i<active.length-1;i++)if(!active[i]&&active[i-1]&&active[i+1])active[i]=true;
+  const intervals:{start:number;end:number}[]=[];
+  let start=-1;
+  for(let i=0;i<=active.length;i++){
+    if(i<active.length&&active[i]){if(start<0)start=i;}
+    else if(start>=0){intervals.push({start,end:i-1});start=-1;}
+  }
+  return intervals;
+}
+
+function intervalCorrelation(residuals:number[][],start:number,end:number,lag:number):number {
+  let correlation=0,used=0;
+  for(const row of residuals){
+    let sumA=0,sumB=0,sumAA=0,sumBB=0,sumAB=0,count=0;
+    for(let i=start;i+lag<=end;i++){
+      const a=row[i],b=row[i+lag];
+      sumA+=a;sumB+=b;sumAA+=a*a;sumBB+=b*b;sumAB+=a*b;count++;
+    }
+    if(count<4)continue;
+    const covariance=sumAB-sumA*sumB/count,varianceA=sumAA-sumA*sumA/count,varianceB=sumBB-sumB*sumB/count;
+    if(varianceA<=1e-20||varianceB<=1e-20)continue;
+    correlation+=covariance/Math.sqrt(varianceA*varianceB);used++;
+  }
+  return used?correlation/used:0;
+}
+
+function classifyGender(mesh:THREE.Mesh,axis:THREE.Vector3,origin:THREE.Vector3,start:number,end:number,minRadius:number,maxRadius:number):{gender:'male'|'female'|'unknown';consistency:number} {
+  const position=mesh.geometry.getAttribute('position'),index=mesh.geometry.getIndex();
+  if(!position)return{gender:'unknown',consistency:0};
+  const count=index?Math.floor(index.count/3):Math.floor(position.count/3),stride=Math.max(1,Math.ceil(count/150000));
+  const point=(i:number)=>mesh.localToWorld(new THREE.Vector3().fromBufferAttribute(position,i));
+  let weightedNormal=0,totalWeight=0;
+  for(let triangle=0;triangle<count;triangle+=stride){
+    const ids=[0,1,2].map(k=>index?index.getX(triangle*3+k):triangle*3+k);
+    const a=point(ids[0]),b=point(ids[1]),c=point(ids[2]);
+    const center=a.clone().add(b).add(c).multiplyScalar(1/3),delta=center.clone().sub(origin),axial=delta.dot(axis);
+    if(axial<start||axial>end)continue;
+    const radial=delta.addScaledVector(axis,-axial),radius=radial.length();
+    if(radius<minRadius*.88||radius>maxRadius*1.12||radius<1e-12)continue;
+    const cross=new THREE.Vector3().crossVectors(b.clone().sub(a),c.clone().sub(a)),area=cross.length()*.5;
+    if(area<1e-14)continue;
+    const normal=cross.normalize(),alignment=normal.dot(radial.normalize());
+    if(Math.abs(alignment)<.12)continue;
+    weightedNormal+=alignment*area;totalWeight+=Math.abs(alignment)*area;
+  }
+  if(totalWeight<=1e-12)return{gender:'unknown',consistency:0};
+  const signed=weightedNormal/totalWeight,consistency=Math.abs(signed);
+  return{gender:signed>.22?'male':signed<-.22?'female':'unknown',consistency};
+}
 
 /**
- * Conservative mesh-only screening for repeated axial thread crests.
- * This is deliberately a candidate detector, not a thread-standard certification:
- * triangulated meshes do not preserve the analytic B-rep faces needed to prove
- * thread form, nominal diameter, or handedness.
+ * Detects a repeated helical ridge by unwrapping the cylindrical surface into
+ * angular sectors and measuring axial periodicity within each sector.
+ *
+ * This is a mesh-screening heuristic, not CAD thread recognition: it cannot
+ * certify a thread standard, fit, handedness, or manufacturing tolerance.
  */
 export function detectThreadCandidates(root:THREE.Object3D):ThreadCandidate[] {
   root.updateWorldMatrix(true,true);
@@ -29,79 +139,81 @@ export function detectThreadCandidates(root:THREE.Object3D):ThreadCandidate[] {
     if(!(object instanceof THREE.Mesh))return;
     const position=object.geometry.getAttribute('position');
     if(!position||position.count<300)return;
-    const box=new THREE.Box3().setFromObject(object);
-    const size=box.getSize(new THREE.Vector3());
-    const axes:('x'|'y'|'z')[]=['x','y','z'];
-    const axis=axes.sort((a,b)=>size.getComponent('xyz'.indexOf(b))-size.getComponent('xyz'.indexOf(a)))[0];
-    const ai='xyz'.indexOf(axis),radialAxes=[0,1,2].filter(i=>i!==ai);
-    const min=box.min.getComponent(ai),span=size.getComponent(ai);
-    if(!(span>0))return;
-    const bins=256,low=Array(bins).fill(Infinity),high=Array(bins).fill(-Infinity);
-    const center=box.getCenter(new THREE.Vector3());
-    const vertex=new THREE.Vector3();
-    for(let i=0;i<position.count;i++){
-      vertex.fromBufferAttribute(position,i).applyMatrix4(object.matrixWorld);
-      const t=(vertex.getComponent(ai)-min)/span;
-      const bin=Math.min(bins-1,Math.max(0,Math.floor(t*bins)));
-      const a=vertex.getComponent(radialAxes[0])-center.getComponent(radialAxes[0]);
-      const b=vertex.getComponent(radialAxes[1])-center.getComponent(radialAxes[1]);
-      const radius=Math.hypot(a,b);
-      low[bin]=Math.min(low[bin],radius);high[bin]=Math.max(high[bin],radius);
+    object.updateWorldMatrix(true,false);
+    const bounds=new THREE.Box3().setFromObject(object),size=bounds.getSize(new THREE.Vector3()),origin=bounds.getCenter(new THREE.Vector3());
+    const stride=Math.max(1,Math.ceil(position.count/120000)),points:THREE.Vector3[]=[];
+    for(let i=0;i<position.count;i+=stride)points.push(new THREE.Vector3().fromBufferAttribute(position,i).applyMatrix4(object.matrixWorld));
+    if(points.length<200)return;
+    const axis=principalAxis(points,origin,size);
+    const helper=Math.abs(axis.x)<.8?new THREE.Vector3(1,0,0):new THREE.Vector3(0,1,0);
+    const u=helper.addScaledVector(axis,-helper.dot(axis)).normalize(),v=new THREE.Vector3().crossVectors(axis,u).normalize();
+    let minAxial=Infinity,maxAxial=-Infinity;
+    const samples:{axial:number;angle:number;radius:number}[]=[];
+    for(const point of points){
+      const delta=point.clone().sub(origin),axial=delta.dot(axis),radial=delta.addScaledVector(axis,-axial),radius=radial.length();
+      if(!Number.isFinite(radius)||radius<=1e-10)continue;
+      const angle=Math.atan2(radial.dot(v),radial.dot(u));
+      samples.push({axial,angle,radius});minAxial=Math.min(minAxial,axial);maxAxial=Math.max(maxAxial,axial);
     }
-    // Threaded bore surfaces usually contribute a repeating radial envelope.
-    // Use whichever envelope has the larger periodic signal.
-    for(const profile of [low,high]){
-      const valid=profile.map(v=>Number.isFinite(v)?v:NaN);
-      const finite=valid.filter(Number.isFinite);
-      if(finite.length<bins*.65)continue;
-      const fill=valid.map((v,i)=>Number.isFinite(v)?v:(valid.slice(0,i).reverse().find(Number.isFinite)??finite[0]));
-      const mean=fill.reduce((a,b)=>a+b,0)/bins;
-      const signal=fill.map(v=>v-mean);
-      const variance=signal.reduce((a,b)=>a+b*b,0)/bins;
-      if(variance<Math.pow(span*.00025,2))continue;
-      let bestLag=0,best=-Infinity;
+    const span=maxAxial-minAxial;
+    if(!(span>1e-8)||samples.length<200)return;
+    const bins=512,sectors=16,cellCount=bins*sectors;
+    const lows=new Array(cellCount).fill(Infinity),highs=new Array(cellCount).fill(-Infinity);
+    for(const sample of samples){
+      const axialBin=Math.min(bins-1,Math.max(0,Math.floor((sample.axial-minAxial)/span*bins)));
+      const angleBin=Math.min(sectors-1,Math.max(0,Math.floor((sample.angle+Math.PI)/(Math.PI*2)*sectors)));
+      const cell=angleBin*bins+axialBin;
+      lows[cell]=Math.min(lows[cell],sample.radius);highs[cell]=Math.max(highs[cell],sample.radius);
+    }
+    const lowRows:number[][]=[],highRows:number[][]=[];
+    for(let sector=0;sector<sectors;sector++){
+      const low=interpolateProfile(lows.slice(sector*bins,(sector+1)*bins));
+      const high=interpolateProfile(highs.slice(sector*bins,(sector+1)*bins));
+      if(low)lowRows.push(low);
+      if(high)highRows.push(high);
+    }
+    if(lowRows.length<Math.ceil(sectors*.55)||highRows.length<Math.ceil(sectors*.55))return;
+    let best:Interval|null=null,bestEnvelope:'low'|'high'='high';
+    for(const envelope of ['high','low'] as const){
+      const rows=envelope==='high'?highRows:lowRows;
       for(let lag=3;lag<=Math.floor(bins/5);lag++){
-        let sum=0,count=0;
-        for(let i=0;i<bins-lag;i++){sum+=signal[i]*signal[i+lag];count++;}
-        const corr=sum/Math.max(count,1)/variance;
-        if(corr>best){best=corr;bestLag=lag;}
-      }
-      const pitch=span*bestLag/bins;
-      // Remove the slowly varying body envelope before locating the threaded
-      // band. Comparing every bin with one global mean incorrectly marks a
-      // long smooth shank as threaded whenever its radius differs from the
-      // short threaded end.
-      const smoothingRadius=Math.max(2,Math.round(bestLag*1.5));
-      const prefix=new Array(bins+1).fill(0);
-      for(let i=0;i<bins;i++)prefix[i+1]=prefix[i]+fill[i];
-      const residual=fill.map((value,i)=>{
-        const start=Math.max(0,i-smoothingRadius),end=Math.min(bins,i+smoothingRadius+1);
-        const localMean=(prefix[end]-prefix[start])/(end-start);
-        return value-localMean;
-      });
-      const residualRms=Math.sqrt(residual.reduce((sum,value)=>sum+value*value,0)/bins);
-      if(residualRms<Math.max(span*1e-5,1e-9))continue;
-      const active=residual.map(value=>Math.abs(value)>Math.max(residualRms*.2,span*1e-6));
-      // Bridge tiny facet gaps, but do not join separate threaded features.
-      for(let i=1;i<bins-1;i++)if(!active[i]&&active[i-1]&&active[i+1])active[i]=true;
-      const first=active.findIndex(Boolean),last=active.lastIndexOf(true);
-      if(first<0||last<first)continue;
-      const axialStart=min+first*span/bins,axialEnd=min+(last+1)*span/bins,turns=(axialEnd-axialStart)/pitch;
-      if(best<.34||turns<2.5||turns>100)continue;
-      const bandValues=fill.slice(first,last+1),bandMean=bandValues.reduce((sum,value)=>sum+value,0)/bandValues.length;
-      const envelopeDiameter=2*bandMean;
-      if(!(envelopeDiameter>0))continue;
-      // The outer envelope oscillates on external threads; the inner envelope
-      // oscillates on internal bores. Keep the measured crest/root side as the
-      // appropriate major or minor diameter instead of expanding both alike.
-      const external=profile===high;
-      const majorDiameter=external?envelopeDiameter:envelopeDiameter+pitch*.9;
-      const minorDiameter=external?Math.max(envelopeDiameter-pitch*.9,envelopeDiameter*.65):envelopeDiameter;
-      const candidate:Profile={axis,diameter:envelopeDiameter,pitch,turns,confidence:Math.min(.92,Math.max(0,(best-.25)/.7))*Math.min(1,Math.max(.35,turns/4))};
-      if(!found.some(item=>item.axis===candidate.axis&&Math.abs(item.pitch-candidate.pitch)<span/bins*2&&Math.abs(item.majorDiameter-majorDiameter)<span*.01)){
-        found.push({axis,majorDiameter,minorDiameter,pitch,turns,confidence:candidate.confidence,handedness:'unknown',gender:external?'male':'female',axialStart,axialEnd,evidence:'Periodic outer radial envelope suggests an external thread; periodic inner radial envelope suggests an internal thread. Verify against source CAD or measured hardware.'});
+        const radius=Math.max(2,Math.round(lag*1.5)),residuals=rows.map(row=>movingResidual(row,radius));
+        const activity=Array.from({length:bins},(_,i)=>Math.sqrt(residuals.reduce((sum,row)=>sum+row[i]*row[i],0)/residuals.length));
+        const peak=Math.max(...activity);
+        if(peak<span*1e-5)continue;
+        const intervals=findIntervals(activity,Math.max(peak*.28,span*1e-5));
+        for(const interval of intervals){
+          const length=interval.end-interval.start+1,turns=length/lag;
+          if(turns<2.5)continue;
+          const correlation=intervalCorrelation(residuals,interval.start,interval.end,lag);
+          if(correlation<.42)continue;
+          const score=correlation*Math.min(1,turns/4);
+          if(!best||score>best.score+.008||(Math.abs(score-best.score)<=.008&&lag<best.lag)){
+            best={...interval,lag,correlation,score};bestEnvelope=envelope;
+          }
+        }
       }
     }
+    if(!best)return;
+    const start=minAxial+best.start*span/bins,end=minAxial+(best.end+1)*span/bins,pitch=best.lag*span/bins,turns=(end-start)/pitch;
+    if(turns<2.5||turns>120)return;
+    const selectedRadii=samples.filter(sample=>sample.axial>=start&&sample.axial<=end).map(sample=>sample.radius);
+    if(selectedRadii.length<80)return;
+    selectedRadii.sort((a,b)=>a-b);
+    const minorDiameter=2*selectedRadii[Math.floor(selectedRadii.length*.05)],majorDiameter=2*selectedRadii[Math.floor(selectedRadii.length*.95)];
+    if(!(majorDiameter>minorDiameter&&minorDiameter>0))return;
+    const pitchRatio=pitch/majorDiameter,depthRatio=(majorDiameter-minorDiameter)/majorDiameter;
+    if(pitchRatio<.005||pitchRatio>.25||depthRatio<.003||depthRatio>.3)return;
+    const genderResult=classifyGender(object,axis,origin,start,end,minorDiameter*.5,majorDiameter*.5);
+    const confidence=Math.min(.96,Math.max(0,(best.correlation-.32)/.62))*Math.min(1,turns/4);
+    const dominant=[Math.abs(axis.x),Math.abs(axis.y),Math.abs(axis.z)].indexOf(Math.max(Math.abs(axis.x),Math.abs(axis.y),Math.abs(axis.z)));
+    const axisLabel=(['x','y','z'] as const)[dominant];
+    const evidence='Unwrapped '+bestEnvelope+' radial envelope repeats every '+pitch.toFixed(5)+' model units across '+turns.toFixed(1)+' turns; face-normal radial orientation '+(genderResult.gender==='male'?'outward':genderResult.gender==='female'?'inward':'ambiguous')+'. Verify against source CAD or measured hardware.';
+    found.push({
+      axis:axisLabel,axisDirection:{x:axis.x,y:axis.y,z:axis.z},axisOrigin:{x:origin.x,y:origin.y,z:origin.z},
+      majorDiameter,minorDiameter,pitch,turns,confidence,handedness:'unknown',gender:genderResult.gender,
+      axialStart:start,axialEnd:end,evidence,
+    });
   });
   return found.sort((a,b)=>b.confidence-a.confidence).slice(0,4);
 }

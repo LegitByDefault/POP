@@ -10,7 +10,8 @@
     "tauri": "tauri",
     "validate:transient-solver": "node scripts/validate-transient-solver.mjs",
     "validate:duct-recovery-contract": "node scripts/validate-duct-recovery-contract.mjs",
-    "validate:duct-checkpoint-storage": "node scripts/validate-duct-checkpoint-storage.mjs"
+    "validate:duct-checkpoint-storage": "node scripts/validate-duct-checkpoint-storage.mjs",
+    "validate:thread-recognition": "node --experimental-strip-types scripts/validate-thread-recognition.mjs"
   },
   "dependencies": {
     "react": "^19.0.0",
