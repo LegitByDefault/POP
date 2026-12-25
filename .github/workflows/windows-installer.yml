@@ -30,6 +30,16 @@ jobs:
         run: npm install --no-audit --no-fund
       - name: Generate Windows application icons
         run: npm run tauri -- icon src-tauri/icons/icon.svg --output src-tauri/icons
+      - name: Upload generated icon assets for visual verification
+        uses: actions/upload-artifact@v4
+        with:
+          name: Pfft-Windows-Icon-Assets
+          path: |
+            src-tauri/icons/icon.ico
+            src-tauri/icons/32x32.png
+            src-tauri/icons/128x128.png
+            src-tauri/icons/128x128@2x.png
+          if-no-files-found: error
       - name: Build Windows installer
         run: npm run tauri build -- --bundles nsis
       - name: Upload Windows installer
