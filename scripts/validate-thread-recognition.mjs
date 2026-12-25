@@ -3,9 +3,9 @@ import { readFile } from 'node:fs/promises';
 import * as THREE from 'three';
 import { detectThreadCandidates, getMatingThreadDiameter } from '../src/physics/threadRecognition.ts';
 
-function makeThreadedSurface({ gender='male', handedness='right', threaded=true, rotation=null }={}) {
+function makeThreadedSurface({ gender='male', handedness='right', threaded=true, rotation=null, baseRadius=.225 }={}) {
   const axialCount=2048, angularCount=128, length=2.4, pitch=.08;
-  const threadStart=-.75, threadEnd=.75, baseRadius=.225, amplitude=.018;
+  const threadStart=-.75, threadEnd=.75, amplitude=.018;
   const positions=[], indices=[];
   for(let i=0;i<=axialCount;i++){
     const z=-length/2+(i/axialCount)*length;
@@ -57,6 +57,25 @@ const rotation=new THREE.Quaternion().setFromEuler(new THREE.Euler(.37,.61,-.28)
 checkThread('male','right',rotation);
 const smooth=detectThreadCandidates(makeThreadedSurface({gender:'male',handedness:'right',threaded:false}));
 assert.equal(smooth.length,0,'a smooth cylindrical shank must not be reported as threaded');
+
+// Two coaxial thread surfaces in one BufferGeometry must remain independent.
+// This models an imported part with an outside thread and a separate internal bore thread.
+const outerRoot=makeThreadedSurface({gender:'male',handedness:'right',baseRadius:.225});
+const innerRoot=makeThreadedSurface({gender:'female',handedness:'left',baseRadius:.325});
+const outerMesh=outerRoot.children[0],innerMesh=innerRoot.children[0];
+const outerPosition=outerMesh.geometry.getAttribute('position').array;
+const innerPosition=innerMesh.geometry.getAttribute('position').array;
+const outerIndex=outerMesh.geometry.index.array,innerIndex=innerMesh.geometry.index.array;
+const combinedGeometry=new THREE.BufferGeometry();
+combinedGeometry.setAttribute('position',new THREE.Float32BufferAttribute([...outerPosition,...innerPosition],3));
+combinedGeometry.setIndex([...outerIndex,...Array.from(innerIndex,index=>index+outerPosition.length/3)]);
+const compoundRoot=new THREE.Group();
+compoundRoot.add(new THREE.Mesh(combinedGeometry,new THREE.MeshBasicMaterial()));
+const compoundCandidates=detectThreadCandidates(compoundRoot);
+assert.equal(compoundCandidates.length,2,'one mesh containing separate inner and outer thread surfaces must return two candidates; got '+compoundCandidates.length);
+assert.deepEqual(new Set(compoundCandidates.map(candidate=>candidate.gender)),new Set(['male','female']),'the two radial surfaces must retain their separate internal/external gender classifications');
+assert.ok(compoundCandidates.every(candidate=>Math.abs(candidate.pitch-.08)/.08<.12),'both radial surfaces must recover pitch independently');
+
 const viewport=await readFile(new URL('../src/Viewport.tsx',import.meta.url),'utf8');
 assert.match(viewport,/target=s\.connector\?s\.connector\.position\.clone\(\)/,'the imported opening must align to the connector mounting base, not its tip');
 assert.match(viewport,/pivot\.position\.copy\(finalPosition\)\.addScaledVector\(connectorAxis,engagementDepth\)/,'the animation must begin at the tip and advance toward the mounting base');
