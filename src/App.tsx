@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import appIcon from '../src-tauri/icons/icon.svg';
+const appIcon = '/pfft-icon.svg';
 import Viewport from './Viewport';
 import HelpPanel from './HelpPanel';
 import FluidVolumeSolverPanel from './FluidVolumeSolverPanel';
