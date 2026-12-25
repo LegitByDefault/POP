@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { detectThreadCandidates } from '../src/physics/threadRecognition.ts';
 
-function makeThreadedSurface({ gender='male', threaded=true, rotation=null }={}) {
+function makeThreadedSurface({ gender='male', handedness='right', threaded=true, rotation=null }={}) {
   const axialCount=2048, angularCount=128, length=2.4, pitch=.08;
   const threadStart=-.75, threadEnd=.75, baseRadius=.225, amplitude=.018;
   const positions=[], indices=[];
@@ -11,7 +11,7 @@ function makeThreadedSurface({ gender='male', threaded=true, rotation=null }={})
     const ramp=threaded?Math.max(0,Math.min(1,(z-threadStart)/(.12),(threadEnd-z)/(.12))):0;
     for(let j=0;j<=angularCount;j++){
       const theta=j/angularCount*Math.PI*2;
-      const wave=Math.cos(2*Math.PI*(z/pitch-theta/(Math.PI*2)));
+      const wave=Math.cos(2*Math.PI*(z/pitch+(handedness==='right'?-1:1)*theta/(Math.PI*2)));
       const radius=baseRadius+amplitude*ramp*wave;
       positions.push(radius*Math.cos(theta),radius*Math.sin(theta),z);
     }
@@ -31,12 +31,13 @@ function makeThreadedSurface({ gender='male', threaded=true, rotation=null }={})
   return root;
 }
 
-function checkThread(gender, rotation=null) {
-  const root=makeThreadedSurface({gender,rotation});
+function checkThread(gender, handedness, rotation=null) {
+  const root=makeThreadedSurface({gender,handedness,rotation});
   const candidates=detectThreadCandidates(root);
   assert.equal(candidates.length,1,gender+' surface should produce exactly one thread candidate; got '+candidates.length);
   const candidate=candidates[0];
   assert.equal(candidate.gender,gender,'face-normal direction should identify '+gender+' thread');
+  assert.equal(candidate.handedness,handedness,'angular phase shift should identify '+handedness+'-hand rotation');
   assert.ok(candidate.confidence>=.55,'candidate confidence must clear automatic-pairing threshold: '+candidate.confidence);
   assert.ok(Math.abs(candidate.pitch-.08)/.08<.12,'pitch should be recovered within 12%; got '+candidate.pitch);
   assert.ok(candidate.turns>=2.5&&candidate.turns<=30,'detected band should contain a plausible number of turns: '+candidate.turns);
@@ -47,10 +48,10 @@ function checkThread(gender, rotation=null) {
   }
 }
 
-checkThread('male');
-checkThread('female');
+checkThread('male','right');
+checkThread('female','left');
 const rotation=new THREE.Quaternion().setFromEuler(new THREE.Euler(.37,.61,-.28));
-checkThread('male',rotation);
-const smooth=detectThreadCandidates(makeThreadedSurface({gender:'male',threaded:false}));
+checkThread('male','right',rotation);
+const smooth=detectThreadCandidates(makeThreadedSurface({gender:'male',handedness:'right',threaded:false}));
 assert.equal(smooth.length,0,'a smooth cylindrical shank must not be reported as threaded');
-console.log('Thread recognition PASS · male, female, rotated-axis, and smooth-shank rejection · 4/4');
+console.log('Thread recognition PASS · male, female, right/left hand, rotated-axis, and smooth-shank rejection · 4/4');
