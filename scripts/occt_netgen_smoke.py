@@ -38,7 +38,7 @@ def main() -> int:
             "radius": 0.35,
             "boundary": [[1.0, 0.35 * math.cos(2 * math.pi * i / 32), 1.0 + 0.35 * math.sin(2 * math.pi * i / 32)] for i in range(32)],
         },
-        "mesh": {"maxh": 0.15},
+        "mesh": {"maxh": 0.08},
     }
     # Verify unsupported or ambiguous selections fail closed before meshing.
     invalid_jobs = []
