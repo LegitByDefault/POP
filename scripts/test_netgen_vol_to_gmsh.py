@@ -66,7 +66,7 @@ endmesh
         with tempfile.TemporaryDirectory() as temp:
             source = self.write_fixture(Path(temp))
             text = source.read_text(encoding="utf-8")
-            text = text.replace("1 1 1 0 3 1 3 2", "1 1 1 0 4 1 3 2 4")
+            text = text.replace("3 1 1 0 3 1 3 2 2.32711e-11 2.5 0 2.42 0.232711 2.5", "3 1 1 0 4 1 3 2 4 2.32711e-11 2.5 0 2.42 0.232711 2.5")
             text = text.replace("4\n1 1 1 0 4", "4\n1 1 1 0 4")
             source.write_text(text, encoding="utf-8")
             _, _, surfaces, _ = parse_vol(source)
