@@ -27,17 +27,20 @@ import { validateSuddenExpansionGeometry3D, type SuddenExpansionProgress, type S
 type LengthUnit = 'm' | 'cm' | 'mm';
 const scaleForUnit: Record<LengthUnit, number> = { m: 1, cm: 0.01, mm: 0.001 };
 const format = (value: number, digits = 5) => value.toLocaleString(undefined, { maximumFractionDigits: digits });
-type FlowInletSelection = { center: { x: number; y: number; z: number }; inwardNormal: { x: number; y: number; z: number }; radius: number };
+type FlowInletSelection = { center: { x: number; y: number; z: number }; inwardNormal: { x: number; y: number; z: number }; radius: number; sourceCenter?: { x: number; y: number; z: number }; sourceInwardNormal?: { x: number; y: number; z: number }; sourceRadius?: number };
 type ModelUnits = 'in' | 'mm' | 'cm' | 'm' | 'unknown';
 type InletBoundaryMatch = { matched: boolean; message: string; offsetM: number; normalAlignment: number; faceCount: number };
 function compareSelectedInletBoundary(mesh: MetricGmshFluidMesh, inlet: FlowInletSelection, modelUnits: ModelUnits): InletBoundaryMatch {
   if (modelUnits === 'unknown') return { matched: false, message: 'Confirm the imported model units before matching the viewport inlet to the solver mesh.', offsetM: Number.POSITIVE_INFINITY, normalAlignment: 0, faceCount: 0 };
   const metersPerModelUnit: Record<Exclude<ModelUnits, 'unknown'>, number> = { in: 0.0254, mm: 0.001, cm: 0.01, m: 1 };
   const scale = metersPerModelUnit[modelUnits];
-  const selectedCenter = [inlet.center.x * scale, inlet.center.y * scale, inlet.center.z * scale];
-  const selectedInward = [inlet.inwardNormal.x, inlet.inwardNormal.y, inlet.inwardNormal.z];
+  const sourceCenter = inlet.sourceCenter ?? inlet.center;
+  const sourceInwardNormal = inlet.sourceInwardNormal ?? inlet.inwardNormal;
+  const sourceRadius = inlet.sourceRadius ?? inlet.radius;
+  const selectedCenter = [sourceCenter.x * scale, sourceCenter.y * scale, sourceCenter.z * scale];
+  const selectedInward = [sourceInwardNormal.x, sourceInwardNormal.y, sourceInwardNormal.z];
   const inwardLength = Math.hypot(...selectedInward);
-  if (!Number.isFinite(inwardLength) || inwardLength < 1e-10 || !Number.isFinite(inlet.radius) || inlet.radius <= 0) {
+  if (!Number.isFinite(inwardLength) || inwardLength < 1e-10 || !Number.isFinite(sourceRadius) || sourceRadius <= 0) {
     return { matched: false, message: 'The selected viewport inlet has invalid geometry; select the inlet face again.', offsetM: Number.POSITIVE_INFINITY, normalAlignment: 0, faceCount: 0 };
   }
   for (let axis = 0; axis < 3; axis++) selectedInward[axis] /= inwardLength;
@@ -74,7 +77,7 @@ function compareSelectedInletBoundary(mesh: MetricGmshFluidMesh, inlet: FlowInle
     max: [Math.max(acc.max[0], node.x), Math.max(acc.max[1], node.y), Math.max(acc.max[2], node.z)],
   }), { min: [Infinity, Infinity, Infinity], max: [-Infinity, -Infinity, -Infinity] });
   const diagonal = Math.hypot(bounds.max[0] - bounds.min[0], bounds.max[1] - bounds.min[1], bounds.max[2] - bounds.min[2]);
-  const toleranceM = Math.max(inlet.radius * scale * 0.35, diagonal * 1e-5, 1e-6);
+  const toleranceM = Math.max(sourceRadius * scale * 0.35, diagonal * 1e-5, 1e-6);
   const matched = offsetM <= toleranceM && normalAlignment >= 0.85;
   const message = matched
     ? 'Viewport inlet matches the Gmsh inlet boundary (center offset ' + (offsetM * 1000).toFixed(3) + ' mm; normal alignment ' + normalAlignment.toFixed(3) + ').'
