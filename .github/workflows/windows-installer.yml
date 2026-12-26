@@ -87,7 +87,8 @@ jobs:
           $sidecar = Join-Path $installDir "resources/pop-fluid-domain/pop-fluid-domain.exe"
           if (-not (Test-Path $sidecar)) { throw "Packaged fluid geometry sidecar is missing: $sidecar" }
           $sidecarRoot = Split-Path $sidecar -Parent
-          $env:PATH = "$sidecarRoot;$sidecarRoot/bin;$sidecarRoot/Library/bin;$sidecarRoot/_internal;$env:SystemRoot/System32;$env:SystemRoot"
+          $nodeDir = Split-Path (Get-Command node).Source -Parent
+          $env:PATH = "$sidecarRoot;$sidecarRoot/bin;$sidecarRoot/Library/bin;$sidecarRoot/_internal;$nodeDir;$env:SystemRoot/System32;$env:SystemRoot"
           $sidecarHelp = & $sidecar --help 2>&1
           if ($LASTEXITCODE -ne 0) { throw "Packaged fluid geometry sidecar failed its installed --help launch: $sidecarHelp" }
           & $env:MAMBA_EXE run --name pop-geometry-spike python scripts/create_sidecar_packaging_fixture.py artifacts/installed-sidecar-fixture
