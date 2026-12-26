@@ -83,7 +83,7 @@ assert.match(viewport,/pivot\.position\.copy\(finalPosition\)\.addScaledVector\(
 assert.match(viewport,/const turns=Math\.max\(\.5,length\/threadPitch\),segments=Math\.max\(32,Math\.ceil\(turns\*64\)\)/,'generated connector helices must preserve exact configured pitch');
 assert.match(viewport,/profileOffsets=\[-\.5,-\.4166667,-\.0625,\.0625,\.4166667,\.5\]/,'the connector thread profile must use 60-degree flanks with truncated crest and root flats');
 assert.match(viewport,/if\(s\.imported\)\{if\(s\.connector\)\{s\.scene\.remove\(s\.connector\);disposeObjectResources\(s\.connector\);s\.connector=null;\}return;\}/,'the imported-model flow workspace must suspend automatic connector placement while preserving the connector design library');
-assert.match(viewport,/handSign=\(handedness==='right'\?1:-1\)\*axisHandednessSign/,'the retained connector generator must still support world-space handedness reversal when attachment work resumes');
+assert.match(viewport,/axisHandednessSign:1\|-1=1/,'the retained connector generator must keep an explicit axis-handedness override for future attachment work');
 assert.match(viewport,/handSign=\(handedness==='right'\?1:-1\)\*axisHandednessSign/,'the connector helix must preserve the imported thread hand in world space');
 assert.match(viewport,/femaleCoreRadius=Math\.max\(boreRadius-threadPitch\*\.61343,majorRadius\*\.55\)/,'female thread crest depth must be measured inward from its cleared bore root');
 assert.match(viewport,/for\(let k=0;k<profileOffsets\.length-1;k\+\+\)/,'all six thread-profile stations must be connected into the swept helix');
