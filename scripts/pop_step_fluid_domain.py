@@ -52,6 +52,8 @@ def validate_job(job):
     maxh = float(mesh.get("maxh", 0))
     if not math.isfinite(maxh) or maxh <= 0:
         raise ValueError("mesh.maxh must be finite and positive")
+    if maxh > float(inlet.get("radius", 0)) * 0.5:
+        raise ValueError("mesh.maxh must be no larger than half the selected passage radius to resolve the opening")
     inlet["radius"] = float(inlet["radius"])
     outlet["radius"] = float(outlet["radius"])
     if abs(inlet["radius"] - outlet["radius"]) > max(inlet["radius"], outlet["radius"]) * 0.02:
