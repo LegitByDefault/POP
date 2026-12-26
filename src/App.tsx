@@ -20,6 +20,7 @@ export default function App() {
   const handleModelInfo=useCallback((info:ModelInfo|null)=>{setModelInfo(info);if(info){setIsImporting(false);setViewResetKey(key=>key+1);}},[]);
   const handleModelError=useCallback((error:string)=>{setIsImporting(false);setImportError(error);},[]);
   const handleFlowInletSelected=useCallback((inlet:{center:{x:number;y:number;z:number};direction:{x:number;y:number;z:number};radius:number;area:number})=>{setFlowInlet(inlet);setFlowInletPicking(false);setSelectionMode(false);setParticleResetKey(key=>key+1);},[]);
+  // The inlet is deliberately independent of connector/thread attachment state.
   const [units,setUnits]=useState<Units>('unknown');
   const [pressureMode,setPressureMode]=useState<'estimate'|'solver'>('estimate'),[airVelocityMps,setAirVelocityMps]=useState(10),[airDensityKgM3,setAirDensityKgM3]=useState(1.225),[ambientPressureKPa,setAmbientPressureKPa]=useState(101.325);
   const [pistonMassKg,setPistonMassKg]=useState(0.05),[pistonAreaCm2,setPistonAreaCm2]=useState(1),[pistonStrokeMm,setPistonStrokeMm]=useState(20),[pistonDeadVolumeCm3,setPistonDeadVolumeCm3]=useState(5),[pistonInitialPressureKPa,setPistonInitialPressureKPa]=useState(101.325),[pistonForceN,setPistonForceN]=useState(10),[pistonDurationMs,setPistonDurationMs]=useState(10),[pistonResult,setPistonResult]=useState<PistonCompressionResult|null>(null),[pistonValidation,setPistonValidation]=useState<PistonValidation|null>(null),[pistonError,setPistonError]=useState('');
