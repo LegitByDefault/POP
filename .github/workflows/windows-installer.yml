@@ -47,19 +47,19 @@ jobs:
           & $env:MAMBA_EXE run --name pop-geometry-spike pyinstaller --noconfirm --clean --onedir --name pop-fluid-domain --paths scripts --collect-all netgen scripts/pop_step_fluid_domain.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $resourceRoot = "resources/pop-fluid-domain"
-          New-Item -ItemType Directory -Force "$resourceRoot/app", "$resourceRoot/bin", "$resourceRoot/Library/bin" | Out-Null
-          Copy-Item "dist/pop-fluid-domain/*" "$resourceRoot/app/" -Recurse -Force
+          New-Item -ItemType Directory -Force "$resourceRoot", "$resourceRoot/bin", "$resourceRoot/Library/bin" | Out-Null
+          Copy-Item "dist/pop-fluid-domain/*" "$resourceRoot/" -Recurse -Force
           $envPrefix = (& $env:MAMBA_EXE run --name pop-geometry-spike python -c "import sys; print(sys.prefix)").Trim()
           if (Test-Path "$envPrefix/bin") { Copy-Item "$envPrefix/bin/*.dll" "$resourceRoot/bin/" -Force -ErrorAction SilentlyContinue }
           if (Test-Path "$envPrefix/Library/bin") {
             Copy-Item "$envPrefix/Library/bin/*.dll" "$resourceRoot/Library/bin/" -Force -ErrorAction SilentlyContinue
             Copy-Item "$envPrefix/Library/bin/*.dll" "$resourceRoot/bin/" -Force -ErrorAction SilentlyContinue
           }
-          if (-not (Test-Path "$resourceRoot/app/pop-fluid-domain.exe")) { throw "Frozen fluid geometry executable is missing" }
+          if (-not (Test-Path $resourceRoot/pop-fluid-domain.exe)) { throw "Frozen fluid geometry executable is missing" }
           Write-Host "Staged sidecar resource files:"
           Get-ChildItem $resourceRoot -Recurse -File | Select-Object -First 20 -ExpandProperty FullName
-          if (-not (Get-ChildItem "$resourceRoot/app" -Recurse -File)) { throw "Sidecar app directory is empty" }
-          if (-not (Test-Path "resources/pop-fluid-domain/app/pop-fluid-domain.exe")) { throw "Tauri project-root resource staging failed" }
+          if (-not (Get-ChildItem $resourceRoot -Recurse -File)) { throw "Sidecar app directory is empty" }
+          if (-not (Test-Path "resources/pop-fluid-domain/pop-fluid-domain.exe")) { throw "Tauri project-root resource staging failed" }
           if (-not (Get-ChildItem "$resourceRoot/bin" -Filter *.dll -ErrorAction SilentlyContinue)) { throw "Netgen runtime DLLs were not staged" }
       - name: Generate Windows application icons from approved Pfft! artwork
         run: npm run tauri -- icon src-tauri/icons/pfft-approved.png --output src-tauri/icons
@@ -84,7 +84,7 @@ jobs:
           Start-Process -FilePath $installer.FullName -ArgumentList @("/S", "/D=$installDir") -Wait
           $expectedIcon = Join-Path $installDir "resources/icon.ico"
           if (-not (Test-Path $expectedIcon)) { throw "Approved ICO was not installed at $expectedIcon" }
-          $sidecar = Join-Path $installDir "resources/pop-fluid-domain/app/pop-fluid-domain.exe"
+          $sidecar = Join-Path $installDir "resources/pop-fluid-domain/pop-fluid-domain.exe"
           if (-not (Test-Path $sidecar)) { throw "Packaged fluid geometry sidecar is missing: $sidecar" }
           $sidecarHelp = & $sidecar --help 2>&1
           if ($LASTEXITCODE -ne 0) { throw "Packaged fluid geometry sidecar failed its installed --help launch: $sidecarHelp" }
