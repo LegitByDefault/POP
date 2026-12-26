@@ -24,6 +24,8 @@ Official technical/licensing references:
 
 ## Spike deliverables
 
+A first Windows CI smoke fixture now exists at `scripts/occt_netgen_smoke.py`, wired by `.github/workflows/occt-netgen-spike.yml`. It constructs a hollow solid with a through-bore, subtracts it from a larger envelope using Netgen's OCCT wrapper, generates a 3D mesh, and uploads the native `.vol` mesh plus a manifest. This proves only the basic OCCT Boolean-to-Netgen-meshing API path; it does not yet import arbitrary STEP, isolate a passage-only domain, preserve selected inlet/outlet physical groups, or feed POP's solver.
+
 1. Pin an OCCT release and a Netgen release known to use that OCCT ABI. Record source commits, compiler/toolset, build flags, and hashes of all shipped binaries.
 2. Build a minimal Windows x64 command-line sidecar. It accepts a JSON job file and writes a JSON manifest plus a mesh file to a caller-provided output directory. It must return nonzero on every failure and never report success with partial outputs.
 3. Import a STEP solid with unit metadata. Reject unknown units, invalid B-reps, empty shapes, and unsupported assemblies rather than silently guessing.
