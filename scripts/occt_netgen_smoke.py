@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import argparse
 import copy
+import math
 import json
 from pathlib import Path
 
@@ -29,11 +30,13 @@ def main() -> int:
             "center": [-1.0, 0.0, 1.0],
             "inward_normal": [1.0, 0.0, 0.0],
             "radius": 0.35,
+            "boundary": [[-1.0, 0.35 * math.cos(2 * math.pi * i / 32), 1.0 + 0.35 * math.sin(2 * math.pi * i / 32)] for i in range(32)],
         },
         "outlet": {
             "center": [1.0, 0.0, 1.0],
             "inward_normal": [-1.0, 0.0, 0.0],
             "radius": 0.35,
+            "boundary": [[1.0, 0.35 * math.cos(2 * math.pi * i / 32), 1.0 + 0.35 * math.sin(2 * math.pi * i / 32)] for i in range(32)],
         },
         "mesh": {"maxh": 0.15},
     }
