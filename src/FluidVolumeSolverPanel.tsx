@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { invoke } from '@tauri-apps/api/core';
 import {
   parseGmsh22FluidMesh,
   validateGmshFluidMesh,
@@ -24,10 +25,10 @@ import { validateTetraPressureVelocityCoupling3D } from './physics/tetraPressure
 import { validateTetraRectangularDuctPressureDrop3D, type DuctBenchmarkProgress } from './physics/rectangularDuctSolverBenchmark3D';
 import { validateSuddenExpansionGeometry3D, type SuddenExpansionProgress, type SuddenExpansionSolverBenchmarkResult } from './physics/suddenExpansionGeometry3D';
 
-type LengthUnit = 'm' | 'cm' | 'mm';
-const scaleForUnit: Record<LengthUnit, number> = { m: 1, cm: 0.01, mm: 0.001 };
+type LengthUnit = 'm' | 'cm' | 'mm' | 'in';
+const scaleForUnit: Record<LengthUnit, number> = { m: 1, cm: 0.01, mm: 0.001, in: 0.0254 };
 const format = (value: number, digits = 5) => value.toLocaleString(undefined, { maximumFractionDigits: digits });
-type FlowInletSelection = { center: { x: number; y: number; z: number }; inwardNormal: { x: number; y: number; z: number }; radius: number; sourceCenter?: { x: number; y: number; z: number }; sourceInwardNormal?: { x: number; y: number; z: number }; sourceRadius?: number };
+type FlowInletSelection = { center: { x: number; y: number; z: number }; inwardNormal: { x: number; y: number; z: number }; radius: number; boundary?: { x: number; y: number; z: number }[]; sourceCenter?: { x: number; y: number; z: number }; sourceInwardNormal?: { x: number; y: number; z: number }; sourceRadius?: number; sourceBoundary?: { x: number; y: number; z: number }[] };
 type ModelUnits = 'in' | 'mm' | 'cm' | 'm' | 'unknown';
 type InletBoundaryMatch = { matched: boolean; message: string; offsetM: number; normalAlignment: number; faceCount: number };
 function compareSelectedBoundary(mesh: MetricGmshFluidMesh, inlet: FlowInletSelection, modelUnits: ModelUnits, boundaryName: 'inlet'|'outlet'): InletBoundaryMatch {
@@ -179,7 +180,7 @@ function saveStoredDuctBenchmarkRun(run: StoredDuctBenchmarkRun): boolean {
   }
 }
 
-export default function FluidVolumeSolverPanel({ ambientPressureKPa, flowInlet = null, flowOutlet = null, modelUnits = 'unknown' }: { ambientPressureKPa: number; flowInlet?: FlowInletSelection | null; flowOutlet?: FlowInletSelection | null; modelUnits?: ModelUnits }) {
+export default function FluidVolumeSolverPanel({ ambientPressureKPa, flowInlet = null, flowOutlet = null, modelUnits = 'unknown', sourceStepFile = null }: { ambientPressureKPa: number; flowInlet?: FlowInletSelection | null; flowOutlet?: FlowInletSelection | null; modelUnits?: ModelUnits; sourceStepFile?: File | null }) {
   const fileRef = useRef<HTMLInputElement>(null);
   const ductWorkerRef = useRef<Worker | null>(null);
   const activeDuctRunRef = useRef<StoredDuctBenchmarkRun | null>(null);
@@ -226,6 +227,8 @@ export default function FluidVolumeSolverPanel({ ambientPressureKPa, flowInlet =
     };
   }, []);
   const [fileName, setFileName] = useState('');
+  const [sidecarBusy, setSidecarBusy] = useState(false);
+  const [sidecarStatus, setSidecarStatus] = useState('');
   const [nativeMesh, setNativeMesh] = useState<GmshFluidMesh | null>(null);
   const [metricMesh, setMetricMesh] = useState<MetricGmshFluidMesh | null>(null);
   const [topology, setTopology] = useState<GmshFiniteVolumeTopology | null>(null);
@@ -650,8 +653,8 @@ export default function FluidVolumeSolverPanel({ ambientPressureKPa, flowInlet =
     }
   };
 
-  const chooseMesh = async (file?: File) => {
-    if (!file) return;
+  const chooseMesh = async (file?: File): Promise<GmshFluidMesh | null> => {
+    if (!file) return null;
     setError('');
     setResult(null);
     setMetricMesh(null);
@@ -665,18 +668,78 @@ export default function FluidVolumeSolverPanel({ ambientPressureKPa, flowInlet =
       const validation = validateGmshFluidMesh(parsed);
       if (!validation.passed) throw new Error(validation.errors.join(' '));
       setNativeMesh(parsed);
+      return parsed;
     } catch (cause) {
       setNativeMesh(null);
       setError(cause instanceof Error ? cause.message : 'Unable to read this Gmsh fluid-volume mesh.');
+      return null;
     }
   };
 
-  const prepareMesh = () => {
-    if (!nativeMesh) return;
+  const generateFluidMeshFromStep = async () => {
+    if (!sourceStepFile) { setError('Import a STEP/STP solid model first.'); return; }
+    if (!flowInlet || !flowOutlet) { setError('Select and confirm both the inlet and outlet openings on the imported model first.'); return; }
+    if (modelUnits === 'unknown') { setError('Confirm the STEP model units before generating its fluid domain.'); return; }
+    const selection = (port: FlowInletSelection) => {
+      const center = port.sourceCenter ?? port.center;
+      const inward = port.sourceInwardNormal ?? port.inwardNormal;
+      const radius = port.sourceRadius ?? port.radius;
+      const boundary = port.sourceBoundary ?? port.boundary ?? [];
+      if (boundary.length < 6) throw new Error('Both openings need a traced boundary loop with at least six points. Reselect each opening using the full loop tool.');
+      return {
+        center: [center.x, center.y, center.z],
+        inward_normal: [inward.x, inward.y, inward.z],
+        radius,
+        boundary: boundary.map(point => [point.x, point.y, point.z]),
+      };
+    };
+    setSidecarBusy(true);
+    setSidecarStatus('Preparing STEP geometry…');
+    setError('');
+    try {
+      const bytes = new Uint8Array(await sourceStepFile.arrayBuffer());
+      let binary = '';
+      for (let offset = 0; offset < bytes.length; offset += 0x8000) {
+        binary += String.fromCharCode(...bytes.subarray(offset, offset + 0x8000));
+      }
+      const stepBase64 = btoa(binary);
+      const inlet = selection(flowInlet);
+      const outlet = selection(flowOutlet);
+      const job = {
+        source_step: sourceStepFile.name.toLowerCase().endsWith('.stp') ? 'source.stp' : 'source.step',
+        output_dir: 'output',
+        units: modelUnits,
+        inlet,
+        outlet,
+        mesh: { maxh: Math.min(inlet.radius, outlet.radius) * 0.25 },
+      };
+      setSidecarStatus('Generating fluid volume and tetrahedral mesh with the bundled Windows engine…');
+      const meshText = await invoke<string>('generate_fluid_mesh', {
+        stepBase64,
+        fileName: sourceStepFile.name,
+        jobJson: JSON.stringify(job),
+      });
+      const meshFile = new File([meshText], sourceStepFile.name + '.fluid-domain.msh', { type: 'text/plain' });
+      const parsed = await chooseMesh(meshFile);
+      if (!parsed) throw new Error('The generated Gmsh mesh did not pass POP mesh validation.');
+      const selectedUnit = modelUnits as LengthUnit;
+      setUnit(selectedUnit);
+      prepareMesh(parsed, selectedUnit);
+      setSidecarStatus('Fluid-domain mesh generated and loaded. Review mesh validation, then initialize the air volume before running the solver.');
+    } catch (cause) {
+      setSidecarStatus('');
+      setError(cause instanceof Error ? cause.message : 'The Windows fluid geometry engine could not generate this model.');
+    } finally {
+      setSidecarBusy(false);
+    }
+  };
+
+  const prepareMesh = (mesh: GmshFluidMesh | null = nativeMesh, selectedUnit: LengthUnit = unit) => {
+    if (!mesh) return;
     try {
       setError('');
       setResult(null);
-      const metric = convertGmshFluidMeshToMeters(nativeMesh, scaleForUnit[unit]);
+      const metric = convertGmshFluidMeshToMeters(mesh, scaleForUnit[selectedUnit]);
       const fv = buildGmshFiniteVolumeTopology(metric);
       setInletBoundaryMatch(flowInlet ? compareSelectedBoundary(metric, flowInlet, modelUnits, 'inlet') : null);
       setOutletBoundaryMatch(flowOutlet ? compareSelectedBoundary(metric, flowOutlet, modelUnits, 'outlet') : null);
@@ -883,7 +946,10 @@ export default function FluidVolumeSolverPanel({ ambientPressureKPa, flowInlet =
       <div className="metric"><span>Viscous and gradient regression suite</span><b>{viscousValidation.passed ? 'PASS' : 'FAIL'} · {viscousValidation.checks.filter(check => check.passed).length}/{viscousValidation.checks.length} checks</b></div>
       {viscousValidation.checks.map((check, index) => <div className="metric" key={'viscous-check-' + index}><span>{check.name}</span><b>{check.passed ? 'PASS' : 'FAIL'}</b></div>)}
     </>}
-    <p className="subtle">This workflow accepts a separately generated Gmsh 2.2 ASCII tetrahedral fluid-volume mesh (.msh), not the surface-only STL/OBJ/GLB model. Explicit inlet, outlet, wall and optional piston surface groups are required.</p>
+    <p className="subtle">For supported STEP solids, Pfft! can now call its bundled Windows geometry engine directly. The first pass is limited to one straight, circular, world-axis-aligned passage; STL/OBJ/GLB surface meshes do not define a solid fluid volume.</p>
+    <button onClick={() => void generateFluidMeshFromStep()} disabled={sidecarBusy || !sourceStepFile || !flowInlet || !flowOutlet}>{sidecarBusy ? "Generating fluid mesh…" : "Generate fluid mesh from selected STEP model"}</button>
+    {sidecarStatus && <p className="subtle">{sidecarStatus}</p>}
+    <p className="subtle">Alternatively, import an existing Gmsh 2.2 ASCII tetrahedral fluid-volume mesh (.msh).</p>
     <input ref={fileRef} className="file-input" type="file" accept=".msh" onChange={event => void chooseMesh(event.target.files?.[0])} />
     <button onClick={() => fileRef.current?.click()}>Import Gmsh fluid-volume mesh (.msh)</button>
     {fileName && <div className="metric"><span>Mesh file</span><b>{fileName}</b></div>}
@@ -895,7 +961,7 @@ export default function FluidVolumeSolverPanel({ ambientPressureKPa, flowInlet =
       <div className="metric"><span>Boundary faces</span><b>{Object.entries(nativeMesh.boundaryFaceCounts).map(([name, count]) => name + ': ' + count).join(' · ')}</b></div>
       <label className="control-label" htmlFor="fluid-mesh-units">CONFIRM MESH NATIVE LENGTH UNIT</label>
       <select id="fluid-mesh-units" value={unit} onChange={event => { setUnit(event.target.value as LengthUnit); setMetricMesh(null); setTopology(null); setResult(null); }}>
-        <option value="m">Meters</option><option value="cm">Centimeters</option><option value="mm">Millimeters</option>
+        <option value="m">Meters</option><option value="cm">Centimeters</option><option value="mm">Millimeters</option><option value="in">Inches</option>
       </select>
       <p className="subtle">The unit is an explicit user confirmation. No scale is inferred from the imported surface model.</p>
       <button onClick={prepareMesh}>Prepare SI finite-volume mesh</button>
