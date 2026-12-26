@@ -230,6 +230,10 @@ export default function FluidVolumeSolverPanel({ ambientPressureKPa, flowInlet =
   const [metricMesh, setMetricMesh] = useState<MetricGmshFluidMesh | null>(null);
   const [topology, setTopology] = useState<GmshFiniteVolumeTopology | null>(null);
   const [inletBoundaryMatch, setInletBoundaryMatch] = useState<InletBoundaryMatch | null>(null);
+  useEffect(() => {
+    if (!metricMesh || !flowInlet) { setInletBoundaryMatch(null); return; }
+    setInletBoundaryMatch(compareSelectedInletBoundary(metricMesh, flowInlet, modelUnits));
+  }, [metricMesh, flowInlet, modelUnits]);
   const [unit, setUnit] = useState<LengthUnit>('mm');
   const [initialPressureKPa, setInitialPressureKPa] = useState(ambientPressureKPa);
   const [temperatureK, setTemperatureK] = useState(293.15);
