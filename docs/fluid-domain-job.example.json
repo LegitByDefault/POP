@@ -1,0 +1,18 @@
+{
+  "source_step": "part.step",
+  "output_dir": "fluid-mesh-output",
+  "units": "mm",
+  "inlet": {
+    "center": [0.0, 0.0, 0.0],
+    "inward_normal": [1.0, 0.0, 0.0],
+    "radius": 4.0
+  },
+  "outlet": {
+    "center": [40.0, 0.0, 0.0],
+    "inward_normal": [-1.0, 0.0, 0.0],
+    "radius": 4.0
+  },
+  "mesh": {
+    "maxh": 1.0
+  }
+}
