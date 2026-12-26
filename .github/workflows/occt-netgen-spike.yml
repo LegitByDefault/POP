@@ -6,6 +6,7 @@ on:
     paths:
       - "scripts/occt_netgen_smoke.py"
       - "scripts/netgen_vol_to_gmsh.py"
+      - "scripts/pop_step_fluid_domain.py"
       - "scripts/validate-generated-fluid-mesh.mjs"
       - ".github/workflows/occt-netgen-spike.yml"
       - "docs/OCCT_NETGEN_WINDOWS_SPIKE.md"
