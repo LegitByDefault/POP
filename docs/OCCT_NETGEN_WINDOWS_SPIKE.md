@@ -1,6 +1,6 @@
 # OCCT + Netgen Windows feasibility spike
 
-Status: candidate selected for a bounded engineering spike; not yet integrated or approved for distribution.
+Status: first-pass Python sidecar and Netgen-to-POP mesh adapter implemented on the feature branch; Windows CI verification is pending. Not integrated into the Tauri app or approved for distribution.
 
 ## Objective
 
@@ -24,7 +24,7 @@ Official technical/licensing references:
 
 ## Spike deliverables
 
-A first Windows CI smoke fixture now exists at `scripts/occt_netgen_smoke.py`, wired by `.github/workflows/occt-netgen-spike.yml`. It constructs a hollow solid with a through-bore, subtracts it from a larger envelope using Netgen's OCCT wrapper, generates a 3D mesh, and uploads the native `.vol` mesh plus a manifest. This proves only the basic OCCT Boolean-to-Netgen-meshing API path; it does not yet import arbitrary STEP, isolate a passage-only domain, preserve selected inlet/outlet physical groups, or feed POP's solver.
+The feature branch now contains `scripts/pop_step_fluid_domain.py`, a first-pass offline STEP sidecar. It imports a STEP solid through Netgen/OCCT, builds a user-defined straight circular passage envelope from the selected inlet/outlet centers and radii, subtracts the solid to isolate that passage, labels inlet/outlet/wall boundaries, meshes it, and writes a native `.vol` file. `scripts/netgen_vol_to_gmsh.py` strictly adapts that mesh to Gmsh 2.2 ASCII, checks tetrahedral connectivity and complete named-boundary coverage, and records boundary areas/centroids. `scripts/validate-generated-fluid-mesh.mjs` then runs the output through POP's actual parser, SI conversion, and finite-volume topology builder. The Windows smoke fixture exercises the same extraction/meshing/adapter path using a synthetic hollow block. The updated Windows CI workflow is intended to verify the complete handoff; that updated run has not yet been observed.
 
 1. Pin an OCCT release and a Netgen release known to use that OCCT ABI. Record source commits, compiler/toolset, build flags, and hashes of all shipped binaries.
 2. Build a minimal Windows x64 command-line sidecar. It accepts a JSON job file and writes a JSON manifest plus a mesh file to a caller-provided output directory. It must return nonzero on every failure and never report success with partial outputs.
