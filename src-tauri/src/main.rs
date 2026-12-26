@@ -68,10 +68,23 @@ fn generate_fluid_mesh(
         let mut source = fs::File::create(&source_path).map_err(|e| format!("Cannot create temporary STEP file: {e}"))?;
         source.write_all(&decode_base64(&step_base64)?).map_err(|e| format!("Cannot write temporary STEP file: {e}"))?;
         fs::write(work_dir.join("job.json"), job_json).map_err(|e| format!("Cannot write geometry job: {e}"))?;
+        let sidecar_dir = sidecar.parent().ok_or_else(|| "The bundled fluid geometry engine has no parent directory.".to_string())?;
+        let mut dll_search_paths = vec![
+            sidecar_dir.to_path_buf(),
+            sidecar_dir.join("bin"),
+            sidecar_dir.join("Library").join("bin"),
+            sidecar_dir.join("_internal"),
+        ];
+        if let Some(existing_path) = std::env::var_os("PATH") {
+            dll_search_paths.extend(std::env::split_paths(&existing_path));
+        }
+        let dll_search_path = std::env::join_paths(dll_search_paths)
+            .map_err(|e| format!("Cannot configure geometry engine DLL search path: {e}"))?;
         let output = Command::new(sidecar)
             .arg("--job")
             .arg(work_dir.join("job.json"))
             .current_dir(&work_dir)
+            .env("PATH", dll_search_path)
             .output()
             .map_err(|e| format!("Could not launch the bundled fluid geometry engine: {e}"))?;
         if !output.status.success() {
