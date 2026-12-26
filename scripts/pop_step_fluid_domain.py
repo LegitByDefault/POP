@@ -92,11 +92,15 @@ def mesh_fluid_passage(solid_shape, job, output_dir: Path, source_sha256: str):
     output_dir.mkdir(parents=True, exist_ok=True)
     native_path = output_dir / "fluid-domain.vol"
     gmsh_path = output_dir / "fluid-domain.msh"
-    netgen_mesh.Save(str(native_path))
-    if not native_path.is_file() or native_path.stat().st_size == 0:
-        raise RuntimeError("Netgen failed to write its native volume mesh")
-
-    adapter = convert(native_path, gmsh_path)
+    native_temp = output_dir / ".fluid-domain.partial.vol"
+    gmsh_temp = output_dir / ".fluid-domain.partial.msh"
+    if native_path.exists() or gmsh_path.exists():
+        raise FileExistsError("Output mesh already exists; choose an empty output directory to avoid stale-result confusion")
+    try:
+        netgen_mesh.Save(str(native_temp))
+        if not native_temp.is_file() or native_temp.stat().st_size == 0:
+            raise RuntimeError("Netgen failed to write its native volume mesh")
+        adapter = convert(native_temp, gmsh_temp)
     expected_area = math.pi * radius * radius
     centroid_tolerance = max(maxh, radius * 0.05)
     for name, expected_center in (("inlet", inlet["center"]), ("outlet", outlet["center"])):
@@ -112,6 +116,16 @@ def mesh_fluid_passage(solid_shape, job, output_dir: Path, source_sha256: str):
         alignment = abs(sum(metric["normal"][i] * axis[i] for i in range(3)))
         if alignment < 0.95:
             raise RuntimeError(f"Generated {name} boundary normal is not aligned with the selected flow axis")
+
+        # Publish final filenames only after every geometric and mesh gate passes.
+        native_temp.replace(native_path)
+        gmsh_temp.replace(gmsh_path)
+    except Exception:
+        native_temp.unlink(missing_ok=True)
+        gmsh_temp.unlink(missing_ok=True)
+        raise
+    adapter["mesh_file"] = gmsh_path.name
+    adapter["mesh_bytes"] = gmsh_path.stat().st_size
 
     return {
         "status": "geometry-and-mesh-pass",
