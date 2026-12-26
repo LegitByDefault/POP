@@ -142,8 +142,28 @@ def convert(source: Path, destination: Path) -> dict:
     if set(labels) != exterior:
         raise ValueError(f"Boundary coverage mismatch: {len(exterior - set(labels))} unlabelled exterior facets")
     boundary_counts = defaultdict(int)
-    for tag, _ in surfaces:
-        boundary_counts[names[tag]] += 1
+    boundary_metrics = defaultdict(lambda: {"area": 0.0, "centroid_sum": [0.0, 0.0, 0.0], "normal_sum": [0.0, 0.0, 0.0]})
+    for tag, ids in surfaces:
+        name = names[tag]
+        boundary_counts[name] += 1
+        a, b, c = [points[node - 1] for node in ids]
+        ab = [b[k] - a[k] for k in range(3)]
+        ac = [c[k] - a[k] for k in range(3)]
+        cross = [ab[1]*ac[2]-ab[2]*ac[1], ab[2]*ac[0]-ab[0]*ac[2], ab[0]*ac[1]-ab[1]*ac[0]]
+        twice_area = math.sqrt(sum(value * value for value in cross))
+        area = twice_area * 0.5
+        if not math.isfinite(area) or area <= 0:
+            raise ValueError("Degenerate boundary triangle")
+        metric = boundary_metrics[name]
+        metric["area"] += area
+        for axis in range(3):
+            metric["centroid_sum"][axis] += ((a[axis] + b[axis] + c[axis]) / 3) * area
+            metric["normal_sum"][axis] += cross[axis] * 0.5
+    for metric in boundary_metrics.values():
+        metric["centroid"] = [value / metric["area"] for value in metric.pop("centroid_sum")]
+        normal = metric.pop("normal_sum")
+        length = math.sqrt(sum(value * value for value in normal))
+        metric["normal"] = [value / length for value in normal] if length > 1e-15 else [0.0, 0.0, 0.0]
     if any(boundary_counts[name] == 0 for name in ("inlet", "outlet", "wall")):
         raise ValueError("At least one required boundary group has no triangles")
 
@@ -192,6 +212,7 @@ def convert(source: Path, destination: Path) -> dict:
         "boundary_triangle_count": len(surfaces),
         "connected_components": components,
         "boundary_face_counts": dict(boundary_counts),
+        "boundary_metrics": dict(boundary_metrics),
         "physical_groups": physical_tags,
         "format": "Gmsh 2.2 ASCII",
     }
