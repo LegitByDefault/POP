@@ -7,11 +7,12 @@ from __future__ import annotations
 
 import argparse
 import copy
+import hashlib
 import math
 import json
 from pathlib import Path
 
-from netgen.occ import Box, Cylinder, Pnt, X
+from netgen.occ import Box, Cylinder, OCCGeometry, Pnt, X
 from pop_step_fluid_domain import mesh_fluid_passage, validate_job
 
 
@@ -56,13 +57,18 @@ def main() -> int:
             continue
         raise RuntimeError("An unsupported or ambiguous flow selection was incorrectly accepted")
 
-    manifest = mesh_fluid_passage(
-        hollow_body, job, args.output, "synthetic-straight-bore-fixture"
-    )
+    # Exercise the actual STEP writer and importer instead of passing only an in-memory OCC shape.
+    step_path = args.output / "hollow-bore-fixture.step"
+    hollow_body.WriteStep(str(step_path))
+    imported_step = OCCGeometry(str(step_path))
+    source_hash = hashlib.sha256(step_path.read_bytes()).hexdigest()
+    manifest = mesh_fluid_passage(imported_step.shape, job, args.output, source_hash)
+    manifest["step_round_trip"] = True
+    manifest["step_fixture_file"] = step_path.name
     manifest["fixture"] = "hollow-block-with-straight-through-bore"
     manifest["invalid_selection_cases_rejected"] = len(invalid_jobs)
     manifest["scope"] = (
-        "Synthetic solid fixture only. STEP import is implemented in the sidecar; "
+        "Synthetic STEP fixture round-tripped through the real STEP importer; "
         "curved, stepped, non-circular, branched and rotated passages are not yet supported."
     )
     (args.output / "manifest.json").write_text(
