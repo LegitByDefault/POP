@@ -46,7 +46,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           & $env:MAMBA_EXE run --name pop-geometry-spike pyinstaller --noconfirm --clean --onedir --name pop-fluid-domain --paths scripts --collect-all netgen scripts/pop_step_fluid_domain.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $resourceRoot = "resources/pop-fluid-domain"
+          $resourceRoot = "src-tauri/resources/pop-fluid-domain"
           New-Item -ItemType Directory -Force "$resourceRoot", "$resourceRoot/bin", "$resourceRoot/Library/bin" | Out-Null
           Copy-Item "dist/pop-fluid-domain/*" "$resourceRoot/" -Recurse -Force
           $envPrefix = (& $env:MAMBA_EXE run --name pop-geometry-spike python -c "import sys; print(sys.prefix)").Trim()
@@ -59,7 +59,7 @@ jobs:
           Write-Host "Staged sidecar resource files:"
           Get-ChildItem $resourceRoot -Recurse -File | Select-Object -First 20 -ExpandProperty FullName
           if (-not (Get-ChildItem $resourceRoot -Recurse -File)) { throw "Sidecar app directory is empty" }
-          if (-not (Test-Path "resources/pop-fluid-domain/pop-fluid-domain.exe")) { throw "Tauri project-root resource staging failed" }
+          if (-not (Test-Path "src-tauri/resources/pop-fluid-domain/pop-fluid-domain.exe")) { throw "Tauri config-relative resource staging failed" }
           if (-not (Get-ChildItem "$resourceRoot/bin" -Filter *.dll -ErrorAction SilentlyContinue)) { throw "Netgen runtime DLLs were not staged" }
       - name: Generate Windows application icons from approved Pfft! artwork
         run: npm run tauri -- icon src-tauri/icons/pfft-approved.png --output src-tauri/icons
