@@ -14,6 +14,19 @@ This work is deliberately independent of the built-in threaded attachment. The f
 - `FluidVolumeSolverPanel` already checks the user-selected inlet/outlet against Gmsh physical groups. This is a useful downstream contract, not a geometry extraction pipeline.
 - Consequently, the current application cannot automatically turn an arbitrary imported part into a CFD mesh. A surface render or a successful benchmark must never be presented as proof that it can.
 
+## First implemented backend slice
+
+The feature branch now has a deliberately narrow, fail-closed first implementation:
+
+- scripts/pop_step_fluid_domain.py loads a STEP solid with Netgen/OCCT and accepts confirmed source units plus selected inlet/outlet centers, inward normals, and radii.
+- It supports one straight, circular passage aligned to world X, Y, or Z. It constructs a passage-sized cylindrical envelope between the selected openings, subtracts the STEP solid, and labels the resulting boundary faces inlet, outlet, and wall.
+- scripts/netgen_vol_to_gmsh.py converts Netgen's native .vol mesh to Gmsh 2.2 ASCII. It independently checks positive tetrahedral volumes, manifold face use, complete explicit exterior-boundary labels, and one connected tetrahedral region. It also reports fluid volume and boundary area/centroid/normal metrics.
+- The sidecar checks generated inlet/outlet area, centroid, normal alignment, and fluid volume against the selected circular passage before publishing output files.
+- scripts/validate-generated-fluid-mesh.mjs sends the generated mesh through POP's actual Gmsh parser, confirmed unit conversion, and finite-volume topology builder.
+- .github/workflows/occt-netgen-spike.yml runs the synthetic hollow-block fixture through this chain on Windows and retains both native and solver mesh files.
+
+This is not arbitrary imported-design CFD. Curved, stepped, non-circular, branched, rotated, or ambiguous passages are not supported by this first slice. The sidecar is not yet invoked by the Tauri UI, and its Windows execution/package/license checks remain outstanding. Do not enable pressure/flow reports for an imported model until the sidecar is packaged, selected-face mapping is connected to the UI, and generated-mesh solver benchmarks pass.
+
 ## Required user workflow
 
 1. Import one part. Keep its original source geometry and source-unit transform.
