@@ -27,6 +27,61 @@ import { validateSuddenExpansionGeometry3D, type SuddenExpansionProgress, type S
 type LengthUnit = 'm' | 'cm' | 'mm';
 const scaleForUnit: Record<LengthUnit, number> = { m: 1, cm: 0.01, mm: 0.001 };
 const format = (value: number, digits = 5) => value.toLocaleString(undefined, { maximumFractionDigits: digits });
+type FlowInletSelection = { center: { x: number; y: number; z: number }; inwardNormal: { x: number; y: number; z: number }; radius: number };
+type ModelUnits = 'in' | 'mm' | 'cm' | 'm' | 'unknown';
+type InletBoundaryMatch = { matched: boolean; message: string; offsetM: number; normalAlignment: number; faceCount: number };
+function compareSelectedInletBoundary(mesh: MetricGmshFluidMesh, inlet: FlowInletSelection, modelUnits: ModelUnits): InletBoundaryMatch {
+  if (modelUnits === 'unknown') return { matched: false, message: 'Confirm the imported model units before matching the viewport inlet to the solver mesh.', offsetM: Number.POSITIVE_INFINITY, normalAlignment: 0, faceCount: 0 };
+  const metersPerModelUnit: Record<Exclude<ModelUnits, 'unknown'>, number> = { in: 0.0254, mm: 0.001, cm: 0.01, m: 1 };
+  const scale = metersPerModelUnit[modelUnits];
+  const selectedCenter = [inlet.center.x * scale, inlet.center.y * scale, inlet.center.z * scale];
+  const selectedInward = [inlet.inwardNormal.x, inlet.inwardNormal.y, inlet.inwardNormal.z];
+  const inwardLength = Math.hypot(...selectedInward);
+  if (!Number.isFinite(inwardLength) || inwardLength < 1e-10 || !Number.isFinite(inlet.radius) || inlet.radius <= 0) {
+    return { matched: false, message: 'The selected viewport inlet has invalid geometry; select the inlet face again.', offsetM: Number.POSITIVE_INFINITY, normalAlignment: 0, faceCount: 0 };
+  }
+  for (let axis = 0; axis < 3; axis++) selectedInward[axis] /= inwardLength;
+  const expectedOutward = selectedInward.map(value => -value);
+  const nodeById = new Map(mesh.nodes.map(node => [node.id, node]));
+  const inletFaces = mesh.boundaryFaces.filter(face => face.physicalName.toLowerCase() === 'inlet');
+  if (!inletFaces.length) return { matched: false, message: 'The Gmsh mesh has no boundary faces named "inlet".', offsetM: Number.POSITIVE_INFINITY, normalAlignment: 0, faceCount: 0 };
+  const centroid = [0, 0, 0];
+  const normalSum = [0, 0, 0];
+  let totalArea = 0;
+  for (const face of inletFaces) {
+    const a = nodeById.get(face.nodeIds[0]), b = nodeById.get(face.nodeIds[1]), c = nodeById.get(face.nodeIds[2]);
+    if (!a || !b || !c) continue;
+    const ab = [b.x - a.x, b.y - a.y, b.z - a.z], ac = [c.x - a.x, c.y - a.y, c.z - a.z];
+    let normal = [ab[1] * ac[2] - ab[2] * ac[1], ab[2] * ac[0] - ab[0] * ac[2], ab[0] * ac[1] - ab[1] * ac[0]];
+    const twiceArea = Math.hypot(...normal);
+    if (!Number.isFinite(twiceArea) || twiceArea < 1e-18) continue;
+    const area = twiceArea * 0.5;
+    normal = normal.map(value => value / twiceArea);
+    if (normal.reduce((sum, value, axis) => sum + value * expectedOutward[axis], 0) < 0) normal = normal.map(value => -value);
+    for (let axis = 0; axis < 3; axis++) {
+      centroid[axis] += ((a.x + b.x + c.x) / 3) * area;
+      normalSum[axis] += normal[axis] * area;
+    }
+    totalArea += area;
+  }
+  if (totalArea <= 0) return { matched: false, message: 'The Gmsh inlet group contains no usable triangular boundary area.', offsetM: Number.POSITIVE_INFINITY, normalAlignment: 0, faceCount: inletFaces.length };
+  for (let axis = 0; axis < 3; axis++) centroid[axis] /= totalArea;
+  const normalLength = Math.hypot(...normalSum);
+  const normalAlignment = normalLength > 1e-12 ? normalSum.reduce((sum, value, axis) => sum + value / normalLength * expectedOutward[axis], 0) : 0;
+  const offsetM = Math.hypot(centroid[0] - selectedCenter[0], centroid[1] - selectedCenter[1], centroid[2] - selectedCenter[2]);
+  const bounds = mesh.nodes.reduce((acc, node) => ({
+    min: [Math.min(acc.min[0], node.x), Math.min(acc.min[1], node.y), Math.min(acc.min[2], node.z)],
+    max: [Math.max(acc.max[0], node.x), Math.max(acc.max[1], node.y), Math.max(acc.max[2], node.z)],
+  }), { min: [Infinity, Infinity, Infinity], max: [-Infinity, -Infinity, -Infinity] });
+  const diagonal = Math.hypot(bounds.max[0] - bounds.min[0], bounds.max[1] - bounds.min[1], bounds.max[2] - bounds.min[2]);
+  const toleranceM = Math.max(inlet.radius * scale * 0.35, diagonal * 1e-5, 1e-6);
+  const matched = offsetM <= toleranceM && normalAlignment >= 0.85;
+  const message = matched
+    ? 'Viewport inlet matches the Gmsh inlet boundary (center offset ' + (offsetM * 1000).toFixed(3) + ' mm; normal alignment ' + normalAlignment.toFixed(3) + ').'
+    : 'Viewport inlet does not match the Gmsh inlet boundary (center offset ' + (offsetM * 1000).toFixed(3) + ' mm; allowed ' + (toleranceM * 1000).toFixed(3) + ' mm; normal alignment ' + normalAlignment.toFixed(3) + '). Check model/mesh units and inlet tagging.';
+  return { matched, message, offsetM, normalAlignment, faceCount: inletFaces.length };
+}
+
 const DUCT_BENCHMARK_STORAGE_KEY = 'pop.duct-benchmark.last-run.v1';
 const DUCT_WORKER_BUILD_ID = 'f35d66a0-sample-preserving-resume-v2';
 type StoredDuctBenchmarkRun = {
@@ -121,7 +176,7 @@ function saveStoredDuctBenchmarkRun(run: StoredDuctBenchmarkRun): boolean {
   }
 }
 
-export default function FluidVolumeSolverPanel({ ambientPressureKPa }: { ambientPressureKPa: number }) {
+export default function FluidVolumeSolverPanel({ ambientPressureKPa, flowInlet = null, modelUnits = 'unknown' }: { ambientPressureKPa: number; flowInlet?: FlowInletSelection | null; modelUnits?: ModelUnits }) {
   const fileRef = useRef<HTMLInputElement>(null);
   const ductWorkerRef = useRef<Worker | null>(null);
   const activeDuctRunRef = useRef<StoredDuctBenchmarkRun | null>(null);
@@ -171,6 +226,7 @@ export default function FluidVolumeSolverPanel({ ambientPressureKPa }: { ambient
   const [nativeMesh, setNativeMesh] = useState<GmshFluidMesh | null>(null);
   const [metricMesh, setMetricMesh] = useState<MetricGmshFluidMesh | null>(null);
   const [topology, setTopology] = useState<GmshFiniteVolumeTopology | null>(null);
+  const [inletBoundaryMatch, setInletBoundaryMatch] = useState<InletBoundaryMatch | null>(null);
   const [unit, setUnit] = useState<LengthUnit>('mm');
   const [initialPressureKPa, setInitialPressureKPa] = useState(ambientPressureKPa);
   const [temperatureK, setTemperatureK] = useState(293.15);
@@ -592,6 +648,7 @@ export default function FluidVolumeSolverPanel({ ambientPressureKPa }: { ambient
     setResult(null);
     setMetricMesh(null);
     setTopology(null);
+    setInletBoundaryMatch(null);
     setAirMassKg(null);
     setInitializationChecks(null);
     setFileName(file.name);
@@ -613,6 +670,7 @@ export default function FluidVolumeSolverPanel({ ambientPressureKPa }: { ambient
       setResult(null);
       const metric = convertGmshFluidMeshToMeters(nativeMesh, scaleForUnit[unit]);
       const fv = buildGmshFiniteVolumeTopology(metric);
+      setInletBoundaryMatch(flowInlet ? compareSelectedInletBoundary(metric, flowInlet, modelUnits) : null);
       setMetricMesh(metric);
       setTopology(fv);
       setAirMassKg(null);
@@ -643,6 +701,11 @@ export default function FluidVolumeSolverPanel({ ambientPressureKPa }: { ambient
     if (!metricMesh || !topology) return;
     try {
       setError('');
+      if (flowInlet) {
+        const match = compareSelectedInletBoundary(metricMesh, flowInlet, modelUnits);
+        setInletBoundaryMatch(match);
+        if (!match.matched) throw new Error('The selected viewport inlet is not aligned with the Gmsh mesh inlet boundary. ' + match.message);
+      }
       if (metricMesh.tetrahedra.length > 20000) {
         throw new Error('This in-browser prototype is limited to 20,000 tetrahedra per run. Use a smaller mesh for this preview.');
       }
@@ -826,6 +889,7 @@ export default function FluidVolumeSolverPanel({ ambientPressureKPa }: { ambient
       <button onClick={prepareMesh}>Prepare SI finite-volume mesh</button>
     </>}
     {metricMesh && topology && <>
+      {flowInlet && <><div className="metric"><span>Viewport inlet ↔ Gmsh inlet</span><b>{inletBoundaryMatch?.matched ? 'MATCH' : inletBoundaryMatch ? 'MISMATCH' : 'CHECK PENDING'}</b></div><p className={inletBoundaryMatch?.matched ? 'subtle' : 'error-text'}>{inletBoundaryMatch?.message ?? 'Prepare the SI mesh to compare the selected viewport inlet with the mesh boundary.'}</p></>}
       <div className="metric"><span>SI fluid volume</span><b>{format(metricMesh.totalVolumeM3, 8)} m³</b></div>
       <div className="metric"><span>Finite-volume faces</span><b>{format(topology.faces.length, 0)} · {topology.interiorFaceCount} internal</b></div>
       <div className="metric"><span>Boundary areas</span><b>{Object.entries(topology.boundaryAreasM2).map(([name, area]) => name + ': ' + format(area, 7) + ' m²').join(' · ')}</b></div>
