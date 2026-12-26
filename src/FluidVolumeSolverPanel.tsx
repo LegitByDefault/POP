@@ -67,7 +67,7 @@ function compareSelectedBoundary(mesh: MetricGmshFluidMesh, inlet: FlowInletSele
     }
     totalArea += area;
   }
-  if (totalArea <= 0) return { matched: false, message: 'The Gmsh inlet group contains no usable triangular boundary area.', offsetM: Number.POSITIVE_INFINITY, normalAlignment: 0, faceCount: inletFaces.length };
+  if (totalArea <= 0) return { matched: false, message: 'The Gmsh ' + boundaryName + ' group contains no usable triangular boundary area.', offsetM: Number.POSITIVE_INFINITY, normalAlignment: 0, faceCount: inletFaces.length };
   for (let axis = 0; axis < 3; axis++) centroid[axis] /= totalArea;
   const normalLength = Math.hypot(...normalSum);
   const normalAlignment = normalLength > 1e-12 ? normalSum.reduce((sum, value, axis) => sum + value / normalLength * expectedOutward[axis], 0) : 0;
@@ -728,7 +728,7 @@ export default function FluidVolumeSolverPanel({ ambientPressureKPa, flowInlet =
         temperatureK,
       });
       const inletPressurePa = inletPressureKPa * 1000;
-remove inlet density      const solverResult = solveTransientTetraEuler(metricMesh, topology, initial.cellStates, {
+      const solverResult = solveTransientTetraEuler(metricMesh, topology, initial.cellStates, {
         finalTimeS: durationMs / 1000,
         cfl: 0.15,
         maximumSteps: 20000,
