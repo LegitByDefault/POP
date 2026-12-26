@@ -77,12 +77,11 @@ def validate_job(job):
 
 def mesh_fluid_passage(solid_shape, job, output_dir: Path, source_sha256: str):
     axis, axis_vector, length, maxh = validate_job(job)
-    inlet, outlet = job["inlet"], job["outlet"]
+    inlet = job["inlet"]
     radius = inlet["radius"]
 
-    # The cylinder is an explicit passage envelope, not a bounding box around
-    # the entire part. Subtracting the STEP solid prevents external bypass air
-    # from being included in the solver domain.
+    # This is a passage-sized envelope, not a bounding box around the whole
+    # part. It prevents external bypass air from entering the CFD domain.
     envelope = Cylinder(Pnt(*inlet["center"]), axis_vector, r=radius, h=length)
     fluid_domain = envelope - solid_shape
     fluid_domain.faces.name = "wall"
@@ -96,34 +95,46 @@ def mesh_fluid_passage(solid_shape, job, output_dir: Path, source_sha256: str):
     gmsh_path = output_dir / "fluid-domain.msh"
     native_temp = output_dir / ".fluid-domain.partial.vol"
     gmsh_temp = output_dir / ".fluid-domain.partial.msh"
-    if native_path.exists() or gmsh_path.exists():
-        raise FileExistsError("Output mesh already exists; choose an empty output directory to avoid stale-result confusion")
+    if native_path.exists() or gmsh_path.exists() or (output_dir / "manifest.json").exists():
+        raise FileExistsError("Output already exists; choose an empty output directory to avoid stale-result confusion")
+
     try:
         netgen_mesh.Save(str(native_temp))
         if not native_temp.is_file() or native_temp.stat().st_size == 0:
             raise RuntimeError("Netgen failed to write its native volume mesh")
         adapter = convert(native_temp, gmsh_temp)
-    expected_area = math.pi * radius * radius
-    expected_volume = expected_area * length
-    volume_error = abs(adapter["total_volume_native_units3"] - expected_volume) / expected_volume
-    if volume_error > 0.05:
-        raise RuntimeError(f"Generated fluid volume differs from the selected cylindrical passage by {volume_error:.1%}; check the solid, opening selection, and units")
-    centroid_tolerance = max(maxh, radius * 0.05)
-    for name, expected_center in (("inlet", inlet["center"]), ("outlet", outlet["center"])):
-        metric = adapter["boundary_metrics"].get(name)
-        if not metric:
-            raise RuntimeError(f"Generated mesh has no {name} boundary metrics")
-        relative_area_error = abs(metric["area"] - expected_area) / expected_area
-        if relative_area_error > 0.05:
-            raise RuntimeError(f"Generated {name} area differs from the selected circular opening by {relative_area_error:.1%}; verify face selection and model units")
-        center_error = vec_length([metric["centroid"][i] - expected_center[i] for i in range(3)])
-        if center_error > centroid_tolerance:
-            raise RuntimeError(f"Generated {name} centroid is {center_error:g} model units from the selected opening; verify source transform and units")
-        alignment = abs(sum(metric["normal"][i] * axis[i] for i in range(3)))
-        if alignment < 0.95:
-            raise RuntimeError(f"Generated {name} boundary normal is not aligned with the selected flow axis")
 
-        # Publish final filenames only after every geometric and mesh gate passes.
+        expected_area = math.pi * radius * radius
+        expected_volume = expected_area * length
+        volume_error = abs(adapter["total_volume_native_units3"] - expected_volume) / expected_volume
+        if volume_error > 0.05:
+            raise RuntimeError(
+                f"Generated fluid volume differs from the selected cylindrical passage by {volume_error:.1%}; "
+                "check the solid, opening selection, and units"
+            )
+
+        centroid_tolerance = max(maxh, radius * 0.05)
+        for name, expected_center in (("inlet", inlet["center"]), ("outlet", job["outlet"]["center"])):
+            metric = adapter["boundary_metrics"].get(name)
+            if not metric:
+                raise RuntimeError(f"Generated mesh has no {name} boundary metrics")
+            relative_area_error = abs(metric["area"] - expected_area) / expected_area
+            if relative_area_error > 0.05:
+                raise RuntimeError(
+                    f"Generated {name} area differs from the selected circular opening by {relative_area_error:.1%}; "
+                    "verify face selection and model units"
+                )
+            center_error = vec_length([metric["centroid"][i] - expected_center[i] for i in range(3)])
+            if center_error > centroid_tolerance:
+                raise RuntimeError(
+                    f"Generated {name} centroid is {center_error:g} model units from the selected opening; "
+                    "verify source transform and units"
+                )
+            alignment = abs(sum(metric["normal"][i] * axis[i] for i in range(3)))
+            if alignment < 0.95:
+                raise RuntimeError(f"Generated {name} boundary normal is not aligned with the selected flow axis")
+
+        # Publish final filenames only after every geometry and mesh gate passes.
         native_temp.replace(native_path)
         gmsh_temp.replace(gmsh_path)
     except Exception:
@@ -132,9 +143,9 @@ def mesh_fluid_passage(solid_shape, job, output_dir: Path, source_sha256: str):
         native_path.unlink(missing_ok=True)
         gmsh_path.unlink(missing_ok=True)
         raise
+
     adapter["mesh_file"] = gmsh_path.name
     adapter["mesh_bytes"] = gmsh_path.stat().st_size
-
     return {
         "status": "geometry-and-mesh-pass",
         "backend": "Netgen OCCGeometry / Open CASCADE",
@@ -154,7 +165,6 @@ def mesh_fluid_passage(solid_shape, job, output_dir: Path, source_sha256: str):
         "solver_mesh_bytes": gmsh_path.stat().st_size,
         "adapter": adapter,
     }
-
 
 def main():
     parser = argparse.ArgumentParser()
