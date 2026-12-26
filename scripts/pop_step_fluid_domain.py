@@ -13,7 +13,7 @@ import json
 import math
 from pathlib import Path
 
-from netgen.occ import Box, Cylinder, OCCGeometry, Pnt, X, Y, Z
+from netgen.occ import Cylinder, OCCGeometry, Pnt, X, Y, Z
 from netgen_vol_to_gmsh import convert
 
 UNIT_TO_METERS = {"m": 1.0, "cm": 0.01, "mm": 0.001, "in": 0.0254}
@@ -82,7 +82,8 @@ def mesh_fluid_passage(solid_shape, job, output_dir: Path, source_sha256: str):
 
     # This is a passage-sized envelope, not a bounding box around the whole
     # part. It prevents external bypass air from entering the CFD domain.
-    envelope = Cylinder(Pnt(*inlet["center"]), axis_vector, r=radius, h=length)
+    envelope_radius = radius * 1.5
+    envelope = Cylinder(Pnt(*inlet["center"]), axis_vector, r=envelope_radius, h=length)
     fluid_domain = envelope - solid_shape
     fluid_domain.faces.name = "wall"
     fluid_domain.faces.Min(axis_vector).name = "inlet"
@@ -156,6 +157,7 @@ def mesh_fluid_passage(solid_shape, job, output_dir: Path, source_sha256: str):
         "flow_axis": axis,
         "passage_length_source_units": length,
         "passage_radius_source_units": radius,
+        "envelope_radius_source_units": envelope_radius,
         "fluid_volume_source_units3": adapter["total_volume_native_units3"],
         "expected_cylinder_volume_source_units3": expected_volume,
         "fluid_volume_relative_error": volume_error,
