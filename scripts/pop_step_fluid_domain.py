@@ -33,6 +33,33 @@ def normalize(v, label):
     return [x / length for x in values]
 
 
+def validate_circle_loop(selection, axis, label):
+    boundary = selection.get("boundary")
+    if not isinstance(boundary, list) or len(boundary) < 6:
+        raise ValueError(f"{label} needs a traced planar boundary loop with at least six points")
+    radii = []
+    for point in boundary:
+        if isinstance(point, dict):
+            coords = [float(point.get(key, float("nan"))) for key in ("x", "y", "z")]
+        elif isinstance(point, list) and len(point) == 3:
+            coords = [float(value) for value in point]
+        else:
+            raise ValueError(f"{label} boundary points must be XYZ objects or three-number arrays")
+        if not all(math.isfinite(value) for value in coords):
+            raise ValueError(f"{label} boundary loop contains non-finite coordinates")
+        delta = [coords[i] - selection["center"][i] for i in range(3)]
+        axial = sum(delta[i] * axis[i] for i in range(3))
+        if abs(axial) > selection["radius"] * 0.02:
+            raise ValueError(f"{label} boundary loop is not planar at its selected center")
+        radial = math.sqrt(max(0.0, sum(value * value for value in delta) - axial * axial))
+        radii.append(radial)
+    mean_radius = sum(radii) / len(radii)
+    if mean_radius <= 0 or abs(mean_radius - selection["radius"]) / selection["radius"] > 0.02:
+        raise ValueError(f"{label} traced loop radius does not match the selected opening radius")
+    if (max(radii) - min(radii)) / mean_radius > 0.04:
+        raise ValueError(f"{label} opening is not circular within 4%; this first-pass mesher requires circular ports")
+
+
 def validate_job(job):
     units = job.get("units")
     if units not in UNIT_TO_METERS:
@@ -72,6 +99,8 @@ def validate_job(job):
         raise ValueError("Outlet must lie downstream of the inlet along the selected flow axis")
     if radial > inlet["radius"] * 0.02:
         raise ValueError("Inlet and outlet centers are not collinear within 2% of the selected radius")
+    validate_circle_loop(inlet, axis, "Inlet")
+    validate_circle_loop(outlet, axis, "Outlet")
     return axis, axis_vector, length, maxh
 
 
