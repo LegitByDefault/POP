@@ -8,6 +8,7 @@ on:
       - "scripts/netgen_vol_to_gmsh.py"
       - "scripts/pop_step_fluid_domain.py"
       - "scripts/validate-generated-fluid-mesh.mjs"
+      - "scripts/test_netgen_vol_to_gmsh.py"
       - ".github/workflows/occt-netgen-spike.yml"
       - "docs/OCCT_NETGEN_WINDOWS_SPIKE.md"
   push:
@@ -39,7 +40,13 @@ jobs:
       - name: Compile Python sidecar and adapter
         shell: pwsh
         run: |
-          & $env:MAMBA_EXE run --name pop-geometry-spike python -m py_compile scripts/pop_step_fluid_domain.py scripts/netgen_vol_to_gmsh.py scripts/occt_netgen_smoke.py
+          & $env:MAMBA_EXE run --name pop-geometry-spike python -m py_compile scripts/pop_step_fluid_domain.py scripts/netgen_vol_to_gmsh.py scripts/occt_netgen_smoke.py scripts/test_netgen_vol_to_gmsh.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Run Netgen adapter format regression tests
+        shell: pwsh
+        run: |
+          & $env:MAMBA_EXE run --name pop-geometry-spike python -m unittest scripts/test_netgen_vol_to_gmsh.py -v
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Run Boolean fluid-domain and tetrahedral-mesh smoke test
