@@ -11,7 +11,7 @@ import { getMatingThreadDiameter, type ThreadCandidate } from './physics/threadR
 type ModelInfo = { dimensions: string; meshes: number; format: string; diagnostics?: {triangles:number;degenerateTriangles:number;boundaryEdges:number;nonManifoldEdges:number;connectedComponents:number;components?:{id:number;triangles:number;degenerateTriangles:number;boundaryEdges:number;nonManifoldEdges:number;dimensions:string;center:string;bounds:number[]}[];boundaryEdgePositions:number[];nonManifoldEdgePositions:number[]} };
 type Units = 'in'|'mm'|'cm'|'m'|'unknown';
 type SavedThreadProfile={name:string;diameterIn:number;pitchIn:number;handedness:'right'|'left'};
-type FlowInlet={center:{x:number;y:number;z:number};inwardNormal:{x:number;y:number;z:number};radius:number};
+type FlowInlet={center:{x:number;y:number;z:number};inwardNormal:{x:number;y:number;z:number};radius:number;sourceCenter?:{x:number;y:number;z:number};sourceInwardNormal?:{x:number;y:number;z:number};sourceRadius?:number};
 const unitLabel:Record<Units,string>={in:'in',mm:'mm',cm:'cm',m:'m',unknown:'file units'};
 export default function App() {
   const [helpOpen,setHelpOpen]=useState(false);
