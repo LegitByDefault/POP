@@ -964,7 +964,7 @@ export default function FluidVolumeSolverPanel({ ambientPressureKPa, flowInlet =
         <option value="m">Meters</option><option value="cm">Centimeters</option><option value="mm">Millimeters</option><option value="in">Inches</option>
       </select>
       <p className="subtle">The unit is an explicit user confirmation. No scale is inferred from the imported surface model.</p>
-      <button onClick={prepareMesh}>Prepare SI finite-volume mesh</button>
+      <button onClick={() => prepareMesh()}>Prepare SI finite-volume mesh</button>
     </>}
     {metricMesh && topology && <>
       {flowInlet && <><div className="metric"><span>Viewport inlet ↔ Gmsh inlet</span><b>{inletBoundaryMatch?.matched ? 'MATCH' : inletBoundaryMatch ? 'MISMATCH' : 'CHECK PENDING'}</b></div><p className={inletBoundaryMatch?.matched ? 'subtle' : 'error-text'}>{inletBoundaryMatch?.message ?? 'Prepare the SI mesh to compare the selected viewport inlet with the mesh boundary.'}</p></>}{flowOutlet && <><div className="metric"><span>Viewport outlet ↔ Gmsh outlet</span><b>{outletBoundaryMatch?.matched ? 'MATCH' : outletBoundaryMatch ? 'MISMATCH' : 'CHECK PENDING'}</b></div><p className={outletBoundaryMatch?.matched ? 'subtle' : 'error-text'}>{outletBoundaryMatch?.message ?? 'Prepare the SI mesh to compare the selected viewport outlet with the mesh boundary.'}</p></>}
