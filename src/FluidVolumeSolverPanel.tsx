@@ -721,7 +721,6 @@ export default function FluidVolumeSolverPanel({ ambientPressureKPa, flowInlet =
         temperatureK,
       });
       const inletPressurePa = inletPressureKPa * 1000;
-      const inletDensity = inletPressurePa / (287.05 * temperatureK);
       const solverResult = solveTransientTetraEuler(metricMesh, topology, initial.cellStates, {
         finalTimeS: durationMs / 1000,
         cfl: 0.15,
