@@ -72,6 +72,16 @@ jobs:
         run: |
           & $env:MAMBA_EXE run --name pop-geometry-spike pyinstaller --noconfirm --clean --onedir --name pop-fluid-domain --paths scripts --collect-all netgen scripts/pop_step_fluid_domain.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          # Netgen's Windows bootstrap resolves native DLLs relative to the frozen
+          # application's sys.prefix. Recreate the Conda DLL layout beside dist.
+          $envPrefix = (& $env:MAMBA_EXE run --name pop-geometry-spike python -c "import sys; print(sys.prefix)").Trim()
+          New-Item -ItemType Directory -Force dist/bin, dist/Library/bin | Out-Null
+          if (Test-Path "$envPrefix/bin") { Copy-Item "$envPrefix/bin/*.dll" dist/bin/ -Force -ErrorAction SilentlyContinue }
+          if (Test-Path "$envPrefix/Library/bin") {
+            Copy-Item "$envPrefix/Library/bin/*.dll" dist/Library/bin/ -Force -ErrorAction SilentlyContinue
+            Copy-Item "$envPrefix/Library/bin/*.dll" dist/bin/ -Force -ErrorAction SilentlyContinue
+          }
+          if (-not (Get-ChildItem dist/bin -Filter *.dll -ErrorAction SilentlyContinue)) { throw "No Netgen runtime DLLs were staged into dist/bin" }
           & $env:MAMBA_EXE run --name pop-geometry-spike python scripts/create_sidecar_packaging_fixture.py artifacts/sidecar-fixture
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           & dist/pop-fluid-domain/pop-fluid-domain.exe --job artifacts/sidecar-fixture/job.json
