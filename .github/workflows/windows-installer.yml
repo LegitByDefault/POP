@@ -86,9 +86,18 @@ jobs:
           if (-not (Test-Path $expectedIcon)) { throw "Approved ICO was not installed at $expectedIcon" }
           $sidecar = Join-Path $installDir "resources/pop-fluid-domain/pop-fluid-domain.exe"
           if (-not (Test-Path $sidecar)) { throw "Packaged fluid geometry sidecar is missing: $sidecar" }
+          $sidecarRoot = Split-Path $sidecar -Parent
+          $env:PATH = "$sidecarRoot;$sidecarRoot/bin;$sidecarRoot/Library/bin;$sidecarRoot/_internal;$env:SystemRoot/System32;$env:SystemRoot"
           $sidecarHelp = & $sidecar --help 2>&1
           if ($LASTEXITCODE -ne 0) { throw "Packaged fluid geometry sidecar failed its installed --help launch: $sidecarHelp" }
-          Write-Host "VERIFIED installed frozen fluid geometry sidecar: $sidecar"
+          & $env:MAMBA_EXE run --name pop-geometry-spike python scripts/create_sidecar_packaging_fixture.py artifacts/installed-sidecar-fixture
+          if ($LASTEXITCODE -ne 0) { throw "Could not create the installed-sidecar STEP fixture" }
+          & $sidecar --job artifacts/installed-sidecar-fixture/job.json
+          if ($LASTEXITCODE -ne 0) { throw "Installed sidecar failed to generate a fluid mesh from a real STEP fixture" }
+          if (-not (Test-Path "artifacts/installed-sidecar-fixture/output/fluid-domain.msh")) { throw "Installed sidecar did not produce fluid-domain.msh" }
+          node --experimental-strip-types scripts/validate-generated-fluid-mesh.mjs artifacts/installed-sidecar-fixture/output/fluid-domain.msh
+          if ($LASTEXITCODE -ne 0) { throw "Installed sidecar output failed POP's Gmsh mesh validator" }
+          Write-Host "VERIFIED installed frozen fluid geometry sidecar and real STEP-to-Gmsh mesh generation: $sidecar"
           $expectedHash = (Get-FileHash "src-tauri/icons/icon.ico" -Algorithm SHA256).Hash
           $installedHash = (Get-FileHash $expectedIcon -Algorithm SHA256).Hash
           if ($expectedHash -ne $installedHash) { throw "Installed ICO differs from generated approved ICO" }
@@ -155,5 +164,6 @@ jobs:
           path: |
             src-tauri/target/release/bundle/nsis/*.exe
             src-tauri/target/release/bundle/nsis/SHA256SUMS.txt
+            artifacts/installed-sidecar-fixture/output/
           if-no-files-found: error
           retention-days: 14
