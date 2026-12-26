@@ -73,7 +73,7 @@ def parse_vol(path: Path):
     for row in read_counted_rows(section(lines, "surfaceelementsuv"), "surfaceelementsuv"):
         values = row.split()
         if len(values) < 8 or int(values[0]) != 2 or int(values[4]) != 3:
-            raise ValueError("Only triangular Netgen surface elements are supported")
+            raise ValueError(f"Unsupported Netgen surface element layout (expected triangle): {row}")
         tag = int(values[1])
         nodes = [int(value) for value in values[5:8]]
         if tag not in boundary_names:
