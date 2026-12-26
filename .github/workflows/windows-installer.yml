@@ -56,6 +56,9 @@ jobs:
             Copy-Item "$envPrefix/Library/bin/*.dll" "$resourceRoot/bin/" -Force -ErrorAction SilentlyContinue
           }
           if (-not (Test-Path "$resourceRoot/app/pop-fluid-domain.exe")) { throw "Frozen fluid geometry executable is missing" }
+          Write-Host "Staged sidecar resource files:"
+          Get-ChildItem $resourceRoot -Recurse -File | Select-Object -First 20 -ExpandProperty FullName
+          if (-not (Get-ChildItem "$resourceRoot/app" -Recurse -File)) { throw "Sidecar app directory is empty" }
           if (-not (Get-ChildItem "$resourceRoot/bin" -Filter *.dll -ErrorAction SilentlyContinue)) { throw "Netgen runtime DLLs were not staged" }
       - name: Generate Windows application icons from approved Pfft! artwork
         run: npm run tauri -- icon src-tauri/icons/pfft-approved.png --output src-tauri/icons
