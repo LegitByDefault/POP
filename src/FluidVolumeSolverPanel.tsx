@@ -727,8 +727,14 @@ export default function FluidVolumeSolverPanel({ ambientPressureKPa, flowInlet =
         cfl: 0.15,
         maximumSteps: 20000,
         boundaryModes: { inlet: 'transmissive', outlet: 'transmissive' },
-        boundaryStates: {
-          inlet: { densityKgM3: inletDensity, pressurePa: inletPressurePa, velocityMps: [0, 0, 0] },
+        // Use a subsonic reservoir at the inlet and a static-pressure outlet.
+        // A zero-velocity full-state inlet suppresses the reservoir's incoming
+        // characteristic and is not an appropriate driven-flow condition.
+        boundaryReservoirs: {
+          inlet: { totalPressurePa: inletPressurePa, totalTemperatureK: temperatureK },
+        },
+        boundaryPressuresPa: {
+          outlet: ambientPressureKPa * 1000,
         },
         ...(enableLaminarTransport ? { viscousTransport: { dynamicViscosityPaS: 1.8e-5, thermalConductivityWPerMK: 0.026 } } : {}),
       });
