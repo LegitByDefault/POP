@@ -31,7 +31,7 @@ type FlowInletSelection = { center: { x: number; y: number; z: number }; inwardN
 type ModelUnits = 'in' | 'mm' | 'cm' | 'm' | 'unknown';
 type InletBoundaryMatch = { matched: boolean; message: string; offsetM: number; normalAlignment: number; faceCount: number };
 function compareSelectedBoundary(mesh: MetricGmshFluidMesh, inlet: FlowInletSelection, modelUnits: ModelUnits, boundaryName: 'inlet'|'outlet'): InletBoundaryMatch {
-  if (modelUnits === 'unknown') return { matched: false, message: 'Confirm the imported model units before matching the viewport inlet to the solver mesh.', offsetM: Number.POSITIVE_INFINITY, normalAlignment: 0, faceCount: 0 };
+  if (modelUnits === 'unknown') return { matched: false, message: 'Confirm the imported model units before matching the selected viewport face to the solver mesh.', offsetM: Number.POSITIVE_INFINITY, normalAlignment: 0, faceCount: 0 };
   const metersPerModelUnit: Record<Exclude<ModelUnits, 'unknown'>, number> = { in: 0.0254, mm: 0.001, cm: 0.01, m: 1 };
   const scale = metersPerModelUnit[modelUnits];
   const sourceCenter = inlet.sourceCenter ?? inlet.center;
@@ -47,7 +47,7 @@ function compareSelectedBoundary(mesh: MetricGmshFluidMesh, inlet: FlowInletSele
   const expectedOutward = selectedInward.map(value => -value);
   const nodeById = new Map(mesh.nodes.map(node => [node.id, node]));
   const inletFaces = mesh.boundaryFaces.filter(face => face.physicalName.toLowerCase() === boundaryName);
-  if (!inletFaces.length) return { matched: false, message: 'The Gmsh mesh has no boundary faces named ""+boundaryName+"".', offsetM: Number.POSITIVE_INFINITY, normalAlignment: 0, faceCount: 0 };
+  if (!inletFaces.length) return { matched: false, message: 'The Gmsh mesh has no boundary faces named "' + boundaryName + '".', offsetM: Number.POSITIVE_INFINITY, normalAlignment: 0, faceCount: 0 };
   const centroid = [0, 0, 0];
   const normalSum = [0, 0, 0];
   let totalArea = 0;
@@ -80,8 +80,8 @@ function compareSelectedBoundary(mesh: MetricGmshFluidMesh, inlet: FlowInletSele
   const toleranceM = Math.max(sourceRadius * scale * 0.35, diagonal * 1e-5, 1e-6);
   const matched = offsetM <= toleranceM && normalAlignment >= 0.85;
   const message = matched
-    ? 'Viewport face matches the Gmsh " + boundaryName + " boundary (center offset ' + (offsetM * 1000).toFixed(3) + ' mm; normal alignment ' + normalAlignment.toFixed(3) + ').'
-    : 'Viewport face does not match the Gmsh " + boundaryName + " boundary (center offset ' + (offsetM * 1000).toFixed(3) + ' mm; allowed ' + (toleranceM * 1000).toFixed(3) + ' mm; normal alignment ' + normalAlignment.toFixed(3) + '). Check model/mesh units and inlet tagging.';
+    ? 'Viewport face matches the Gmsh ' + boundaryName + ' boundary (center offset ' + (offsetM * 1000).toFixed(3) + ' mm; normal alignment ' + normalAlignment.toFixed(3) + ').'
+    : 'Viewport face does not match the Gmsh ' + boundaryName + ' boundary (center offset ' + (offsetM * 1000).toFixed(3) + ' mm; allowed ' + (toleranceM * 1000).toFixed(3) + ' mm; normal alignment ' + normalAlignment.toFixed(3) + '). Check model/mesh units and boundary tagging.';
   return { matched, message, offsetM, normalAlignment, faceCount: inletFaces.length };
 }
 
