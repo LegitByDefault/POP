@@ -30,7 +30,18 @@ def main() -> int:
 
     geometry = OCCGeometry(fluid_domain)
     mesh = geometry.GenerateMesh(maxh=0.35)
-    if mesh.GetNE() <= 0:
+    # Current Netgen Python bindings expose 3D elements as an iterator;
+    # older releases exposed GetNE(). Support both APIs.
+    if hasattr(mesh, "Elements3D"):
+        volume_elements = len(list(mesh.Elements3D()))
+    elif hasattr(mesh, "GetNE"):
+        volume_elements = int(mesh.GetNE())
+    else:
+        raise RuntimeError(
+            f"Unsupported Netgen Mesh API; available members: "
+            f"{[name for name in dir(mesh) if 'elem' in name.lower() or 'ne' == name.lower()]}"
+        )
+    if volume_elements <= 0:
         raise RuntimeError("Netgen generated no volume elements")
 
     mesh_path = args.output / "occt-netgen-straight-bore.vol"
@@ -42,7 +53,7 @@ def main() -> int:
         "status": "smoke-test-pass",
         "backend": "Netgen OCCGeometry / Open CASCADE",
         "fixture": "envelope-minus-hollow-block-with-through-bore",
-        "volume_elements": mesh.GetNE(),
+        "volume_elements": volume_elements,
         "mesh_file": mesh_path.name,
         "mesh_bytes": mesh_path.stat().st_size,
         "note": "Native Netgen .vol output; not yet the POP Gmsh-mesh DTO.",
