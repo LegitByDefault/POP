@@ -5,6 +5,8 @@ on:
   pull_request:
     paths:
       - "scripts/occt_netgen_smoke.py"
+      - "scripts/netgen_vol_to_gmsh.py"
+      - "scripts/validate-generated-fluid-mesh.mjs"
       - ".github/workflows/occt-netgen-spike.yml"
       - "docs/OCCT_NETGEN_WINDOWS_SPIKE.md"
   push:
@@ -37,6 +39,17 @@ jobs:
         shell: pwsh
         run: |
           & $env:MAMBA_EXE run --name pop-geometry-spike python scripts/occt_netgen_smoke.py --output artifacts/occt-netgen
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Set up Node for POP mesh validation
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Validate generated mesh with POP parser and finite-volume topology
+        shell: pwsh
+        run: |
+          node --experimental-strip-types scripts/validate-generated-fluid-mesh.mjs artifacts/occt-netgen/occt-netgen-straight-bore.msh
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Upload generated mesh and manifest
