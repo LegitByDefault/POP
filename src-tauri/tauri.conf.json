@@ -47,6 +47,9 @@
         "startMenuFolder": "Pfft!",
         "installerHooks": "./windows/installer-hooks.nsh"
       }
-    }
+    },
+    "resources": [
+      "resources/pop-fluid-domain/**"
+    ]
   }
 }
