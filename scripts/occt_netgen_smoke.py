@@ -47,6 +47,8 @@ def main() -> int:
     wrong_outlet_normal = copy.deepcopy(job); wrong_outlet_normal["outlet"]["inward_normal"] = [1.0, 0.0, 0.0]; invalid_jobs.append(wrong_outlet_normal)
     mismatched_radius = copy.deepcopy(job); mismatched_radius["outlet"]["radius"] = 0.30; invalid_jobs.append(mismatched_radius)
     off_axis_outlet = copy.deepcopy(job); off_axis_outlet["outlet"]["center"][1] = 0.1; invalid_jobs.append(off_axis_outlet)
+    missing_loop = copy.deepcopy(job); missing_loop["inlet"].pop("boundary"); invalid_jobs.append(missing_loop)
+    non_circular = copy.deepcopy(job); non_circular["inlet"]["boundary"][0][1] *= 1.1; invalid_jobs.append(non_circular)
     for invalid in invalid_jobs:
         try:
             validate_job(invalid)
