@@ -678,7 +678,8 @@ export default function FluidVolumeSolverPanel({ ambientPressureKPa, flowInlet =
       setResult(null);
       const metric = convertGmshFluidMeshToMeters(nativeMesh, scaleForUnit[unit]);
       const fv = buildGmshFiniteVolumeTopology(metric);
-      setInletBoundaryMatch(flowInlet ? compareSelectedInletBoundary(metric, flowInlet, modelUnits) : null);
+      setInletBoundaryMatch(flowInlet ? compareSelectedBoundary(metric, flowInlet, modelUnits, 'inlet') : null);
+      setOutletBoundaryMatch(flowOutlet ? compareSelectedBoundary(metric, flowOutlet, modelUnits, 'outlet') : null);
       setMetricMesh(metric);
       setTopology(fv);
       setAirMassKg(null);
@@ -710,10 +711,15 @@ export default function FluidVolumeSolverPanel({ ambientPressureKPa, flowInlet =
     try {
       setError('');
       if (flowInlet) {
-        const match = compareSelectedInletBoundary(metricMesh, flowInlet, modelUnits);
+        const match = compareSelectedBoundary(metricMesh, flowInlet, modelUnits, 'inlet');
         setInletBoundaryMatch(match);
         if (!match.matched) throw new Error('The selected viewport inlet is not aligned with the Gmsh mesh inlet boundary. ' + match.message);
       }
+      if (!flowInlet) throw new Error('Select the flow inlet on the imported model before running the solver.');
+      if (!flowOutlet) throw new Error('Select the flow outlet on the imported model before running the solver.');
+      const outletMatch = compareSelectedBoundary(metricMesh, flowOutlet, modelUnits, 'outlet');
+      setOutletBoundaryMatch(outletMatch);
+      if (!outletMatch.matched) throw new Error('The selected viewport outlet is not aligned with the Gmsh mesh outlet boundary. ' + outletMatch.message);
       if (metricMesh.tetrahedra.length > 20000) {
         throw new Error('This in-browser prototype is limited to 20,000 tetrahedra per run. Use a smaller mesh for this preview.');
       }
@@ -722,15 +728,13 @@ export default function FluidVolumeSolverPanel({ ambientPressureKPa, flowInlet =
         temperatureK,
       });
       const inletPressurePa = inletPressureKPa * 1000;
-      const inletDensity = inletPressurePa / (287.05 * temperatureK);
-      const solverResult = solveTransientTetraEuler(metricMesh, topology, initial.cellStates, {
+remove inlet density      const solverResult = solveTransientTetraEuler(metricMesh, topology, initial.cellStates, {
         finalTimeS: durationMs / 1000,
         cfl: 0.15,
         maximumSteps: 20000,
         boundaryModes: { inlet: 'transmissive', outlet: 'transmissive' },
-        boundaryStates: {
-          inlet: { densityKgM3: inletDensity, pressurePa: inletPressurePa, velocityMps: [0, 0, 0] },
-        },
+        boundaryReservoirs: { inlet: { totalPressurePa: inletPressurePa, totalTemperatureK: temperatureK } },
+        boundaryPressuresPa: { outlet: ambientPressureKPa * 1000 },
         ...(enableLaminarTransport ? { viscousTransport: { dynamicViscosityPaS: 1.8e-5, thermalConductivityWPerMK: 0.026 } } : {}),
       });
       setAirMassKg(initial.totalAirMassKg);
