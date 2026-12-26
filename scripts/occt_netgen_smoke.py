@@ -25,12 +25,12 @@ def main() -> int:
     job = {
         "units": "m",
         "inlet": {
-            "center": [-1.5, 0.0, 1.0],
+            "center": [-1.0, 0.0, 1.0],
             "inward_normal": [1.0, 0.0, 0.0],
             "radius": 0.35,
         },
         "outlet": {
-            "center": [1.5, 0.0, 1.0],
+            "center": [1.0, 0.0, 1.0],
             "inward_normal": [-1.0, 0.0, 0.0],
             "radius": 0.35,
         },
