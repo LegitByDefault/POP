@@ -63,7 +63,7 @@ jobs:
       - name: Validate generated mesh with POP parser and finite-volume topology
         shell: pwsh
         run: |
-          node --experimental-strip-types scripts/validate-generated-fluid-mesh.mjs artifacts/occt-netgen/occt-netgen-straight-bore.msh
+          node --experimental-strip-types scripts/validate-generated-fluid-mesh.mjs artifacts/occt-netgen/fluid-domain.msh
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Upload generated mesh and manifest
