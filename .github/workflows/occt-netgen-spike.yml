@@ -36,7 +36,7 @@ jobs:
       - name: Run Boolean fluid-domain and tetrahedral-mesh smoke test
         shell: pwsh
         run: |
-          python scripts/occt_netgen_smoke.py --output artifacts/occt-netgen
+          & $env:MAMBA_EXE run --name pop-geometry-spike python scripts/occt_netgen_smoke.py --output artifacts/occt-netgen
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Upload generated mesh and manifest
