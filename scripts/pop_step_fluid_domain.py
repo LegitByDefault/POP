@@ -102,6 +102,10 @@ def mesh_fluid_passage(solid_shape, job, output_dir: Path, source_sha256: str):
             raise RuntimeError("Netgen failed to write its native volume mesh")
         adapter = convert(native_temp, gmsh_temp)
     expected_area = math.pi * radius * radius
+    expected_volume = expected_area * length
+    volume_error = abs(adapter["total_volume_native_units3"] - expected_volume) / expected_volume
+    if volume_error > 0.05:
+        raise RuntimeError(f"Generated fluid volume differs from the selected cylindrical passage by {volume_error:.1%}; check the solid, opening selection, and units")
     centroid_tolerance = max(maxh, radius * 0.05)
     for name, expected_center in (("inlet", inlet["center"]), ("outlet", outlet["center"])):
         metric = adapter["boundary_metrics"].get(name)
@@ -123,6 +127,8 @@ def mesh_fluid_passage(solid_shape, job, output_dir: Path, source_sha256: str):
     except Exception:
         native_temp.unlink(missing_ok=True)
         gmsh_temp.unlink(missing_ok=True)
+        native_path.unlink(missing_ok=True)
+        gmsh_path.unlink(missing_ok=True)
         raise
     adapter["mesh_file"] = gmsh_path.name
     adapter["mesh_bytes"] = gmsh_path.stat().st_size
@@ -137,6 +143,9 @@ def mesh_fluid_passage(solid_shape, job, output_dir: Path, source_sha256: str):
         "flow_axis": axis,
         "passage_length_source_units": length,
         "passage_radius_source_units": radius,
+        "fluid_volume_source_units3": adapter["total_volume_native_units3"],
+        "expected_cylinder_volume_source_units3": expected_volume,
+        "fluid_volume_relative_error": volume_error,
         "native_mesh_file": native_path.name,
         "native_mesh_bytes": native_path.stat().st_size,
         "solver_mesh_file": gmsh_path.name,
