@@ -36,6 +36,12 @@ jobs:
             netgen
           cache-environment: true
 
+      - name: Compile Python sidecar and adapter
+        shell: pwsh
+        run: |
+          & $env:MAMBA_EXE run --name pop-geometry-spike python -m py_compile scripts/pop_step_fluid_domain.py scripts/netgen_vol_to_gmsh.py scripts/occt_netgen_smoke.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
       - name: Run Boolean fluid-domain and tetrahedral-mesh smoke test
         shell: pwsh
         run: |
