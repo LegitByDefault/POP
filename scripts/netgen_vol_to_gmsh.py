@@ -117,6 +117,8 @@ def convert(source: Path, destination: Path) -> dict:
             i = parents[i]
         return i
 
+    total_volume = 0.0
+    minimum_volume = float("inf")
     for cell_index, ids in enumerate(tetrahedra):
         a, b, c, d = [points[node - 1] for node in ids]
         volume = abs(determinant([b[k]-a[k] for k in range(3)],
@@ -124,6 +126,8 @@ def convert(source: Path, destination: Path) -> dict:
                                  [d[k]-a[k] for k in range(3)])) / 6
         if not math.isfinite(volume) or volume <= 1e-18:
             raise ValueError(f"Degenerate tetrahedron at element {cell_index + 1}")
+        total_volume += volume
+        minimum_volume = min(minimum_volume, volume)
         for face in ((ids[0], ids[2], ids[1]), (ids[0], ids[1], ids[3]),
                      (ids[1], ids[2], ids[3]), (ids[2], ids[0], ids[3])):
             face_uses[face_key(face)] += 1
@@ -209,6 +213,8 @@ def convert(source: Path, destination: Path) -> dict:
         "mesh_bytes": destination.stat().st_size,
         "node_count": len(points),
         "tetrahedron_count": len(tetrahedra),
+        "total_volume_native_units3": total_volume,
+        "minimum_tetrahedron_volume_native_units3": minimum_volume,
         "boundary_triangle_count": len(surfaces),
         "connected_components": components,
         "boundary_face_counts": dict(boundary_counts),
