@@ -1,7 +1,8 @@
 """Strict adapter from Netgen v6.x native .vol meshes to POP's Gmsh 2.2 ASCII input.
 
-The adapter deliberately accepts only linear tetrahedra and triangular boundary
-facets. Every exterior facet must carry an explicit inlet/outlet/wall name.
+The adapter accepts linear tetrahedra and linear triangular/quadrilateral boundary
+facets (quads are split into triangles). Every exterior facet must carry an explicit
+inlet/outlet/wall name.
 """
 from __future__ import annotations
 
@@ -72,15 +73,28 @@ def parse_vol(path: Path):
     surfaces = []
     for row in read_counted_rows(section(lines, "surfaceelementsuv"), "surfaceelementsuv"):
         values = row.split()
-        if len(values) < 8 or int(values[0]) != 2 or int(values[4]) != 3:
-            raise ValueError(f"Unsupported Netgen surface element layout (expected triangle): {row}")
+        # Netgen surfaceelementsuv records: surface number, boundary-condition
+        # number, inner/outer domain, node count, node IDs, optional UV values.
+        if len(values) < 8:
+            raise ValueError(f"Truncated Netgen surface element: {row}")
         tag = int(values[1])
-        nodes = [int(value) for value in values[5:8]]
+        node_count = int(values[4])
+        if node_count not in (3, 4):
+            raise ValueError(f"Unsupported Netgen surface with {node_count} nodes; only linear triangles/quads can be converted: {row}")
+        if len(values) < 5 + node_count:
+            raise ValueError(f"Truncated Netgen surface node list: {row}")
+        nodes = [int(value) for value in values[5:5 + node_count]]
         if tag not in boundary_names:
             raise ValueError(f"Surface references unknown Netgen boundary tag {tag}")
-        if any(node < 1 or node > len(points) for node in nodes) or len(set(nodes)) != 3:
+        if any(node < 1 or node > len(points) for node in nodes) or len(set(nodes)) != node_count:
             raise ValueError("Surface element references invalid or repeated point IDs")
-        surfaces.append((tag, nodes))
+        # Gmsh 2.2 linear boundary elements are triangles. Split linear quads
+        # along a consistent diagonal while preserving their boundary patch tag.
+        if node_count == 3:
+            surfaces.append((tag, nodes))
+        else:
+            surfaces.append((tag, [nodes[0], nodes[1], nodes[2]]))
+            surfaces.append((tag, [nodes[0], nodes[2], nodes[3]]))
 
     tetrahedra = []
     for row in read_counted_rows(section(lines, "volumeelements"), "volumeelements"):
