@@ -1,0 +1,100 @@
+name: OCCT and Netgen Windows feasibility smoke test
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - "scripts/occt_netgen_smoke.py"
+      - "scripts/netgen_vol_to_gmsh.py"
+      - "scripts/pop_step_fluid_domain.py"
+      - "scripts/validate-generated-fluid-mesh.mjs"
+      - "scripts/test_netgen_vol_to_gmsh.py"
+      - ".github/workflows/occt-netgen-spike.yml"
+      - "docs/OCCT_NETGEN_WINDOWS_SPIKE.md"
+  push:
+    branches:
+      - main
+    paths:
+      - "scripts/occt_netgen_smoke.py"
+      - ".github/workflows/occt-netgen-spike.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  windows-occt-netgen-smoke:
+    runs-on: windows-latest
+    steps:
+      - name: Check out POP
+        uses: actions/checkout@v4
+
+      - name: Set up Netgen with OCCT support
+        uses: mamba-org/setup-micromamba@v2
+        with:
+          environment-name: pop-geometry-spike
+          create-args: >-
+            python=3.12
+            netgen
+            pyinstaller
+          cache-environment: true
+
+      - name: Compile Python sidecar and adapter
+        shell: pwsh
+        run: |
+          & $env:MAMBA_EXE run --name pop-geometry-spike python -m py_compile scripts/pop_step_fluid_domain.py scripts/netgen_vol_to_gmsh.py scripts/occt_netgen_smoke.py scripts/test_netgen_vol_to_gmsh.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Run Netgen adapter format regression tests
+        shell: pwsh
+        run: |
+          & $env:MAMBA_EXE run --name pop-geometry-spike python -m unittest scripts/test_netgen_vol_to_gmsh.py -v
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Run Boolean fluid-domain and tetrahedral-mesh smoke test
+        shell: pwsh
+        run: |
+          & $env:MAMBA_EXE run --name pop-geometry-spike python scripts/occt_netgen_smoke.py --output artifacts/occt-netgen
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Set up Node for POP mesh validation
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Validate generated mesh with POP parser and finite-volume topology
+        shell: pwsh
+        run: |
+          node --experimental-strip-types scripts/validate-generated-fluid-mesh.mjs artifacts/occt-netgen/fluid-domain.msh
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Build and execute frozen Windows sidecar
+        shell: pwsh
+        run: |
+          & $env:MAMBA_EXE run --name pop-geometry-spike pyinstaller --noconfirm --clean --onedir --name pop-fluid-domain --paths scripts --collect-all netgen scripts/pop_step_fluid_domain.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          # Netgen's Windows bootstrap resolves native DLLs relative to the frozen
+          # application's sys.prefix. Recreate the Conda DLL layout beside dist.
+          $envPrefix = (& $env:MAMBA_EXE run --name pop-geometry-spike python -c "import sys; print(sys.prefix)").Trim()
+          New-Item -ItemType Directory -Force dist/bin, dist/Library/bin | Out-Null
+          if (Test-Path "$envPrefix/bin") { Copy-Item "$envPrefix/bin/*.dll" dist/bin/ -Force -ErrorAction SilentlyContinue }
+          if (Test-Path "$envPrefix/Library/bin") {
+            Copy-Item "$envPrefix/Library/bin/*.dll" dist/Library/bin/ -Force -ErrorAction SilentlyContinue
+            Copy-Item "$envPrefix/Library/bin/*.dll" dist/bin/ -Force -ErrorAction SilentlyContinue
+          }
+          if (-not (Get-ChildItem dist/bin -Filter *.dll -ErrorAction SilentlyContinue)) { throw "No Netgen runtime DLLs were staged into dist/bin" }
+          & $env:MAMBA_EXE run --name pop-geometry-spike python scripts/create_sidecar_packaging_fixture.py artifacts/sidecar-fixture
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & dist/pop-fluid-domain/pop-fluid-domain.exe --job artifacts/sidecar-fixture/job.json
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node --experimental-strip-types scripts/validate-generated-fluid-mesh.mjs artifacts/sidecar-fixture/output/fluid-domain.msh
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Upload generated mesh and manifest
+        uses: actions/upload-artifact@v4
+        with:
+          name: occt-netgen-windows-smoke
+          path: |
+            artifacts/occt-netgen/
+            dist/pop-fluid-domain/
+            artifacts/sidecar-fixture/output/
+          if-no-files-found: error

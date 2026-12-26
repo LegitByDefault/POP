@@ -17,7 +17,8 @@
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
     "three": "^0.174.0",
-    "@sunbox/occt-import-js": "^0.0.29"
+    "@sunbox/occt-import-js": "^0.0.29",
+    "@tauri-apps/api": "^2.0.0"
   },
   "devDependencies": {
     "@types/react": "^19.0.0",
