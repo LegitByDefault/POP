@@ -66,9 +66,24 @@ jobs:
           node --experimental-strip-types scripts/validate-generated-fluid-mesh.mjs artifacts/occt-netgen/fluid-domain.msh
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+      - name: Build and execute frozen Windows sidecar
+        shell: pwsh
+        run: |
+          & $env:MAMBA_EXE run --name pop-geometry-spike pyinstaller --noconfirm --clean --onedir --name pop-fluid-domain --paths scripts --collect-all netgen scripts/pop_step_fluid_domain.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & $env:MAMBA_EXE run --name pop-geometry-spike python scripts/create_sidecar_packaging_fixture.py artifacts/sidecar-fixture
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & dist/pop-fluid-domain/pop-fluid-domain.exe --job artifacts/sidecar-fixture/job.json
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node --experimental-strip-types scripts/validate-generated-fluid-mesh.mjs artifacts/sidecar-fixture/output/fluid-domain.msh
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
       - name: Upload generated mesh and manifest
         uses: actions/upload-artifact@v4
         with:
           name: occt-netgen-windows-smoke
-          path: artifacts/occt-netgen/
+          path: |
+            artifacts/occt-netgen/
+            dist/pop-fluid-domain/
+            artifacts/sidecar-fixture/output/
           if-no-files-found: error
