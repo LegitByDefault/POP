@@ -160,9 +160,13 @@ def mesh_fluid_passage(solid_shape, job, output_dir: Path, source_sha256: str):
                     f"Generated {name} centroid is {center_error:g} model units from the selected opening; "
                     "verify source transform and units"
                 )
-            alignment = abs(sum(metric["normal"][i] * axis[i] for i in range(3)))
+            expected_outward = [-axis[i] for i in range(3)] if name == "inlet" else axis
+            alignment = sum(metric["normal"][i] * expected_outward[i] for i in range(3))
             if alignment < 0.95:
-                raise RuntimeError(f"Generated {name} boundary normal is not aligned with the selected flow axis")
+                raise RuntimeError(
+                    f"Generated {name} boundary normal points the wrong way or is not aligned with the selected opening "
+                    f"(signed alignment {alignment:.4f}); verify face orientation and boundary labels"
+                )
 
         # Publish final filenames only after every geometry and mesh gate passes.
         native_temp.replace(native_path)
